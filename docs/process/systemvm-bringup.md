@@ -397,18 +397,19 @@ SIGKILL and guest power-off.
 
 `vesper-rootfs` (overlay, `usr/local/bin`) converts an image from the guest's Docker daemon into a reproducible ext4
 rootfs: `build IMAGE [--no-cache]` runs `docker create` and `docker export`, strips Docker's per-container files,
-embeds `/etc/vesper-provenance.json` (source image id, repo tags, layer diff ids, created, architecture, os; the
+embeds `/etc/vesper-provenance.json` (schema 2: the content key, layer diff ids, architecture, os and working dir; the
 Firecracker and containerd revisions from `docs/specs/design-v0.baselines.lock.yaml`, which `make systemvm-overlay`
 ships to `/var/lib/vesper/baselines.lock.yaml`; mke2fs and Docker versions), forces every mtime to epoch 0 and runs
-`E2FSPROGS_FAKE_TIME=0 mke2fs -t ext4 -d` with a UUID and hash seed derived from the image id, so one image id always
-yields the same bytes. Output: `/var/lib/vesper/rootfs/<id16>.ext4` with a sidecar `.provenance.json` carrying
+`E2FSPROGS_FAKE_TIME=0 SOURCE_DATE_EPOCH=0 mke2fs -t ext4 -d` (the second clamps the ctimes it copies) with a UUID and hash seed derived from the content key (TD-031, D-113: the
+sha256 of the layer diff ids, architecture, os and working dir), so one image content always yields the same bytes,
+whatever its image id; two imports of one tarball share one file. Output: `/var/lib/vesper/rootfs/<key16>.ext4` with a sidecar `.provenance.json` carrying
 `output_sha256` (read back with `debugfs`); a second `build` is a cache hit verified by digest. `provenance PATH`
 prints the document, `inspect PATH` lists the files of a loop-mounted image, `import-trivial` makes a busybox image
 from the guest itself. `vesper-microvm launch ID --rootfs PATH` attaches the image as `/dev/vda`; the microVM
 initramfs (now carrying virtio-mmio, virtio-blk, crc32c and ext4 modules from the modloop) mounts it, prints
-`VESPER-ROOTFS-OK <image id>` from the embedded provenance, `switch_root`s into `/sbin/init` when present or
-executes a command from the rootfs. `make systemvm-rootfs-suite` runs the GH #19 checklist (11 steps) and writes
-`run/systemvm/rootfs-report.json`. Reproducibility is keyed by the image id (TD-031).
+`VESPER-ROOTFS-OK <content key>` from the embedded provenance, `switch_root`s into `/sbin/init` when present or
+executes a command from the rootfs. `make systemvm-rootfs-suite` runs the GH #19 checklist and the TD-031 re-import
+check (12 steps) and writes `run/systemvm/rootfs-report.json`.
 
 ## MicroVM per container (GH #20)
 

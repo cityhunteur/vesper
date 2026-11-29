@@ -29,7 +29,7 @@ run() {
   [ -f "$(rec "$name")" ] && { echo "ERR workload $name exists (rm it first)"; return 1; }
   built=$("$RF" build "$image" 2>&1) || { echo "ERR rootfs build failed: $(printf '%s' "$built" | head -1)"; return 1; }
   src=$(printf '%s' "$built" | head -1 | awk '{print $2}')
-  imgid=$(sed -n 's/.*"image_id":"\([^"]*\)".*/\1/p' "$src.provenance.json" 2>/dev/null)
+  imgid=$(printf '%s' "$built" | head -1 | sed -n 's/.* image=\([0-9a-f]*\).*/\1/p')
   copy="${WL:?}/${name:?}.ext4"
   cp "$src" "$copy" || { echo "ERR rootfs copy failed"; return 1; }
   cmd="$*"

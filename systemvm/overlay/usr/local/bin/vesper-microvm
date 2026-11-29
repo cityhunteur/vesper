@@ -6,7 +6,7 @@
 #                                      [--test-crash]
 #                                             boot a microVM (kernel + busybox initramfs); --exit powers off after the
 #                                             marker; --rootfs attaches an ext4 image as /dev/vda, mounts it, prints
-#                                             VESPER-ROOTFS-OK <source digest> from its provenance and switches root;
+#                                             VESPER-ROOTFS-OK <content key> from its provenance and switches root;
 #                                             --cmd runs the base64-encoded shell command inside the rootfs, prints
 #                                             VESPER-WORKLOAD-START, its output, VESPER-WORKLOAD-EXIT <code>, then powers off;
 #                                             --vsock attaches a vsock device (guest CID 3) whose host side is the Unix
