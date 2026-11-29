@@ -396,12 +396,16 @@ Public symbols by file:
   (status `EXITED` within 15 s) and `cleanup_after_poweroff`; `passed`
   requires every step ok.
 - `control/suites.rs:run_rootfs_suite` runs `handshake`, `import_trivial_image`,
-  `build` (`--no-cache`), `reproducible_rebuild` (same `sha256=` from a
+  `build` (`--no-cache`), `reproducible_rebuild` (after 15 s, same `sha256=` from a
   second `--no-cache` build), `cache_hit` (`cached=true`, same digest),
-  `provenance_embedded` (JSON with the source image id, non-empty layers, a
-  baseline revision and `output_sha256` equal to the build digest),
+  `reimport_shares_content_key` (TD-031: a second `import-trivial` gives a new
+  image id; its `--no-cache` build has the same `key=`, digest and path, and
+  the first image then hits that file), `provenance_embedded` (JSON with
+  `source.content_key` equal to `key=`, no image id, tags or created,
+  non-empty layers, a baseline revision and `output_sha256` equal to the
+  build digest),
   `invalid_image_rejected` (`ERR image not found`), `cleanup_before`,
-  `launch_with_rootfs`, `rootfs_boots` (`VESPER-ROOTFS-OK <image id>` and
+  `launch_with_rootfs`, `rootfs_boots` (`VESPER-ROOTFS-OK <content key>` and
   `VESPER-ROOTFS-EXEC-OK` in the microVM log within 30 s) and
   `cleanup_after_rootfs_boot`; `passed` requires every step ok.
 - `control/suites.rs:run_workload_suite` removes `wa`..`wd`, then runs

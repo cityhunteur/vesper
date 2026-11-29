@@ -1,4 +1,5 @@
-//! GH #19: the rootfs pipeline (reproducible build, provenance, invalid image, boot in a microVM).
+//! GH #19: the rootfs pipeline (reproducible build, provenance, invalid image, boot in a microVM). TD-031: the
+//! cache and the bytes are keyed by content, so a second import of the same image shares them.
 use super::*;
 
 pub(super) fn rootfs_step(
@@ -23,8 +24,8 @@ pub(super) fn rootfs_step(
 }
 
 /// Runs the GH #19 checklist: import a trivial image, build the rootfs twice (cached and uncached) with an
-/// identical digest, check the embedded provenance, reject an unknown image, and boot the rootfs in a jailed
-/// microVM.
+/// identical digest, import the same image again under a new image id and get the same key, digest and cached
+/// file (TD-031), check the embedded provenance, reject an unknown image, and boot the rootfs in a jailed microVM.
 pub fn run_rootfs_suite(endpoint: &ControlEndpoint, id: &str) -> SuiteReport {
     let mut steps = Vec::new();
     let session = step(&mut steps, "handshake", || {
@@ -70,14 +71,18 @@ pub fn run_rootfs_suite(endpoint: &ControlEndpoint, id: &str) -> SuiteReport {
         &["build", &image_id, "--no-cache"],
         "BUILT",
     );
-    let (path, sha) = match &built {
+    let (path, sha, key) = match &built {
         Some(lines) => (
             lines[0].split_whitespace().nth(1).unwrap_or("").to_string(),
             field(&lines[0], "sha256=").unwrap_or("").to_string(),
+            field(&lines[0], "key=").unwrap_or("").to_string(),
         ),
-        None => (String::new(), String::new()),
+        None => (String::new(), String::new(), String::new()),
     };
     if built.is_some() {
+        // Back-to-back builds matched even while mke2fs copied each file's ctime into the image; builds 15 s apart
+        // did not (TD-031, D-113). The wait makes the rebuild prove that time does not reach the bytes.
+        thread::sleep(Duration::from_secs(15));
         step(&mut steps, "reproducible_rebuild", || {
             let (rc, lines) = session.rootfs(&["build", &image_id, "--no-cache"])?;
             let again = lines.first().cloned().unwrap_or_default();
@@ -99,6 +104,44 @@ pub fn run_rootfs_suite(endpoint: &ControlEndpoint, id: &str) -> SuiteReport {
             }
             Ok(((), line))
         });
+        step(&mut steps, "reimport_shares_content_key", || {
+            let (rc, lines) = session.rootfs(&["import-trivial"])?;
+            let first = lines.first().cloned().unwrap_or_default();
+            let again_id = first.split_whitespace().nth(1).unwrap_or("").to_string();
+            if rc != 0 || again_id.is_empty() || again_id == image_id {
+                return Err(format!(
+                    "expected a second import with a new image id: rc={rc} {first} (first {image_id})"
+                ));
+            }
+            let (rc, lines) = session.rootfs(&["build", &again_id, "--no-cache"])?;
+            let rebuilt = lines.first().cloned().unwrap_or_default();
+            if rc != 0
+                || key.is_empty()
+                || field(&rebuilt, "key=") != Some(key.as_str())
+                || field(&rebuilt, "sha256=") != Some(sha.as_str())
+                || rebuilt.split_whitespace().nth(1) != Some(path.as_str())
+            {
+                return Err(format!(
+                    "a re-import must give the same key, digest and file: {rebuilt} (first key={key} sha256={sha} {path})"
+                ));
+            }
+            let (rc, lines) = session.rootfs(&["build", &image_id])?;
+            let hit = lines.first().cloned().unwrap_or_default();
+            if rc != 0
+                || field(&hit, "cached=") != Some("true")
+                || field(&hit, "sha256=") != Some(sha.as_str())
+            {
+                return Err(format!(
+                    "the first image must hit the file the re-import rebuilt: {hit}"
+                ));
+            }
+            Ok((
+                (),
+                format!(
+                    "images {image_id} and {again_id}: key={key} sha256={sha} from both, cache shared"
+                ),
+            ))
+        });
         step(&mut steps, "provenance_embedded", || {
             let (rc, lines) = session.rootfs(&["provenance", &path])?;
             let text = lines.join("\n");
@@ -107,11 +150,19 @@ pub fn run_rootfs_suite(endpoint: &ControlEndpoint, id: &str) -> SuiteReport {
             }
             let json: serde_json::Value = serde_json::from_str(text.trim())
                 .map_err(|e| format!("provenance JSON: {e}: {text}"))?;
-            if json["source"]["image_id"].as_str() != Some(image_id.as_str()) {
+            if json["source"]["content_key"].as_str() != Some(key.as_str()) {
                 return Err(format!(
-                    "source.image_id mismatch: {}",
-                    json["source"]["image_id"]
+                    "source.content_key {} != {key}",
+                    json["source"]["content_key"]
                 ));
+            }
+            for f in ["image_id", "repo_tags", "created"] {
+                if !json["source"][f].is_null() {
+                    return Err(format!(
+                        "source.{f} names one image, not the content: {}",
+                        json["source"][f]
+                    ));
+                }
             }
             if json["source"]["layers"]
                 .as_array()
@@ -134,14 +185,13 @@ pub fn run_rootfs_suite(endpoint: &ControlEndpoint, id: &str) -> SuiteReport {
             Ok((
                 (),
                 format!(
-                    "image {}, {} layer(s), firecracker {}, created {}",
-                    image_id,
+                    "key {}, {} layer(s), firecracker {}",
+                    key,
                     json["source"]["layers"]
                         .as_array()
                         .map(|l| l.len())
                         .unwrap_or(0),
-                    json["baseline"]["firecracker_revision"],
-                    json["source"]["created"]
+                    json["baseline"]["firecracker_revision"]
                 ),
             ))
         });
@@ -178,7 +228,7 @@ pub fn run_rootfs_suite(endpoint: &ControlEndpoint, id: &str) -> SuiteReport {
                     let ok = lines.iter().find(|l| l.starts_with("VESPER-ROOTFS-OK"));
                     let exec_ok = lines.iter().any(|l| l.starts_with("VESPER-ROOTFS-EXEC-OK"));
                     if let (Some(ok), true) = (ok, exec_ok) {
-                        if ok.contains(&image_id) {
+                        if !key.is_empty() && ok.contains(&key) {
                             return Ok(((), format!("{ok}; command executed from the rootfs")));
                         }
                         return Err(format!(

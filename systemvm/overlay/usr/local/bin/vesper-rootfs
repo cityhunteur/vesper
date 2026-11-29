@@ -1,11 +1,16 @@
 #!/bin/sh
 # Vesper OCI image -> ext4 rootfs pipeline (GH #19), run inside the System VM against its Docker daemon.
 # usage: vesper-rootfs import-trivial                 import a busybox+musl image from this guest; prints IMPORTED <image-id>
-#        vesper-rootfs build IMAGE [--no-cache]        docker export -> deterministic mke2fs; prints BUILT <path> sha256=<h> bytes=<n> cached=<bool>
+#        vesper-rootfs build IMAGE [--no-cache]        docker export -> deterministic mke2fs; prints
+#                                                      BUILT <path> sha256=<h> bytes=<n> cached=<bool> key=<k> image=<id>
 #        vesper-rootfs provenance PATH                 prints the provenance JSON embedded in PATH (from its sidecar)
 #        vesper-rootfs inspect PATH                    loop-mounts PATH read-only and lists every file with size, mtime and sha256
-# Reproducible for one image id: file mtimes and filesystem timestamps are forced to epoch 0, the UUID and hash seed
-# derive from the image id, and the embedded provenance carries only deterministic facts.
+# Reproducible for one image content (TD-031, D-113): the file, its UUID and its hash seed derive from a content key,
+# the sha256 of the layer diff ids, architecture, OS and working dir (Docker creates a missing WORKDIR in the
+# export; VOLUME adds nothing). Two imports of one tarball differ in image id and Created but share the key, so they
+# share one cached file. File mtimes and filesystem timestamps are forced to epoch 0 (SOURCE_DATE_EPOCH=0 clamps the
+# ctimes mke2fs copies, which touch cannot set), and the embedded provenance
+# carries only facts of the content, never the image id, tags or Created of whichever image built it first.
 set -u
 # The image tree is unpacked and repacked here, and its modes become the guest's, so this tool keeps the ordinary
 # umask whoever calls it. What it leaves on the System VM (the store, each image and its provenance) is made
@@ -39,21 +44,21 @@ build() {
   nocache=0
   for a in "$@"; do [ "$a" = "--no-cache" ] && nocache=1; done
   [ -n "$image" ] || { echo "ERR usage: build IMAGE"; return 2; }
-  info=$(docker image inspect --format '{{.Id}}|{{json .RootFS.Layers}}|{{json .RepoTags}}|{{.Created}}|{{.Architecture}}|{{.Os}}' "$image" 2>&1) \
+  info=$(docker image inspect --format '{{.Id}}|{{json .RootFS.Layers}}|{{.Architecture}}|{{.Os}}|{{json .Config.WorkingDir}}' "$image" 2>&1) \
     || { echo "ERR image not found: $image ($(printf '%s' "$info" | head -1))"; return 1; }
   id=$(printf '%s' "$info" | cut -d'|' -f1); id=${id#sha256:}
   layers=$(printf '%s' "$info" | cut -d'|' -f2)
-  tags=$(printf '%s' "$info" | cut -d'|' -f3)
-  created=$(printf '%s' "$info" | cut -d'|' -f4)
-  arch=$(printf '%s' "$info" | cut -d'|' -f5); os=$(printf '%s' "$info" | cut -d'|' -f6)
+  arch=$(printf '%s' "$info" | cut -d'|' -f3); os=$(printf '%s' "$info" | cut -d'|' -f4)
+  workdir=$(printf '%s' "$info" | cut -d'|' -f5-)
+  key=$(printf 'vesper-rootfs-key-1\n%s\n%s\n%s\n%s\n' "$layers" "$arch" "$os" "$workdir" | sha256sum | cut -d' ' -f1)
   mkdir -p "$STORE" && chmod 0700 "$STORE"
-  out="$STORE/$(echo "$id" | cut -c1-16).ext4"
+  out="$STORE/$(echo "$key" | cut -c1-16).ext4"
   side="$out.provenance.json"
   if [ "$nocache" = 0 ] && [ -f "$out" ] && [ -f "$side" ]; then
     want=$(sed -n 's/.*"output_sha256":"\([0-9a-f]*\)".*/\1/p' "$side")
     have=$(sha256sum "$out" | cut -d' ' -f1)
     if [ "$want" = "$have" ]; then
-      echo "BUILT $out sha256=$have bytes=$(stat -c %s "$out") cached=true"; return 0
+      echo "BUILT $out sha256=$have bytes=$(stat -c %s "$out") cached=true key=$key image=$id"; return 0
     fi
   fi
   work=$(mktemp -d)
@@ -67,18 +72,18 @@ build() {
   # Container-runtime artifacts, not image content: Docker injects them per container.
   rm -f "$work/root/.dockerenv" "$work/root/etc/hostname" "$work/root/etc/hosts" "$work/root/etc/resolv.conf"
   mkdir -p "$work/root/etc"
-  printf '{"schema_version":1,"source":{"image_id":"%s","repo_tags":%s,"layers":%s,"created":"%s","architecture":"%s","os":"%s"},"baseline":{"firecracker_revision":"%s","containerd_revision":"%s"},"tooling":{"mke2fs":"%s","docker":"%s"},"build":{"method":"docker export | mke2fs -d","timestamps_epoch":0}}\n' \
-    "$id" "$tags" "$layers" "$created" "$arch" "$os" "$(baseline firecracker)" "$(baseline containerd)" \
+  printf '{"schema_version":2,"source":{"content_key":"%s","layers":%s,"architecture":"%s","os":"%s","working_dir":%s},"baseline":{"firecracker_revision":"%s","containerd_revision":"%s"},"tooling":{"mke2fs":"%s","docker":"%s"},"build":{"method":"docker export | mke2fs -d","timestamps_epoch":0}}\n' \
+    "$key" "$layers" "$arch" "$os" "$workdir" "$(baseline firecracker)" "$(baseline containerd)" \
     "$(mke2fs -V 2>&1 | head -1 | awk '{print $2}')" "$(docker version --format '{{.Server.Version}}' 2>/dev/null)" \
     > "$work/root/etc/vesper-provenance.json"
   find "$work/root" -exec touch -h -t 197001010000.00 {} + 2>/dev/null
   used=$(du -sk "$work/root" | cut -f1)
   size=$(( used + used / 5 + 4096 )); [ "$size" -lt "$MIN_KB" ] && size=$MIN_KB
-  uuid=$(uuid_from "$id")
+  uuid=$(uuid_from "$key")
   rm -f "$out.tmp"
   # mke2fs runs with umask 077, so the image is owner-only from its first byte. (Making the file first changes
   # what mke2fs writes: the rootfs suite's reproducible rebuild caught that.)
-  if ! (umask 077; E2FSPROGS_FAKE_TIME=0 mke2fs -q -F -t ext4 -d "$work/root" -U "$uuid" -E hash_seed="$uuid",root_owner=0:0 -L vesper-rootfs "$out.tmp" "${size}K") >"$work/mke2fs.log" 2>&1; then
+  if ! (umask 077; E2FSPROGS_FAKE_TIME=0 SOURCE_DATE_EPOCH=0 mke2fs -q -F -t ext4 -d "$work/root" -U "$uuid" -E hash_seed="$uuid",root_owner=0:0 -L vesper-rootfs "$out.tmp" "${size}K") >"$work/mke2fs.log" 2>&1; then
     echo "ERR mke2fs failed: $(tail -2 "$work/mke2fs.log" | tr '\n' ' ')"; rm -rf "$work" "$out.tmp"; return 1
   fi
   rm -rf "$work"
@@ -88,7 +93,7 @@ build() {
   if ! (umask 077; debugfs -R "cat /etc/vesper-provenance.json" "$out" 2>/dev/null | sed "s/}}\$/},\"output_sha256\":\"$sha\"}/" > "$side") || [ ! -s "$side" ]; then
     echo "ERR provenance sidecar could not be written (debugfs missing?)"; rm -f "$side"; return 1
   fi
-  echo "BUILT $out sha256=$sha bytes=$(stat -c %s "$out") cached=false"
+  echo "BUILT $out sha256=$sha bytes=$(stat -c %s "$out") cached=false key=$key image=$id"
 }
 
 provenance() {
