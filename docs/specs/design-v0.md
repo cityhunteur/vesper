@@ -372,7 +372,8 @@ Backend A passes the upstream integration suite as defined in [Parity harness](#
 #### Phase 3 deliverables
 
 * The shim implements `Create`, `Start`, `Kill`, `Delete`, `State`, `Wait`, `Exec`, `ResizePty` and `Stats`. **Meets the requirement** (`make ctr-conformance`).
-* `Pause`, `Resume`, `Checkpoint` and `Update`. **Not met** (TD-042): they return `ErrNotImplemented`.
+* `Pause` and `Resume`. **Meets the requirement** (D-090): `runc pause` and `resume` freeze and thaw the workload's cgroup in the guest; no snapshot is taken, so runc's state, cgroups and console socket stay live (`make systemvm-docker-microvm-suite`: `pause_and_resume`, `pause_terminal_and_stop`).
+* `Checkpoint`, a `Create` that restores from a checkpoint, and `Update`. **Accepted deviation** (D-114): they return `ErrNotImplemented`. A restore would need a whole-microVM snapshot and a reconnect of the host's vsock sessions; it is reopened when a consumer asks for it.
 * A stable boundary between the shim and a backend, as an RPC over vsock or a Unix socket. **Accepted deviation** ([ADR 0004](../design-docs/adr/0004-containerd-shim-in-go.md)): for Backend A the shim calls `vesper-microvm` directly, through the `backend.Backend` seam. The boundary for Backend B is not designed (D-017).
 * MicroVM sessions: init and exec run through runc inside the microVM, driven by the shim over private vsock sessions ([ADR 0006](../design-docs/adr/0006-guest-exec-via-runc-delegation.md), [shim/README.md](../../shim/README.md#guest-session-protocol)).
 * Exec sessions are reclaimed when they end. **Not met** (TD-041): one task accepts a bounded number of execs.
@@ -567,7 +568,7 @@ Vesper must match Firecracker’s snapshot semantics: full and diff snapshots, a
 
 Virtualization.framework save state cannot provide this ([Risks and limits](#risks-and-limits)).
 
-* Backend A uses stock Firecracker snapshots. **Meets the requirement** for `vesperd --backend systemvm` (ADR 0007 slice 5, `make systemvm-snapshot-suite`), with one deviation: a create onto a file that `--stage` linked from the store fails (CE-0008). **Not met** for the shim (TD-042).
+* Backend A uses stock Firecracker snapshots. **Meets the requirement** for `vesperd --backend systemvm` (ADR 0007 slice 5, `make systemvm-snapshot-suite`), with one deviation: a create onto a file that `--stage` linked from the store fails (CE-0008). For the shim, task checkpoint and restore are an **accepted deviation** (D-114).
 * Backend B implements Firecracker’s snapshot format: it serialises device models and vCPU state, saves microVM memory, and for a diff snapshot finds dirty pages by comparing pages with the parent snapshot. **Not met** (GH #56).
 * Dirty-page tracking in place of that comparison, if Hypervisor.framework allows it. **Deferred** (until step 2 of [Next work](#next-work) is done).
 

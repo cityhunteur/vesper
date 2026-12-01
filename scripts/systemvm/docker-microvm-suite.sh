@@ -24,7 +24,7 @@ cd "${ROOT_DIR}"; mkdir -p "$(dirname "${REPORT}")"
 steps=()
 record() { local d; d="$(printf '%s' "$3" | tr '\n' ' ' | cut -c1-600 | sed 's/\\/\\\\/g; s/"/\\"/g')"; steps+=("{\"name\":\"$1\",\"ok\":$2,\"detail\":\"${d}\"}"); if [ "$2" = true ]; then echo "ok   $1"; else echo "FAIL $1: ${d:0:300}"; fi; }
 ctl() { "${CTL[@]}" "$@" 2>&1; }
-NAMES="vm-a vm-b vm-p vm-n vm-s vm-h vm-z vm-c peer-a peer-n joiner"
+NAMES="vm-a vm-b vm-p vm-n vm-s vm-h vm-z vm-t vm-t-runc vm-c peer-a peer-n joiner"
 NET="${DOCKER_MICROVM_NET:-vesper-microvm-net}"
 cleanup() { docker rm -f ${NAMES} >/dev/null 2>&1; docker network rm "${NET}" >/dev/null 2>&1; }
 trap cleanup EXIT
@@ -192,7 +192,8 @@ docker rm -f vm-c >/dev/null 2>&1; rm -f "${EXPORT_TO}.in"
 [ "${cst}" = copied-before-start ] || bad="${bad} [create, cp, start: ${cpo:0:80} ${cst:0:80}]"
 [ -z "${bad}" ] && record honesty_refusals true "cp (by name and id prefix), diff, export, commit, network connect and disconnect refused for vesper with (ADR 0011); docker diff on runc works; create, cp, start works before the first start" || record honesty_refusals false "${bad}"
 docker rm -f vm-h >/dev/null 2>&1; docker rmi vesper-commit-test >/dev/null 2>&1; rm -f "${EXPORT_TO}"
-# Pause stops the microVM's vCPUs: its output stops, exec is refused, unpause continues it, kill works while paused.
+# Pause freezes the workload's cgroup in the guest (runc pause, D-090): its output stops, exec is refused, unpause
+# continues it, kill works while paused.
 docker run -d --name vm-z --runtime vesper "${IMAGE}" sh -c 'i=0; while :; do echo $i; i=$((i+1)); sleep 0.2; done' >/dev/null 2>&1; up vm-z
 sleep 1; p="$(docker pause vm-z 2>&1)"; st="$(docker inspect -f '{{.State.Status}}' vm-z 2>&1)"
 n1="$(docker logs vm-z 2>/dev/null | wc -l | tr -d ' ')"; sleep 2; n2="$(docker logs vm-z 2>/dev/null | wc -l | tr -d ' ')"
@@ -209,6 +210,32 @@ else
   record pause_and_resume false "${detail}; ${p} ${u} ${k}"
 fi
 docker rm -f vm-z >/dev/null 2>&1
+# TD-042: pause with a terminal (the console socket through vesper-console), then docker stop while paused, against
+# runc on the same daemon: the TERM a paused workload traps must reach it at once, as with runc.
+docker run -dt --name vm-t --runtime vesper "${IMAGE}" sh -c 'trap "echo got-term; exit 3" TERM; i=0; while :; do echo t$i; i=$((i+1)); sleep 0.2; done' >/dev/null 2>&1; up vm-t
+sleep 1; docker pause vm-t >/dev/null 2>&1; tp1="$(docker inspect -f '{{.State.Status}}' vm-t 2>&1)"
+t1="$(docker logs vm-t 2>/dev/null | wc -l | tr -d ' ')"; sleep 2; t2="$(docker logs vm-t 2>/dev/null | wc -l | tr -d ' ')"
+docker unpause vm-t >/dev/null 2>&1; sleep 1.5; t3="$(docker logs vm-t 2>/dev/null | wc -l | tr -d ' ')"
+tex="$(timeout 15 docker exec vm-t echo exec-ok 2>&1 | head -1)"
+# Each stop starts from a pause that took: a failed pause would let a plain stop pass.
+docker pause vm-t >/dev/null 2>&1; tp2="$(docker inspect -f '{{.State.Status}}' vm-t 2>&1)"
+t0=$(date +%s); docker stop -t 10 vm-t >/dev/null 2>&1; stop_s=$(( $(date +%s) - t0 ))
+tend="$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' vm-t 2>&1)"; tterm="$(docker logs vm-t 2>&1 | grep -c got-term)"
+docker rm -f vm-t >/dev/null 2>&1
+docker rm -f vm-t-runc >/dev/null 2>&1
+docker run -d --name vm-t-runc --runtime runc "${IMAGE}" sh -c 'trap "echo got-term; exit 3" TERM; while :; do sleep 0.2; done' >/dev/null 2>&1; sleep 1
+docker pause vm-t-runc >/dev/null 2>&1; rp="$(docker inspect -f '{{.State.Status}}' vm-t-runc 2>&1)"
+t0=$(date +%s); docker stop -t 10 vm-t-runc >/dev/null 2>&1; rstop_s=$(( $(date +%s) - t0 ))
+rend="$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' vm-t-runc 2>&1)"; rterm="$(docker logs vm-t-runc 2>&1 | grep -c got-term)"
+docker rm -f vm-t-runc >/dev/null 2>&1
+detail="terminal: ${tp1}, lines ${t1} then ${t2} after 2 s paused, ${t3} after unpause; exec after the cycle: ${tex}; stop from ${tp2}: ${tend} in ${stop_s} s, TERM trapped ${tterm}; runc: stop from ${rp}: ${rend} in ${rstop_s} s, TERM trapped ${rterm}"
+if [ "${tp1}" = paused ] && [ "${t1}" = "${t2}" ] && [ "${t3}" -gt "${t2}" ] && [ "${tex}" = exec-ok ] \
+  && [ "${tp2}" = paused ] && [ "${tend}" = "exited 3" ] && [ "${tterm}" -ge 1 ] && [ "${stop_s}" -le 5 ] \
+  && [ "${rp}" = paused ] && [ "${rend}" = "exited 3" ] && [ "${rterm}" -ge 1 ] && [ "${rstop_s}" -le 5 ]; then
+  record pause_terminal_and_stop true "${detail}"
+else
+  record pause_terminal_and_stop false "${detail}"
+fi
 
 # --- 9. Nothing is left, and the sweep removes the drives ---------------------------------------------------------
 pid_vm_p="$(docker inspect -f '{{.Id}}' vm-p 2>/dev/null)"

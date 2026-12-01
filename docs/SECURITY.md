@@ -887,7 +887,7 @@ The guest writes configs from the trusted shim verbatim and invokes the pinned r
 Workloads share the microVM's namespaces and receive full guest capabilities. The microVM is their isolation boundary.
 The terminal receiver uses only guest-local Unix sockets and the existing pinned containerd libraries.
 No new host-visible socket, share or entitlement is required.
-Pause, snapshot and checkpoint parity must account for runc state before those operations can be claimed.
+Pause uses runc's own freezer in the guest, so runc state stays live (D-090). Task checkpoint and restore are refused (D-114).
 
 ### MicroVM size (TD-048, D-051)
 

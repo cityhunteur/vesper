@@ -498,8 +498,8 @@ func (s *Service) Kill(ctx context.Context, r *taskAPI.KillRequest) (*emptypb.Em
 		}
 		return &emptypb.Empty{}, nil
 	case PhaseRunning:
-		// A paused guest cannot take a signal: its vCPUs are stopped. As a frozen runc container gets SIGKILL when it
-		// thaws, the microVM is resumed first (ADR 0011 slice 5).
+		// A frozen workload cannot act on a signal until it thaws. As a frozen runc container gets SIGKILL when it
+		// thaws, the workload is resumed first (ADR 0011 slice 5, D-090).
 		// Signal 0 only asks whether the process lives: it is answered without resuming.
 		if task, _ := s.getTask(r.ID); task != nil && task.paused.Load() {
 			if r.Signal == 0 {
@@ -717,13 +717,14 @@ func notImplemented(what string) error {
 	return errgrpc.ToGRPCf(errdefs.ErrNotImplemented, "%s is not supported by %s yet", what, "io.containerd.vesper.v2")
 }
 
-// Pause stops the microVM's vCPUs through its Firecracker (ADR 0011 slice 5): the whole guest halts, the task's
-// processes with it, as the cgroup freezer halts a runc container's. State reports PAUSED until Resume.
+// Pause freezes the workload's cgroup in the guest with runc pause, through the guest's control port (ADR 0011
+// slice 5, D-090; a Firecracker vCPU pause left the microVM taking no new vsock connection). No snapshot is taken,
+// so runc's state directory, cgroups and console socket stay live (TD-042). State reports PAUSED until Resume.
 func (s *Service) Pause(ctx context.Context, r *taskAPI.PauseRequest) (*emptypb.Empty, error) {
 	return s.setPaused(ctx, r.ID, true)
 }
 
-// Resume starts the microVM's vCPUs again.
+// Resume thaws the workload's cgroup with runc resume.
 func (s *Service) Resume(ctx context.Context, r *taskAPI.ResumeRequest) (*emptypb.Empty, error) {
 	return s.setPaused(ctx, r.ID, false)
 }
@@ -819,7 +820,7 @@ func (s *Service) ResizePty(ctx context.Context, r *taskAPI.ResizePtyRequest) (*
 	if !t.Terminal || t.Phase() != PhaseRunning {
 		return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "terminal session is not running")
 	}
-	// A paused guest would hold this lock through the resize deadline, and with it Resume and Kill.
+	// A resize of a frozen workload's terminal is refused, as an exec is, so that a pause has one defined state.
 	if task, _ := s.getTask(r.ID); task != nil && task.paused.Load() {
 		return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "task is paused; resume it first")
 	}

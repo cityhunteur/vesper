@@ -473,8 +473,8 @@ comparable performance runs against the stock release binary and publishes the c
 output, kill and delete (`make systemvm-shim-suite`); root drives are built block-first once per image layer
 chain and copied per task (`make systemvm-bundle-suite`); tasks survive a containerd restart and a dead shim
 leaves no microVM (`make systemvm-restart-suite`); exec, terminals with resize, stdin and signals go through
-sessions over private vsock ports (ADR 0006, `make systemvm-exec-suite`), and `Pause`, `Resume`, `Checkpoint` and
-`Update` are not supported; a microVM is sized from its task's limits (`make systemvm-microvm-size-suite`). From macOS,
+sessions over private vsock ports (ADR 0006, `make systemvm-exec-suite`), `Pause` and `Resume` freeze and thaw the workload with
+`runc pause` in the guest (D-090), and `Checkpoint` and `Update` are refused (D-114); a microVM is sized from its task's limits (`make systemvm-microvm-size-suite`). From macOS,
 `make docker-conformance` proves the Docker CLI (run, exec, ps, stop, rm, images, pull) through `vesper-proxy`
 with dockerd's errors intact and no bypass of the ingress, and `make ports-suite` proves `-p` ports on
 localhost through the bridge and the guest port relay (ADR 0005). `make binds-suite` proves host directories
@@ -539,7 +539,7 @@ or parity documents.
   typed RPC (TD-026), and its bridge socket is host-visible and owner-only, and connects only to the guest vsock ports in `bridge_allowed_ports` (TD-027, resolved).
   GitHub's macOS runners cannot boot the System VM, so every suite that needs it runs on developer hardware only
   (TD-005).
-- The shim does not support `Pause`, `Resume`, `Checkpoint` and `Update`; exec ports are not reclaimed until the
+- The shim refuses `Checkpoint` and `Update` (D-114); exec ports are not reclaimed until the
   task's microVM is deleted (TD-041). A `vesperd` microVM cannot be reattached: it stops when its `vesperd` process
   or the System VM restarts (TD-057).
 - A shim microVM reaches at most 40 directories below a bind's root and no path longer than 1,024 bytes (TD-067). A
