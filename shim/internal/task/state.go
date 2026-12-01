@@ -39,7 +39,8 @@ func (p Phase) String() string {
 
 // Task is one container task; the shim serves exactly one.
 type Task struct {
-	// paused: the microVM's vCPUs are paused (ADR 0011 slice 5); changed under opMu, read by State.
+	// paused: the workload's cgroup is frozen in the guest by runc pause (ADR 0011 slice 5, D-090); changed under
+	// opMu, read by State.
 	paused      atomic.Bool
 	opMu        sync.Mutex
 	mu          sync.Mutex

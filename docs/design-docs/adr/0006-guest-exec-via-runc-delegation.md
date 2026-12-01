@@ -85,7 +85,7 @@ What becomes harder, and the open items:
 - **Pause and snapshot parity is unresolved.** runc adds a state directory, a cgroup freezer and an open
   console socket that a Firecracker memory snapshot cannot cleanly restore, the same failure class seen with
   firecracker-containerd. This interaction is deferred and must be decided before pause/snapshot parity is
-  claimed with runc in the path.
+  claimed with runc in the path. (Decided: D-090 for pause, D-114 for checkpoint.)
 - **Overhead at 256 MiB is unverified** (TD-033); confirm runc fits the per-microVM budget before committing
   the terminal slice estimate.
 
@@ -136,7 +136,8 @@ Session `p<base-port>` names the control request, guest directory and invocation
 The microVM id also names the task, jail and console log.
 Malformed requests and runc startup failures return structured errors; the console retains detailed failures.
 The initial terminal size is the OCI console size, or 24×80 when absent.
-Pause and snapshot parity remain deferred. Port reuse is a follow-up after 16,125 execs per task.
+Pause and snapshot parity remain deferred. (Resolved later: pause uses `runc pause` in the guest, ADR 0011 slice 5 and
+D-090, so runc's state is never snapshotted; task checkpoint and restore are refused, D-114.) Port reuse is a follow-up after 16,125 execs per task.
 
 ## References
 

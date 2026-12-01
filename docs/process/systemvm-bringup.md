@@ -615,4 +615,4 @@ Legacy `vesper-workload --cmd` probes still use their original console path.
 The new shim supports terminal tasks, stdin EOF, separated stdout/stderr, exec, signal delivery and resize.
 `vesper-microvm launch ID --rootfs PATH --runc-smoke` provides the prerequisite proof.
 `make systemvm-exec-suite` writes `run/systemvm/exec-report.json`.
-Pause, snapshot and checkpoint compatibility with runc remain unresolved and unsupported by the shim.
+Pause and resume use `runc pause` and `resume` in the guest (D-090); the shim refuses task checkpoint and restore (D-114).

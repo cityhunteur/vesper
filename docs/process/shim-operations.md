@@ -57,5 +57,5 @@ IMAGE ID CMD` (from the host: `systemvmctl control ctr run NAME WORDS…`). Dock
 
 ## Known limits
 
-Rootfs cache growth (TD-035), at most 16,125 exec sessions per task (TD-041) and unresolved runc
-pause/snapshot compatibility (TD-042). Hardware suites run on developer machines; CI validates their capture (TD-005).
+Rootfs cache growth (TD-035), at most 16,125 exec sessions per task (TD-041); task checkpoint and restore are refused (D-114), and
+a pause whose reply is lost is not reconciled (TD-104). Hardware suites run on developer machines; CI validates their capture (TD-005).

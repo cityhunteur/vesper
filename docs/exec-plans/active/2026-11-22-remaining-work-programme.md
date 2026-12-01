@@ -134,7 +134,7 @@ Not yet written.
   runtime by exact name; refuse `--network container:`, network connect into a vesper container and the reverse,
   host devices, binds outside share mounts), the network and spoofing filters, mount classes (`resolv.conf`,
   `hosts`, `hostname`, named volumes, `tmpfs`), uid ownership under the remap, the root-drive model (TD-035,
-  TD-025, TD-031), Pause and Resume by vCPU pause with Checkpoint refused (TD-042), `Update`, and the amendments to
+  TD-025, TD-031), Pause and Resume (planned as a vCPU pause, built as `runc pause`, D-090) with Checkpoint refused (TD-042, D-114), `Update`, and the amendments to
   ADR 0009 and ADR 0010 by name. SECURITY.md then states what a microVM container reaches.
 - **B3 its own ExecPlan and slices.** Acceptance: `docker run --runtime vesper` starts a microVM; the Phase 4 suites
   (`docker-conformance`, `ports-suite`, `binds-suite`, `dns-suite`, `workflow-suite`, `crossarch-suite`) pass with

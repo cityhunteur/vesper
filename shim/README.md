@@ -24,7 +24,8 @@ The Go module pins containerd 2.1.5 and builds static Linux arm64 binaries with 
   A task follows created → running → stopped → deleted. Init exit waits for running exec exit events.
   Every init transition updates `vesper-task.json`. Exec records remain in memory; a dead shim destroys
   the entire microVM. `Stats` reports the VMM's cgroup v2 metrics. `Pids` reports its System VM pid.
-  `Pause`, `Resume`, `Checkpoint` and `Update` remain unsupported.
+  `Pause` and `Resume` run `runc pause` and `resume` in the guest (D-090). `Checkpoint`, a `Create` from a
+  checkpoint and `Update` return `ErrNotImplemented` (D-114; `TestCheckpointAndUpdateAreRefused`).
 - `cmd/vesper-authz` and `internal/authz`: dockerd's authorisation plugin in the System VM (ADR 0010, GH #194),
   standard library only. `internal/authz/policy.go` holds the allow-list of Docker API routes and the body rules
   for container and volume create; a request that is not listed, or a create whose body dockerd did not pass, is
