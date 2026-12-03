@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -46,7 +47,7 @@ func TestDockerRootAndFiles(t *testing.T) {
 	if _, ok := DockerRoot(&specs.Spec{Root: &specs.Root{Path: "rootfs"}}); ok {
 		t.Error("a ctr bundle was taken for dockerd's")
 	}
-	files, err := CheckDocker(s, cid, nil)
+	files, _, err := CheckDocker(s, cid, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func TestCheckDockerRefusals(t *testing.T) {
 	for name, change := range cases {
 		s := dockerSpec()
 		change(s)
-		if _, err := CheckDocker(s, cid, nil); err == nil {
+		if _, _, err := CheckDocker(s, cid, nil); err == nil {
 			t.Errorf("%s allowed", name)
 		} else if !strings.Contains(err.Error(), "ADR 0011") {
 			t.Errorf("%s: %v does not name ADR 0011", name, err)
@@ -81,7 +82,7 @@ func TestCheckDockerRefusals(t *testing.T) {
 	s.Mounts = append(s.Mounts,
 		specs.Mount{Destination: "/data", Type: "bind", Source: "/var/lib/docker/100000.100000/volumes/abc/_data"},
 		specs.Mount{Destination: "/sbin/docker-init", Type: "bind", Source: "/usr/bin/docker-init"})
-	if _, err := CheckDocker(s, cid, nil); err != nil {
+	if _, _, err := CheckDocker(s, cid, nil); err != nil {
 		t.Errorf("an anonymous volume and --init refused: %v", err)
 	}
 }
@@ -145,18 +146,79 @@ func TestCheckDockerShareBinds(t *testing.T) {
 	share := specs.Mount{Destination: "/src", Type: "bind", Source: "/Users/me/src"}
 	s := dockerSpec()
 	s.Mounts = append(s.Mounts, share)
-	if _, err := CheckDocker(s, cid, map[string]bool{"/src": true}); err != nil {
+	if _, _, err := CheckDocker(s, cid, map[string]bool{"/src": true}); err != nil {
 		t.Errorf("a share bind refused: %v", err)
 	}
-	if _, err := CheckDocker(s, cid, nil); err == nil || !strings.Contains(err.Error(), "shared macOS directory") {
+	if _, _, err := CheckDocker(s, cid, nil); err == nil || !strings.Contains(err.Error(), "shared macOS directory") {
 		t.Errorf("a bind outside the plan: %v", err)
 	}
 	for _, dest := range []string{"/dev/x", "/proc/y", "/sys", "/run/z"} {
 		s := dockerSpec()
 		s.Mounts = append(s.Mounts, specs.Mount{Destination: "/run", Type: "tmpfs", Source: "tmpfs"},
 			specs.Mount{Destination: dest, Type: "bind", Source: "/Users/me/src"})
-		if _, err := CheckDocker(s, cid, map[string]bool{dest: true}); err == nil || !strings.Contains(err.Error(), "mounts") {
+		if _, _, err := CheckDocker(s, cid, map[string]bool{dest: true}); err == nil || !strings.Contains(err.Error(), "mounts") {
 			t.Errorf("a share at %s under a guest mount: %v", dest, err)
 		}
+	}
+}
+
+func TestNamedVolumes(t *testing.T) {
+	anon := "/var/lib/docker/100000.100000/volumes/" + strings.Repeat("0a", 32) + "/_data"
+	s := dockerSpec()
+	s.Mounts = append(s.Mounts,
+		specs.Mount{Destination: "/var/lib/db/", Type: "bind", Source: "/var/lib/docker/100000.100000/volumes/proj_db/_data", Options: []string{"rbind"}},
+		specs.Mount{Destination: "/conf", Type: "bind", Source: "/var/lib/docker/100000.100000/volumes/conf/_data", Options: []string{"rbind", "ro"}},
+		specs.Mount{Destination: "/anon", Type: "bind", Source: anon, Options: []string{"rbind"}})
+	_, vols, err := CheckDocker(s, cid, nil)
+	if err != nil || len(vols) != 2 || vols[0].Name != "proj_db" || vols[0].Dest != "/var/lib/db" || vols[0].ReadOnly || !vols[1].ReadOnly {
+		t.Fatalf("CheckDocker = %+v, %v", vols, err)
+	}
+	enc, err := EncodeVolumes(vols)
+	if err != nil || vols[0].Device != "/dev/vdb" || vols[1].Device != "/dev/vdc" || len(vols[0].Label) != 16 {
+		t.Fatalf("EncodeVolumes = %s, %v", enc, err)
+	}
+	raw, err := GuestDockerConfig(s, nil, nil, "/run/sessions/p1028", map[string]string{VolumesAnnotation: enc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out specs.Spec
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range out.Mounts {
+		if m.Type == "ext4" {
+			got = append(got, m.Source+" "+m.Destination+" "+strings.Join(m.Options, ","))
+		}
+		if m.Destination == "/anon" {
+			t.Error("the anonymous volume got a mount")
+		}
+	}
+	if strings.Join(got, "; ") != "/dev/vdb /var/lib/db nosuid,nodev; /dev/vdc /conf nosuid,nodev,ro,noload" {
+		t.Errorf("guest mounts = %q", got)
+	}
+	if back, err := DecodeVolumes(out.Annotations[VolumesAnnotation]); err != nil || len(back) != 2 || back[1].Label != vols[1].Label {
+		t.Errorf("the annotation did not reach the guest config: %+v, %v", back, err)
+	}
+	// Refused: a share under a volume, a volume the guest covers, a volume twice, too many.
+	if _, _, err := CheckDocker(s, cid, map[string]bool{"/var/lib/db/sub": true}); err == nil || !strings.Contains(err.Error(), "mounts over it") {
+		t.Errorf("a share under a volume: %v", err)
+	}
+	for name, m := range map[string]specs.Mount{
+		"covered": {Destination: "/dev/shm/v", Type: "bind", Source: "/var/lib/docker/volumes/v/_data"},
+		"twice":   {Destination: "/again", Type: "bind", Source: "/var/lib/docker/100000.100000/volumes/proj_db/_data"},
+	} {
+		s2 := dockerSpec()
+		s2.Mounts = append(s2.Mounts, s.Mounts[len(s.Mounts)-3], m)
+		if _, _, err := CheckDocker(s2, cid, nil); err == nil {
+			t.Errorf("%s: allowed", name)
+		}
+	}
+	s3 := dockerSpec()
+	for i := 0; i < 9; i++ {
+		s3.Mounts = append(s3.Mounts, specs.Mount{Destination: fmt.Sprintf("/v%d", i), Type: "bind", Source: fmt.Sprintf("/var/lib/docker/volumes/v%d/_data", i)})
+	}
+	if _, _, err := CheckDocker(s3, cid, nil); err == nil || !strings.Contains(err.Error(), "at most 8") {
+		t.Errorf("nine volumes: %v", err)
 	}
 }

@@ -7,7 +7,9 @@
 # join a vesper container's namespaces; an amd64 image is refused at create, with or without --platform, naming
 # --runtime vesper-runc (D-103); on a user-defined network it reaches a peer by name and external names
 # through dockerd's resolver (slice 3); a bind from a shared macOS directory reads and writes through the container's
-# own share server, read-only when asked, on its last NIC, reaching nothing but the server (slice 4); after
+# own share server, read-only when asked, on its last NIC, reaching nothing but the server (slice 4); a named volume
+# is a drive of its own that keeps its data, for one microVM and one kind of runtime, holds a database, and goes with
+# its volume (D-120); after
 # `docker rm` nothing is left and the sweep removes the drive.
 # Needs `make systemvm-up-snapshot && make docker-up` (the share, DOCKER_MICROVM_SHARE) and outbound network for the
 # image. Writes
@@ -24,9 +26,10 @@ cd "${ROOT_DIR}"; mkdir -p "$(dirname "${REPORT}")"
 steps=()
 record() { local d; d="$(printf '%s' "$3" | tr '\n' ' ' | cut -c1-600 | sed 's/\\/\\\\/g; s/"/\\"/g')"; steps+=("{\"name\":\"$1\",\"ok\":$2,\"detail\":\"${d}\"}"); if [ "$2" = true ]; then echo "ok   $1"; else echo "FAIL $1: ${d:0:300}"; fi; }
 ctl() { "${CTL[@]}" "$@" 2>&1; }
-NAMES="vm-a vm-b vm-p vm-n vm-s vm-h vm-z vm-t vm-t-runc vm-l vm-m vm-c peer-a peer-n joiner"
+NAMES="vm-a vm-b vm-p vm-n vm-s vm-h vm-z vm-t vm-t-runc vm-l vm-m vm-c vm-v vm-v2 vm-v-runc vm-db peer-a peer-n joiner"
+VOLS="vesper-suite-vol vesper-suite-runc vesper-suite-late vesper-suite-db vesper-suite-own vesper-suite-two"
 NET="${DOCKER_MICROVM_NET:-vesper-microvm-net}"
-cleanup() { docker rm -f ${NAMES} >/dev/null 2>&1; docker network rm "${NET}" >/dev/null 2>&1; }
+cleanup() { docker rm -f ${NAMES} >/dev/null 2>&1; docker network rm "${NET}" >/dev/null 2>&1; docker volume rm ${VOLS} >/dev/null 2>&1; }
 trap cleanup EXIT
 [ -S "${SOCKET}" ] || { echo "docker-microvm-suite: ${SOCKET} missing; run 'make docker-up'" >&2; exit 2; }
 docker image inspect "${IMAGE}" >/dev/null 2>&1 || docker pull -q "${IMAGE}" >/dev/null 2>&1 || { echo "docker-microvm-suite: cannot pull ${IMAGE}" >&2; exit 2; }
@@ -268,6 +271,81 @@ if [ "${l1}" = "${l2}" ] && [ "${e1}" -ge 1 ] && [ "${e1}" = "${e2}" ] && [ "${e
 else
   record pause_repeats_after_a_lost_reply false "${detail}; ${lp} ${lu}"
 fi
+
+# --- 12. Named volumes (D-120): a drive for each, kept across containers, for one microVM and one runtime ----------
+DB_IMAGE="${DOCKER_MICROVM_DB_IMAGE:-postgres:16-alpine}"
+# 12a. A volume is an ext4 drive with the image's own files and owner (dockerd's copy), and no lost+found; what a
+# container writes, the next container reads; a read-only mount refuses a write.
+v1="$(docker run --rm --name vm-v --runtime vesper -v vesper-suite-vol:/var/spool/cron "${IMAGE}" sh -c 'awk "\$2==\"/var/spool/cron\"{print \$1, \$3}" /proc/mounts; ls -A /var/spool/cron | tr "\n" " "; stat -c %u:%g:%a /var/spool/cron; echo kept > /var/spool/cron/f' 2>&1 | tr '\n' ' ')"
+v2="$(docker run --rm --name vm-v --runtime vesper --user 1000:1000 -v vesper-suite-vol:/data:ro "${IMAGE}" sh -c 'cat /data/f; touch /data/g 2>&1 | grep -c Read-only; cat /sys/block/vdb/ro' 2>&1 | tr '\n' ' ')"
+case "${v1}|${v2}" in "/dev/vdb ext4 crontabs 0:0:755 |kept 1 1 ") record volume_is_a_drive_that_keeps_data true "first: ${v1}; second, read-only: ${v2}" ;;
+  *) record volume_is_a_drive_that_keeps_data false "first: ${v1}; second, read-only: ${v2}" ;; esac
+# 12b. One microVM at a time: a second running container is refused by name, and runs after the first stops.
+docker run -d --name vm-v --runtime vesper -v vesper-suite-vol:/data "${IMAGE}" sleep 600 >/dev/null 2>&1; up vm-v
+busy="$(docker run --rm --name vm-v2 --runtime vesper -v vesper-suite-vol:/data "${IMAGE}" true 2>&1 | tr '\n' ' ')"
+docker stop -t 1 vm-v >/dev/null 2>&1
+after="$(docker run --rm --name vm-v2 --runtime vesper -v vesper-suite-vol:/data "${IMAGE}" cat /data/f 2>&1 | tr '\n' ' ')"
+# A writer killed with its microVM leaves the journal to replay: a read-only mount is refused, a read-write one heals.
+docker start vm-v >/dev/null 2>&1; up vm-v; docker exec vm-v sh -c 'echo late > /data/late' >/dev/null 2>&1
+ctl microvm -- crash "$(docker inspect -f '{{.Id}}' vm-v 2>/dev/null)" >/dev/null; sleep 2
+dirty="$(docker run --rm --name vm-v2 --runtime vesper -v vesper-suite-vol:/data:ro "${IMAGE}" true 2>&1 | tr '\n' ' ')"
+healed="$(docker run --rm --name vm-v2 --runtime vesper -v vesper-suite-vol:/data "${IMAGE}" cat /data/f 2>&1 | tr '\n' ' ')"
+clean="$(docker run --rm --name vm-v2 --runtime vesper -v vesper-suite-vol:/data:ro "${IMAGE}" cat /data/f 2>&1 | tr '\n' ' ')"
+case "${busy}|${after}|${dirty}|${healed}|${clean}" in *"volume busy: the volume vesper-suite-vol"*"|kept |"*"not unmounted cleanly"*"|kept |kept ") record volume_has_one_microvm true "second: ${busy:0:200}; after the stop: ${after}; read-only after a crash: ${dirty:0:200}; then read-write: ${healed}; then read-only: ${clean}" ;;
+  *) record volume_has_one_microvm false "second: ${busy:0:300}; after the stop: ${after}; read-only after a crash: ${dirty:0:300}; then read-write: ${healed}; then read-only: ${clean}" ;; esac
+# 12c. One kind of runtime: runc is refused on a vesper volume at create, by -v, --mount and --volumes-from, and on a
+# volume that a vesper container has; vesper is refused on a volume that a runc container has, started or not.
+bad=""
+for opt in "-v vesper-suite-vol:/x" "--mount type=volume,source=vesper-suite-vol,target=/x" "--volumes-from vm-v"; do
+  # shellcheck disable=SC2086
+  out="$(docker create --name vm-v-runc --runtime vesper-runc ${opt} "${IMAGE}" true 2>&1)"
+  case "${out}" in *"(ADR 0011)"*) ;; *) bad="${bad} [runc ${opt}: ${out:0:120}]"; docker rm -f vm-v-runc >/dev/null 2>&1 ;; esac
+done
+# A container counts before its first start: dockerd starts one with a restart policy without asking the plugin.
+docker create --name vm-v-runc --runtime vesper-runc -v vesper-suite-late:/x "${IMAGE}" true >/dev/null 2>&1
+out="$(docker create --runtime vesper -v vesper-suite-late:/x "${IMAGE}" true 2>&1)"
+case "${out}" in *"vm-v-runc"*"(ADR 0011)"*) ;; *) bad="${bad} [vesper on a volume of a runc container that has not started: ${out:0:160}]"; docker rm -f "${out}" >/dev/null 2>&1 ;; esac
+docker rm -f vm-v-runc >/dev/null 2>&1
+docker create --name vm-v2 --runtime vesper -v vesper-suite-late:/x "${IMAGE}" true >/dev/null 2>&1
+out="$(docker create --name vm-v-runc --runtime vesper-runc -v vesper-suite-late:/x "${IMAGE}" true 2>&1)"
+case "${out}" in *"vm-v2"*"(ADR 0011)"*) ;; *) bad="${bad} [runc on a volume of a vesper container that has not started: ${out:0:160}]" ;; esac
+docker rm -f vm-v2 vm-v-runc >/dev/null 2>&1
+docker run -d --name vm-v-runc --runtime vesper-runc -v vesper-suite-runc:/x "${IMAGE}" sleep 600 >/dev/null 2>&1
+out="$(docker create --runtime vesper -v vesper-suite-runc:/x "${IMAGE}" true 2>&1)"
+case "${out}" in *"vm-v-runc"*"(ADR 0011)"*) ;; *) bad="${bad} [vesper on a runc container's volume: ${out:0:160}]"; docker rm -f "${out}" >/dev/null 2>&1 ;; esac
+docker rm -f vm-v-runc >/dev/null 2>&1
+# With that container gone, its data moves into the vesper volume.
+docker run --rm --runtime vesper-runc -v vesper-suite-runc:/x "${IMAGE}" sh -c 'echo from-runc > /x/f' >/dev/null 2>&1
+moved="$(docker run --rm --runtime vesper -v vesper-suite-runc:/x "${IMAGE}" cat /x/f 2>&1 | tr '\n' ' ')"
+[ "${moved}" = "from-runc " ] || bad="${bad} [data of a removed runc container: ${moved:0:160}]"
+[ -z "${bad}" ] && record volume_has_one_runtime true "runc refused by -v, --mount, --volumes-from and beside a vesper container; vesper refused beside a runc container, started or not; a removed runc container's data moved: ${moved}" || record volume_has_one_runtime false "${bad}"
+# 12d. A database keeps its rows across containers (initdb needs an empty directory that the server's user owns).
+if docker image inspect "${DB_IMAGE}" >/dev/null 2>&1 || docker pull -q "${DB_IMAGE}" >/dev/null 2>&1; then
+  pg() { docker run -d --name vm-db --runtime vesper -e POSTGRES_PASSWORD=x -v vesper-suite-db:/var/lib/postgresql/data "${DB_IMAGE}" >/dev/null 2>&1
+    local i; for i in $(seq 1 90); do docker exec vm-db psql -U postgres -tAc 'select 1' 2>/dev/null | grep -q 1 && return 0; sleep 1; done; return 1; }
+  # Two volumes are two drives, in the order of dockerd's mounts (by destination), and a directory the image gives to another user stays that user's.
+  two="$(docker run --rm --runtime vesper --entrypoint sh -v vesper-suite-own:/var/lib/postgresql/data -v vesper-suite-two:/two "${DB_IMAGE}" -c 'stat -c %U:%a /var/lib/postgresql/data; awk "\$3==\"ext4\" && \$1!=\"/dev/vda\"{print \$1, \$2}" /proc/mounts' 2>&1 | tr '\n' ' ')"
+  pg; w="$(docker exec vm-db psql -U postgres -tAc 'create table t(a int); insert into t values (42); select count(*) from t' 2>&1 | tail -1)"
+  docker rm -f vm-db >/dev/null 2>&1
+  pg; r="$(docker exec vm-db psql -U postgres -tAc 'select a from t' 2>&1 | tail -1)"; own="$(docker exec vm-db stat -c %U /var/lib/postgresql/data 2>&1)"
+  docker rm -f vm-db >/dev/null 2>&1
+  case "${w}|${r}|${own}|${two}" in "1|42|postgres|postgres:1777 /dev/vdb /two /dev/vdc /var/lib/postgresql/data ") record volume_holds_a_database true "${DB_IMAGE}: wrote ${w} row, a new container read ${r}; the directory is ${own}'s; two volumes: ${two}" ;;
+    *) record volume_holds_a_database false "${DB_IMAGE}: write: ${w}; read: ${r}; owner: ${own}; two volumes: ${two}; $(docker logs vm-db 2>&1 | tail -2 | tr '\n' ' ')" ;; esac
+else
+  record volume_holds_a_database false "cannot pull ${DB_IMAGE}"
+fi
+# 12e. The same name made again starts empty though the old image is still there (the shim tells them apart and
+# removes the old one), and a removed volume's image goes with the sweep.
+docker rm -f vm-v >/dev/null 2>&1
+before="$(ctl microvm -- volumes-list | grep -c '^VOLUME vesper-suite-vol ')"
+docker volume rm vesper-suite-vol >/dev/null 2>&1
+fresh="$(docker run --rm --runtime vesper -v vesper-suite-vol:/data "${IMAGE}" sh -c 'ls -A /data | wc -l' 2>&1 | tr -d ' \n')"
+again="$(ctl microvm -- volumes-list | grep -c '^VOLUME vesper-suite-vol ')"
+docker volume rm vesper-suite-vol >/dev/null 2>&1; sw="$(ctl microvm -- volumes-sweep | head -1)"
+gone="$(ctl microvm -- volumes-list | grep -c '^VOLUME vesper-suite-vol ')"
+case "${before}|${fresh}|${again}|${gone}" in "1|0|1|0") record volume_removed_with_its_image true "images before ${before}; the same name again holds ${fresh} files in ${again} image; after rm and ${sw}: ${gone}" ;;
+  *) record volume_removed_with_its_image false "images before ${before}; the same name again holds ${fresh} files in ${again} image(s); after rm and ${sw}: ${gone}" ;; esac
+docker volume rm ${VOLS} >/dev/null 2>&1; ctl microvm -- volumes-sweep >/dev/null
 
 # --- 9. Nothing is left, and the sweep removes the drives ---------------------------------------------------------
 pid_vm_p="$(docker inspect -f '{{.Id}}' vm-p 2>/dev/null)"

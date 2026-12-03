@@ -20,3 +20,7 @@ func ReadDockerFiles([]bundle.DockerFile) (map[string][]byte, error) { return ni
 func (m *MicroVM) PrepareDocker(context.Context, string, string, []specs.LinuxIDMapping, []specs.LinuxIDMapping) (string, bool, error) {
 	return "", false, errLinuxOnly
 }
+
+func (m *MicroVM) PrepareVolume(context.Context, string, string, []specs.LinuxIDMapping, []specs.LinuxIDMapping) (string, error) {
+	return "", errLinuxOnly
+}

@@ -95,6 +95,11 @@ head -c "$size" > "$dir/config.json"
 if [ "$op" = RUN ]; then
   why=$(/usr/bin/vesper-console shares mount "$dir" 2>/dev/ttyS0) || fail shares "$(printf '%s' "$why" | tr -d '"\\' | tr '\n' ' ' | head -c 300)"
 fi
+# A Docker task's named volumes (D-120): each is a drive that the task's runc mounts. The drive must carry the label
+# its config names, or the task does not start: a wrong drive would give it another volume's data.
+if [ "$op" = RUN ]; then
+  why=$(/usr/bin/vesper-console volumes "$dir" 2>/dev/ttyS0) || fail volumes "$(printf '%s' "$why" | tr -d '"\\' | tr '\n' ' ' | head -c 300)"
+fi
 # A Docker task's resolv.conf, hosts and hostname, bound from files/ by its config (ADR 0011 §4).
 if [ "$op" = RUN ]; then
   why=$(/usr/bin/vesper-console files "$dir" 2>/dev/ttyS0) || fail files "$(printf '%s' "$why" | tr -d '"\\' | tr '\n' ' ' | head -c 300)"

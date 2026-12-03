@@ -641,11 +641,23 @@ from its own microVM's server. Docker containers do not use the shim and still g
 ### Shares for `vesper` containers (ADR 0011 slice 4, D-086)
 
 - A `docker run --runtime vesper` container gets a bind only from a shared macOS directory, through its microVM's
-  own share server, as a `ctr` task does. The plugin refuses named volumes, `tmpfs` and `volume` mounts and binds of
-  System VM paths; its share check (`statfs` of the path or its deepest existing ancestor: virtio-fs) is
+  own share server, as a `ctr` task does. The plugin refuses `tmpfs` mounts, anonymous `volume` mounts and binds of
+  System VM paths (a named volume is a drive, below); its share check (`statfs` of the path or its deepest existing ancestor: virtio-fs) is
   advice, and the shim decides after resolving links
   (`bundle.CheckDocker`, `shares.MakePlan`). A share the guest's runc would mount over (`/proc`, `/sys`, `/dev`, a
   `tmpfs`) is refused, so a write never lands in a cover.
+- **A named volume is a drive** (D-120, ADR 0011 "Named volumes"). Its ext4 image is made from dockerd's data
+  directory by `mke2fs` and `debugfs` in a user namespace with the container's mapping; no tool of the System VM's
+  root reads the image after a guest has written it, and the System VM never mounts it. The image directory is
+  root's alone (0700); a launch links the image into the jail, where the jail user owns it. The guest gets a block
+  device and nothing of the System VM's file system: a read-only volume is a read-only device, and the guest checks
+  the device's label before its runc mounts it, so a wrong drive fails the start. One running microVM has a volume
+  (the link count), and the plugin keeps containers of the other runtimes off it, at create and at start, so no
+  process on the System VM's kernel works in a directory whose content a guest controls. Residuals: two starts that
+  race are not serialised between the plugin and the shim; a client of the Docker API can still bind dockerd's stale
+  directory for the volume by its path into a container of another runtime; a guest can leave a crafted ext4 for the
+  next guest's kernel to mount (as with any volume, the next container trusts what the last one wrote); a guest can fill its volume up to the image's size, and
+  volumes are not reserved on the data disk.
 - **The share link** is not the `ctr` tap: the share namespace holds `lo`, `vh0` (`169.254.77.1/30`) and the
   server; `vh1` moves into the container's namespace through its holder, checked by start time and namespace, and
   `tc` mirrors it with tap `vs0`, so the namespace's own stack never handles the frames. From the guest only the

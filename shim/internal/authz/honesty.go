@@ -29,7 +29,15 @@ func vesperContainer(op, ref string, filesOnly bool) string {
 		return fmt.Sprintf("%s is refused: dockerd's container store could not be read (%v)", op, err)
 	}
 	c, found := resolveContainer(ref, all)
-	if !found || c.runtime != VesperRuntime || (filesOnly && !c.started) {
+	if !found || c.runtime != VesperRuntime {
+		return ""
+	}
+	if filesOnly && !c.started {
+		// Before its first start the tree is the container's own, but a named volume's files are in its image, which
+		// dockerd does not see (D-120).
+		if len(c.volumes) > 0 {
+			return fmt.Sprintf("%s is refused for a vesper container with a named volume: dockerd's copy of the volume is not the volume", op)
+		}
 		return ""
 	}
 	return fmt.Sprintf("%s is refused for a vesper container: dockerd's copy of its files does not see the microVM's writes", op)

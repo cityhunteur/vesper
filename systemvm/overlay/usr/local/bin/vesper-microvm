@@ -123,6 +123,7 @@ NETNS=$STATE/netns
 CTRNS=$STATE/ctrns                 # a Docker task's network namespace, bound by the shim (ADR 0011 §2); records <id>.holder
 DISK_JAIL=/var/lib/vesper/state/microvm/jailer   # a Docker task's jail, on the data disk beside its drive (ADR 0011 §5)
 DRIVES=/var/lib/vesper/state/microvm/drives      # one drive per Docker container, swept when dockerd has forgotten it
+VOLUMES=/var/lib/vesper/state/microvm/volumes    # one image per named volume of vesper containers (D-120)
 REC=$STATE/records                 # records/<id>: "pid=<launch pid> start=<its start time> t=<epoch>"
 LOCK=$STATE/lock                   # serialises record and namespace creation with the reaper
 JUSER=vesper-shim-jail             # the uid 10000 user: the tap owner is given by name (netns.sh)
@@ -331,6 +332,7 @@ reap() { # one pass under the lock launch takes
   done
   unlock
   drives_sweep
+  volumes_sweep > /dev/null
   echo "REAP $reaped"
 }
 # ---- test hooks for the share network (make systemvm-sharenet-suite) ----
@@ -887,6 +889,28 @@ drives_sweep() {
   echo "SWEPT drives=$ds_n build=$ds_b"
 }
 
+# volumes-sweep: remove the image of each named volume dockerd no longer has, unless a jail still links it (D-120).
+# It does nothing when no volume directory of dockerd can be read: an image goes only on evidence that its volume
+# is gone. A volume removed and made again under one name is the shim's to tell (the image's name carries the
+# directory's generation); it sweeps before it uses an image.
+volumes_sweep() {
+  vs_n=0
+  vs_roots=$(ls -d /var/lib/docker/[0-9]*.[0-9]*/volumes /var/lib/docker/volumes 2>/dev/null)
+  if [ -z "$vs_roots" ]; then echo "SWEPT volumes=0 (no dockerd volume directory)"; return 0; fi
+  for v in "$VOLUMES"/*@*.ext4; do
+    [ -f "$v" ] || continue
+    vs_name=${v##*/}; vs_name=${vs_name%%@*}
+    case "$vs_name" in ''|*[!A-Za-z0-9_.-]*|.*) continue ;; esac
+    vs_keep=0
+    for r in $vs_roots; do [ -d "$r/$vs_name" ] && vs_keep=1; done
+    [ "$vs_keep" = 1 ] && continue
+    [ "$(stat -c %h "$v" 2>/dev/null)" = 1 ] || continue
+    rm -f "$v" && vs_n=$((vs_n + 1))
+  done
+  [ "$vs_n" -gt 0 ] && fstrim /var/lib/vesper/state 2>/dev/null
+  echo "SWEPT volumes=$vs_n"
+}
+
 # disk-sweep: at boot, before any task runs (vesper-data mount), the data-disk jails and build files of the last
 # boot go: their records, namespaces and shims were in tmpfs (council REL-2, REL-3). Drives stay.
 disk_sweep() {
@@ -904,6 +928,7 @@ launch() {
   # to the default score (D-107).
   echo 0 > /proc/$$/oom_score_adj 2>/dev/null
   mode=""; rootfs=""; cmd64=""; vsock=0; runc_smoke=0; guestexec=0; sharenet=0; probe=""
+  volumes=""; nvol=0
   unfs_spec=""; unfs_srcs=""; unfs_mounts=""; unfs_squash=0; mem=$MEM_MIB; vcpus=$VCPUS; cpumax=""; snaproom=0; ctrns=0; extra_crash=0; reserve=0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -924,6 +949,15 @@ launch() {
       --snapshot-room) snaproom=1 ;;
       --reserve-memory) reserve=1 ;;
       --ctrns) ctrns=1 ;;   # a Docker task: its namespace at $CTRNS/ID, its jail on the data disk (ADR 0011)
+      --volume)   # repeatable: IMAGE or IMAGE:ro, the image of a named volume, a further drive in the order given (D-120)
+        vl_path=${2:-}; vl_ro=false
+        case "$vl_path" in *:ro) vl_path=${vl_path%:ro}; vl_ro=true ;; esac
+        vl_base=${vl_path##*/}
+        case "$vl_path" in "$VOLUMES"/*.ext4) ;; *) echo "ERR bad --volume (an image in $VOLUMES)"; return 2 ;; esac
+        case "$vl_base" in *[!A-Za-z0-9_.@-]*|.*) echo "ERR bad --volume name"; return 2 ;; esac
+        [ "$vl_path" = "$VOLUMES/$vl_base" ] && [ -f "$vl_path" ] && [ ! -L "$vl_path" ] || { echo "ERR --volume $vl_base: no such image"; return 2; }
+        nvol=$((nvol + 1)); [ "$nvol" -le 8 ] || { echo "ERR more than 8 --volume"; return 2; }
+        volumes="$volumes${volumes:+ }$vl_path:$vl_ro"; shift ;;
       --rootfs) rootfs=$2; shift ;;
       --cmd) cmd64=$2; shift ;;
       --mem-mib)   # at most 7 digits keeps the byte arithmetic in range; the memory budget decides what fits
@@ -1077,6 +1111,24 @@ launch() {
     # A Docker task's drive outlives the task: the guest's flushes reach the data disk (council REL-7).
     [ "$ctrns" = 1 ] && drives='[{"drive_id":"rootfs","path_on_host":"/rootfs.ext4","is_root_device":true,"is_read_only":false,"cache_type":"Writeback"}]'
   fi
+  if [ -n "$volumes" ]; then
+    # A named volume's image is linked into the jail, as the root drive is. An image has one link when no microVM
+    # has it: a second link beside ours means another running container holds the volume, and two guests must not
+    # mount one ext4. The link is made before the count is read, so of two launches that race, neither goes on.
+    [ "$ctrns" = 1 ] && [ -n "$rootfs" ] || { echo "ERR --volume needs --ctrns and --rootfs"; cleanup "$id" > /dev/null; LAUNCHING=""; return 2; }
+    vn=0
+    for vol in $volumes; do
+      vro=${vol##*:}; vol=${vol%:*}
+      vn=$((vn + 1)); vname=${vol##*/}; vname=${vname%%@*}
+      ln "$vol" "$root/vol$vn.ext4" || { echo "ERR volume link: $vname"; cleanup "$id" > /dev/null; LAUNCHING=""; return 1; }
+      if [ "$(stat -c %h "$vol")" != 2 ]; then
+        echo "ERR volume busy: the volume $vname is in use by another running vesper container, and a volume is a drive that one microVM has at a time (ADR 0011); stop that container first"
+        cleanup "$id" > /dev/null; LAUNCHING=""; return 1
+      fi
+      # A read-only volume is a read-only drive: the guest cannot write it whatever it mounts.
+      drives="${drives%]},{\"drive_id\":\"vol$vn\",\"path_on_host\":\"/vol$vn.ext4\",\"is_root_device\":false,\"is_read_only\":$vro,\"cache_type\":\"Writeback\"}]"
+    done
+  fi
   [ "$extra_crash" = 1 ] && extra="$extra vesper_crash=1"
   if [ "$sharenet" = 1 ]; then
     extra="$extra vesper_share_net=$SHARE_GUEST/$SHARE_PREFIX"
@@ -1210,7 +1262,15 @@ cleanup_locked() {
   id=$1; pid=$(fcpid "$id")
   # A jailer this script started that has not exec'd Firecracker yet is no fcpid match (TD-060).
   [ -z "$pid" ] && [ "$LAUNCHING" = "$id" ] && proc_running "$JAILER_PID" && pid=$JAILER_PID
-  [ -n "$pid" ] && { kill -KILL "$pid" 2>/dev/null; proc_gone "$pid"; }
+  if [ -n "$pid" ]; then
+    kill -KILL "$pid" 2>/dev/null
+    # A Firecracker that has not gone yet may still write its drives. The jail's link is what tells the next launch
+    # that a named volume is taken, so a jail with a volume stays until the process is gone; the reaper removes it.
+    if ! proc_gone "$pid" && ls "$DISK_JAIL/firecracker/$id/root"/vol*.ext4 > /dev/null 2>&1; then
+      logger -t vesper-microvm "cleanup $id: pid $pid has not gone; its jail stays because it links a named volume"
+      echo "ERR cleanup: $id is still going"; return 1
+    fi
+  fi
   unfs_stop "$id"
   ctrns_links_down "$id"   # the data link only; the namespace is the task's until ctrns-down (ADR 0011 §6)
   rm -rf "$JAIL/firecracker/$id" "$DISK_JAIL/firecracker/$id"
@@ -1281,6 +1341,8 @@ case "$cmd" in
   ctrns-up) ctrns_up "$@" ;;
   ctrns-down) lock || { echo "ERR lifecycle lock"; exit 1; }; ctrns_down "$@"; rc=$?; unlock; exit $rc ;;
   drives-sweep) drives_sweep ;;
+  volumes-sweep) volumes_sweep ;;
+  volumes-list) for v in "$VOLUMES"/*@*.ext4; do [ -f "$v" ] && { vl=${v##*/}; echo "VOLUME ${vl%%@*} bytes=$(stat -c %s "$v") used=$(du -k "$v" | cut -f1)K links=$(stat -c %h "$v")"; }; done; echo "VOLUMES" ;;
   disk-sweep) lock || { echo "ERR lifecycle lock"; exit 1; }; disk_sweep; unlock ;;
   ctrns-show) valid_id "${1:-}" && [ -e "$CTRNS/$1" ] || { echo "ERR no namespace for ${1:-}"; exit 1; }
     nsenter --net="$CTRNS/$1" ip -o link | sed 's/^/LINK /'; nsenter --net="$CTRNS/$1" ip -o addr | sed 's/^/ADDR /'; sed 's/^/VMJSON /' "$DISK_JAIL/firecracker/$1/root/vm.json" 2>/dev/null; echo "CTRNS $1" ;;

@@ -218,9 +218,20 @@ func (s *Service) createDocker(ctx context.Context, r *taskAPI.CreateTaskRequest
 	for _, sh := range plan.Shares {
 		shareDests[sh.Dest] = true
 	}
-	files, err := bundle.CheckDocker(spec, r.ID, shareDests)
+	files, vols, err := bundle.CheckDocker(spec, r.ID, shareDests)
 	if err != nil {
 		return nil, errgrpc.ToGRPCf(errdefs.ErrInvalidArgument, "%v", err)
+	}
+	// Each named volume is a drive of the microVM (D-120): the guest learns its device and label from the config.
+	if len(vols) > 0 {
+		enc, err := bundle.EncodeVolumes(vols)
+		if err != nil {
+			return nil, errgrpc.ToGRPCf(errdefs.ErrInvalidArgument, "%v", err)
+		}
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations[bundle.VolumesAnnotation] = enc
 	}
 	// An image for another architecture is refused here, naming the runtime that can run it, and not left to fail in
 	// the guest with "exec format error" (D-099 G3).
@@ -248,6 +259,18 @@ func (s *Service) createDocker(ctx context.Context, r *taskAPI.CreateTaskRequest
 	if err != nil {
 		return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "%v", err)
 	}
+	var volumeArgs []string
+	for _, v := range vols {
+		vi, err := s.backend.PrepareVolume(ctx, v.Name, v.Source, uids, gids)
+		if err != nil {
+			return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "%v", err)
+		}
+		// A read-only volume is a read-only drive: the mount option alone would be the guest's to keep.
+		if v.ReadOnly {
+			vi += ":ro"
+		}
+		volumeArgs = append(volumeArgs, "--volume", vi)
+	}
 	netnsAt := time.Now()
 	holder, err := startNetns(ctx, r.ID, func() { s.holderGone(r.ID) })
 	if err != nil {
@@ -258,7 +281,7 @@ func (s *Service) createDocker(ctx context.Context, r *taskAPI.CreateTaskRequest
 		"drive_ms": netnsAt.Sub(driveAt).Milliseconds(), "netns_ms": time.Since(netnsAt).Milliseconds()}).Info("docker drive ready")
 	t.Image, t.Docker, t.Holder = image, true, holder
 	t.SetCreatedPid(holder)
-	t.LaunchArgs, t.SizeArgs = append([]string{"--ctrns"}, plan.LaunchArgs()...), size.LaunchArgs()
+	t.LaunchArgs, t.SizeArgs = append(append([]string{"--ctrns"}, plan.LaunchArgs()...), volumeArgs...), size.LaunchArgs()
 	t.Stdin, t.Stdout, t.Stderr, t.Terminal = r.Stdin, r.Stdout, r.Stderr, r.Terminal
 	s.task = t
 	s.persist(ctx, t)

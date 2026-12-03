@@ -69,7 +69,10 @@ adds vsock and runs `tini-static` with socat on port 1025.
 `vesper-guest-session` writes OCI configs verbatim, opens three socat stream relays and invokes runc. For a `RUN`
 session it first runs `vesper-console shares mount` (GH #160 M4): the shares listed in the config's annotation
 `io.vesper.shares` are mounted over NFS under `/newroot` (failure: `ERROR {"stage":"shares",...}`), and they are
-unmounted before `EXIT` and on abort. With `vesper_share_net=` the init also loads `nfsv3`
+unmounted before `EXIT` and on abort. It then runs `vesper-console volumes` (D-120): each named volume in the
+annotation `io.vesper.volumes` is a drive (`/dev/vdb` onwards) that must carry the label the config names (failure:
+`ERROR {"stage":"volumes",...}`); the task's runc mounts it. `vesper-microvm launch --volume IMAGE[:ro]` attaches
+the drives, `volumes-list` lists the images and `volumes-sweep` removes those whose volume is gone. With `vesper_share_net=` the init also loads `nfsv3`
 (`VESPER-NFS-CLIENT-OK|FAILED`); `prepare` copies every listed module with its `modules.dep` closure, and the list now
 includes `nfsv3`. With shares the init also listens on vsock port 1026 (at most 16 connections at once; `vesper-console shares replay`, GH #160
 M6) for host edits from the System VM's `vesper-unfs fanout`, which `vesper-share notify` starts; `vesper-microvm
