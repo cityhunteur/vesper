@@ -20,6 +20,8 @@ type pauseBackend struct {
 	paused     []bool
 	signals    []uint32
 	failResume bool
+	// loseReply: the next call is carried out and then reports an error, as when the guest's OK is lost (TD-104).
+	loseReply bool
 }
 
 func (b *pauseBackend) SetPaused(_ context.Context, _ string, paused bool) error {
@@ -27,6 +29,10 @@ func (b *pauseBackend) SetPaused(_ context.Context, _ string, paused bool) error
 		return errors.New("firecracker does not answer")
 	}
 	b.paused = append(b.paused, paused)
+	if b.loseReply {
+		b.loseReply = false
+		return errors.New("PAUSE reply: i/o timeout")
+	}
 	return nil
 }
 
@@ -119,5 +125,48 @@ func TestKillWhenResumeFails(t *testing.T) {
 	}
 	if _, err := s.Kill(ctx, &taskAPI.KillRequest{ID: "init", Signal: uint32(syscall.SIGKILL)}); err != nil {
 		t.Errorf("SIGKILL failed: %v", err)
+	}
+}
+
+// A pause the guest carried out but whose answer was lost does not strand the task: Resume and Pause both reach the
+// guest again, and a signal thaws the workload first (TD-104).
+func TestLostPauseReplyIsReconciled(t *testing.T) {
+	ctx := context.Background()
+	s, b := runningService(t)
+	b.loseReply = true
+	if _, err := s.Pause(ctx, &taskAPI.PauseRequest{ID: "init"}); err == nil {
+		t.Fatal("Pause succeeded though its reply was lost")
+	}
+	if _, err := s.Resume(ctx, &taskAPI.ResumeRequest{ID: "init"}); err != nil {
+		t.Fatalf("Resume after a lost pause reply: %v", err)
+	}
+	if got := state(t, s); got != tasktypes.Status_RUNNING {
+		t.Fatalf("state %v after Resume", got)
+	}
+	if _, err := s.Resume(ctx, &taskAPI.ResumeRequest{ID: "init"}); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("Resume once the state is known again: %v", err)
+	}
+
+	b.loseReply = true
+	_, _ = s.Pause(ctx, &taskAPI.PauseRequest{ID: "init"})
+	if _, err := s.Pause(ctx, &taskAPI.PauseRequest{ID: "init"}); err != nil {
+		t.Fatalf("a repeated Pause after a lost reply: %v", err)
+	}
+	if got := state(t, s); got != tasktypes.Status_PAUSED {
+		t.Fatalf("state %v after the repeated Pause", got)
+	}
+	_, _ = s.Resume(ctx, &taskAPI.ResumeRequest{ID: "init"})
+
+	b.loseReply = true
+	_, _ = s.Pause(ctx, &taskAPI.PauseRequest{ID: "init"})
+	b.paused = nil
+	if _, err := s.Kill(ctx, &taskAPI.KillRequest{ID: "init", Signal: uint32(syscall.SIGTERM)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.paused) != 1 || b.paused[0] || len(b.signals) != 1 {
+		t.Errorf("Kill after a lost pause reply: resumes %v, signals %v", b.paused, b.signals)
+	}
+	if _, err := s.Resume(ctx, &taskAPI.ResumeRequest{ID: "init"}); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("Resume after the signal's thaw: %v", err)
 	}
 }

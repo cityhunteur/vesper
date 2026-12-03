@@ -501,7 +501,13 @@ func (s *Service) Kill(ctx context.Context, r *taskAPI.KillRequest) (*emptypb.Em
 		// A frozen workload cannot act on a signal until it thaws. As a frozen runc container gets SIGKILL when it
 		// thaws, the workload is resumed first (ADR 0011 slice 5, D-090).
 		// Signal 0 only asks whether the process lives: it is answered without resuming.
-		if task, _ := s.getTask(r.ID); task != nil && task.paused.Load() {
+		if task, _ := s.getTask(r.ID); task != nil && !task.paused.Load() && task.pauseUnknown.Load() && r.ExecID == "" && r.Signal != 0 {
+			// An unanswered pause may have frozen the workload (TD-104): thaw it before the signal. A failure here
+			// does not stop the signal; the workload may never have been frozen.
+			if err := s.backend.SetPaused(ctx, r.ID, false); err == nil {
+				task.pauseUnknown.Store(false)
+			}
+		} else if task != nil && task.paused.Load() {
 			if r.Signal == 0 {
 				return &emptypb.Empty{}, nil
 			}
@@ -510,6 +516,7 @@ func (s *Service) Kill(ctx context.Context, r *taskAPI.KillRequest) (*emptypb.Em
 				return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "task is paused; resume it first")
 			}
 			if err := s.backend.SetPaused(ctx, r.ID, false); err != nil {
+				task.pauseUnknown.Store(true)
 				if r.Signal == uint32(syscall.SIGKILL) {
 					// A paused guest that cannot be resumed still dies: the bounded wait stops its VMM (review of D-090).
 					go s.killFallback(r.ID, t)
@@ -518,6 +525,7 @@ func (s *Service) Kill(ctx context.Context, r *taskAPI.KillRequest) (*emptypb.Em
 				return nil, errgrpc.ToGRPCf(errdefs.ErrUnknown, "resume before the signal: %v", err)
 			}
 			task.paused.Store(false)
+			task.pauseUnknown.Store(false)
 			s.publish(ctx, runtime.TaskResumedEventTopic, &eventstypes.TaskResumed{ContainerID: r.ID})
 		}
 		// A SIGKILL to the init process starts a bounded wait for its EXIT, outside the operation lock. The guest
@@ -739,16 +747,22 @@ func (s *Service) setPaused(ctx context.Context, id string, paused bool) (*empty
 	if t.Phase() != PhaseRunning || t.exiting {
 		return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "task must be running")
 	}
-	if t.paused.Load() == paused {
+	// After an unanswered pause or resume the flag may be wrong, so the guest decides: it answers OK when the
+	// workload is already in the asked state (TD-104).
+	if t.paused.Load() == paused && !t.pauseUnknown.Load() {
 		if paused {
 			return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "task is already paused")
 		}
 		return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "task is not paused")
 	}
 	if err := s.backend.SetPaused(ctx, id, paused); err != nil {
+		t.pauseUnknown.Store(true)
 		return nil, errgrpc.ToGRPCf(errdefs.ErrUnknown, "%v", err)
 	}
-	t.paused.Store(paused)
+	t.pauseUnknown.Store(false)
+	if t.paused.Swap(paused) == paused {
+		return &emptypb.Empty{}, nil // the flag was right after all: no second event
+	}
 	if paused {
 		s.publish(ctx, runtime.TaskPausedEventTopic, &eventstypes.TaskPaused{ContainerID: id})
 	} else {
