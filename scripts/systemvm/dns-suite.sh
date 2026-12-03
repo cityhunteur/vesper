@@ -10,6 +10,7 @@ REPORT="${ROOT_DIR}/run/systemvm/dns-report.json"
 STACK="${ROOT_DIR}/scripts/systemvm/fixtures/dns-stack.yml"
 IMAGE="${DNS_IMAGE:-alpine:3.22}"
 EXTERNAL="${DNS_EXTERNAL_HOST:-registry-1.docker.io}"
+AAAA_HOST="${DNS_AAAA_HOST:-one.one.one.one}"   # a name with both A and AAAA records
 DOCKER="${DOCKER_BIN:-docker}"
 # VESPER_DOCKER_RUNTIME=vesper runs every container of the suite in a microVM (ADR 0011 slice 3); empty is dockerd's
 # default runtime.
@@ -39,8 +40,21 @@ out="$("${DOCKER}" run --rm "${RUN_ARGS[@]}" "${IMAGE}" sh -c "getent hosts ${EX
 [ -n "${out}" ] && record external_dns_default_bridge true "${EXTERNAL} -> ${out}" || record external_dns_default_bridge false "no answer for ${EXTERNAL}"
 out="$("${DOCKER}" run --rm "${RUN_ARGS[@]}" "${IMAGE}" sh -c "nc -zw5 ${EXTERNAL} 443 && echo connected" 2>&1)"
 [ "${out}" = "connected" ] && record external_tcp_egress true "${EXTERNAL}:443 reachable through the System VM NAT" || record external_tcp_egress false "${out}"
-# host-gateway is the NAT gateway, the macOS host (TD-039, D-074): the same address as the default-bridge resolver.
-gw="${rc_out#nameserver }"; gw="${gw%% *}"
+# host-gateway is the NAT gateway, the macOS host (TD-039, D-074), as the System VM's default route names it.
+view="$(cargo run -q --bin systemvmctl -- control containers dns-view 2>/dev/null | head -1)"
+gw="$(printf '%s' "${view}" | sed -n 's/.* gateway=\([0-9.]*\).*/\1/p')"; route6="${view##* route6=}"
+# The forwarder (TD-039, D-117) is the default bridge's resolver, and gives the name to a container that did not ask.
+case "${view}|${rc_out}" in "DNS up "*"|nameserver 169.254.79.1 ") record forwarder_is_the_resolver true "${view}; ${rc_out}" ;; *) record forwarder_is_the_resolver false "${view}; ${rc_out}" ;; esac
+out="$("${DOCKER}" run --rm "${RUN_ARGS[@]}" "${IMAGE}" sh -c "getent hosts host.docker.internal | awk '{print \$1}' | head -1; getent hosts gateway.docker.internal | awk '{print \$1}' | head -1" 2>&1 | tr '\n' ' ')"
+[ -n "${gw}" ] && [ "${out}" = "${gw} ${gw} " ] && record host_name_without_add_host true "host.docker.internal and gateway.docker.internal -> ${out}" || record host_name_without_add_host false "-> ${out:-none}, NAT gateway ${gw:-unknown}"
+# AAAA: no answer while the System VM has no IPv6 default route, so a client does not try an address it cannot reach.
+a4="$("${DOCKER}" run --rm "${RUN_ARGS[@]}" "${IMAGE}" sh -c "nslookup -type=a ${AAAA_HOST} 2>&1 | sed '1,2d' | grep -c 'Address: *[0-9.]*\$'" 2>&1)"
+a6="$("${DOCKER}" run --rm "${RUN_ARGS[@]}" "${IMAGE}" sh -c "nslookup -type=aaaa ${AAAA_HOST} 2>&1 | sed '1,2d' | grep -c 'Address: .*:.*:'" 2>&1)"
+if [ "${a4:-0}" -ge 1 ] 2>/dev/null && { { [ "${route6}" = no ] && [ "${a6}" = 0 ]; } || { [ "${route6}" = yes ] && [ "${a6:-0}" -ge 1 ]; }; }; then
+  record aaaa_follows_the_ipv6_route true "${AAAA_HOST}: ${a4} A, ${a6} AAAA; System VM IPv6 default route: ${route6}"
+else
+  record aaaa_follows_the_ipv6_route false "${AAAA_HOST}: ${a4} A, ${a6} AAAA; System VM IPv6 default route: ${route6}"
+fi
 out="$("${DOCKER}" run --rm "${RUN_ARGS[@]}" --add-host host.docker.internal:host-gateway "${IMAGE}" sh -c "getent hosts host.docker.internal | awk '{print \$1}' | head -1" 2>&1)"
 [ -n "${gw}" ] && [ "${out}" = "${gw}" ] && record host_gateway_is_the_mac true "host.docker.internal -> ${out}, the NAT gateway" || record host_gateway_is_the_mac false "host.docker.internal -> ${out:-none}, NAT gateway ${gw:-unknown}"
 
@@ -61,6 +75,7 @@ except OSError:
 for _ in $(seq 1 40); do [ -s "${portfile}" ] && break; sleep 0.05; done
 port="$(head -1 "${portfile}")"
 out="$("${DOCKER}" run --rm "${RUN_ARGS[@]}" --add-host host.docker.internal:host-gateway "${IMAGE}" wget -qO- -T 5 "http://host.docker.internal:${port}/" 2>&1)"
+# The listener takes one connection, so the same check without --add-host gets a second listener further down.
 kill "${lp}" 2>/dev/null; wait "${lp}" 2>/dev/null; rm -f "${portfile}"
 [ -n "${gw}" ] && [ "${out}" = "${token}" ] && record mac_listener_reachable true "a listener on the Mac at ${gw}:${port} answered the container through host.docker.internal" || record mac_listener_reachable false "gateway ${gw:-none} port ${port:-none}: ${out:-no answer}"
 run_stack() { # suffix -> records web ip, subnet, resolver
@@ -72,6 +87,8 @@ run_stack() { # suffix -> records web ip, subnet, resolver
   echo "${resolver}|${web_ip}|${subnet}"
 }
 first="$(run_stack)"; IFS='|' read -r resolver web_ip subnet <<<"${first}"
+hd="$(cexec sh -c 'getent hosts host.docker.internal | awk "{print \$1}" | head -1' 2>/dev/null | tr -d '\r')"
+[ -n "${gw}" ] && [ "${hd}" = "${gw}" ] && record host_name_from_compose_network true "host.docker.internal via 127.0.0.11 -> ${hd}, with no extra_hosts" || record host_name_from_compose_network false "-> ${hd:-none}, NAT gateway ${gw:-unknown}"
 [ "${resolver}" = "nameserver 127.0.0.11" ] && record compose_embedded_resolver true "client resolv.conf: ${resolver} (dockerd embedded DNS); network ${subnet}" || record compose_embedded_resolver false "${first}"
 [ -n "${web_ip}" ] && record service_discovery_resolves true "web -> ${web_ip}" || record service_discovery_resolves false "web did not resolve: ${first}"
 out="$(cexec sh -c 'wget -qO- -T 5 http://web/ 2>&1 | tr -d "\r"' 2>&1)"

@@ -30,3 +30,6 @@ GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOFLAGS=-mod=mod go build -trimpath \
   -ldflags="-s -w -buildid=" -o "${ROOT_DIR}/build/shim/vesper-udp-relay" ./cmd/vesper-udp-relay
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOFLAGS=-mod=mod go build -trimpath \
   -ldflags="-s -w -buildid=" -o "${ROOT_DIR}/build/shim/vesper-stream-relay" ./cmd/vesper-stream-relay
+# The DNS forwarder for containers (TD-039, D-117); etc/init.d/vesper-dns runs it.
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOFLAGS=-mod=mod go build -trimpath \
+  -ldflags="-s -w -buildid=" -o "${ROOT_DIR}/build/shim/vesper-dns" ./cmd/vesper-dns

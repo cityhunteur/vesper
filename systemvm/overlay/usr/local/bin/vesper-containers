@@ -26,6 +26,21 @@ set -u
 REC=/var/lib/vesper/state/containers-mode
 RUN=/run/vesper/containers
 CONF=/etc/docker/daemon.json
+DNS_ADDR=169.254.79.1   # etc/init.d/vesper-dns
+DNS_UP=/etc/resolv.conf.upstream   # the DHCP client's resolvers (etc/udhcpc/udhcpc.conf)
+# dns_ready: the forwarder answers a question for host.docker.internal now (busybox nslookup; 2 s at most).
+dns_ready() { timeout 2 nslookup -type=a -timeout=1 host.docker.internal "$DNS_ADDR" >/dev/null 2>&1; }
+# dns_resolv: /etc/resolv.conf names the forwarder when it answers now, and is a link to the DHCP client's file
+# otherwise. dockerd has no option for another file: it gives containers /etc/resolv.conf, and its resolver on a
+# user-defined network sends the questions of that file from the System VM's namespace. (Those of a `dns` option it
+# sends from the container's namespace, where a `vesper` task's links pass every answer to the guest, TD-105.)
+dns_resolv() {
+  if [ "${1:-}" != off ] && dns_ready; then
+    { echo "nameserver $DNS_ADDR"; grep -E '^(search|options) ' "$DNS_UP" 2>/dev/null || true; } > /etc/resolv.conf.new \
+      && chmod 644 /etc/resolv.conf.new && mv -f /etc/resolv.conf.new /etc/resolv.conf && return 0
+  fi
+  ln -sfn "$DNS_UP" /etc/resolv.conf
+}
 SOCK=/run/docker/plugins/vesper-authz.sock
 STORE=/var/lib/docker
 REMAP=dockremap
@@ -140,6 +155,7 @@ prepare() {
       vesper.default-runtime=*) echo "vesper-containers: $w is not vesper or vesper-runc; the default stays vesper-runc" >&2 ;;
     esac
   done
+  dns_resolv
   printf '{"userns-remap":"default","authorization-plugins":["vesper-authz"],"runtimes":{"vesper-runc":{"path":"/usr/bin/vesper-runc"},"vesper":{"runtimeType":"io.containerd.vesper.v2"}},"default-runtime":"%s","containerd":"/run/containerd/containerd.sock"%s}\n' "$dr" "${hg:+,\"host-gateway-ips\":[\"$hg\"]}" > "$CONF.new" \
     && mv -f "$CONF.new" "$CONF" || refuse write-daemon-json
   legacy_store > "$RUN.legacy" # counted once a boot; HEALTH reads it on every poll
@@ -155,7 +171,8 @@ status() {
       [ -S "$SOCK" ] || authz="${authz:-stopped}:no-socket" ;;
   esac
   legacy=$(cat "$RUN.legacy" 2>/dev/null || echo unknown)
-  echo "CONTAINERS $st authz=${authz:-stopped} legacy=$legacy"
+  dns=off; grep -q "^nameserver $DNS_ADDR\$" /etc/resolv.conf 2>/dev/null && { dns=down; dns_ready && dns=up; }
+  echo "CONTAINERS $st authz=${authz:-stopped} legacy=$legacy dns=$dns"
 }
 
 test_authz() {
@@ -184,5 +201,10 @@ case "${1:-}" in
   test-authz) test_authz "${2:-}" ;;
   prepare) prepare ;;
   status) status ;;
+  dns-ready) dns_ready ;;
+  dns-view)   # what the forwarder works from: its state, the macOS host, and whether AAAA questions are passed on
+    v=down; dns_ready && v=up
+    r6=no; ip -6 route show default 2>/dev/null | grep -q '^default' && r6=yes
+    echo "DNS $v gateway=$(ip -4 route show default 2>/dev/null | awk '$1=="default"{print $3; exit}') route6=$r6" ;;
   *) echo "ERR usage: vesper-containers prepare|status|test-authz stop|start|test-legacy plant|check"; exit 2 ;;
 esac
