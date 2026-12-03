@@ -681,7 +681,8 @@ from its own microVM's server. Docker containers do not use the shim and still g
   VM still sees a directory macOS deleted and remade under the same name (up to 15 s, TD-071). They are opened by
   `vesper-unfs run` with `openat2` beneath the share mount, with no symbolic link on the way
   and no crossing to another mount, then cloned into detached mount trees (`open_tree`) with their final attributes
-  (`nosuid,nodev,noexec`, plus `ro` for a read-only source). Nothing binds from a directory source's path again; a file
+  (`nosuid,nodev,noexec`, plus `ro` for a read-only source; `noexec` binds the server, which never executes a file, and
+  not the guest: the server grants a client EXECUTE on a regular file by its execute bits, TD-114, D-124). Nothing binds from a directory source's path again; a file
   source's path is looked at again to attach a file that replaced it (D-052, below), and the directories on the way
   to a read-only source inside a read-write one are opened again each second, by the same rules, only to learn
   their numbers (TD-080, below). A symbolic link, a

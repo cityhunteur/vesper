@@ -59,6 +59,13 @@ run -v "${SHARE}:/data" "${IMAGE}" sh -c 'echo from-container > /data/c.txt && c
 h="$(stat -f '%u:%g %Lp' "${SHARE}/c.txt" 2>&1)"; c="$(cat "${SHARE}/c.txt" 2>&1)"; g="$(run -v "${SHARE}:/data" "${IMAGE}" sh -c 'stat -c "%u:%g %a" /data/c.txt' 2>&1)"
 if [ "${c}" = "from-container" ] && [ "${h}" = "${host_owner} 640" ] && [ "${g}" = "0:0 640" ]; then record container_write_owned_by_host_user true "container wrote c.txt, chmod 640 kept, chown 1000:1000 ignored; host sees ${h}, guest sees ${g}"; else record container_write_owned_by_host_user false "host ${h} content ${c}; guest ${g}"; fi
 
+# TD-114: a file on a share runs when it has an execute bit, for root and for another user, and not without one. On
+# the vesper runtime the share server's own view of the share is noexec, and it once answered that nothing may run.
+printf '#!/bin/sh\necho ran-as-$(id -u)\n' > "${SHARE}/run.sh"; chmod 755 "${SHARE}/run.sh"; cp "${SHARE}/run.sh" "${SHARE}/norun.sh"; chmod 644 "${SHARE}/norun.sh"
+out="$(run -v "${SHARE}:/data" "${IMAGE}" sh -c '/data/run.sh; (/data/norun.sh) 2>/dev/null || echo refused' 2>&1 | tr '\n' ' ')"
+outu="$(run -u 1000:1000 -v "${SHARE}:/data" "${IMAGE}" /data/run.sh 2>&1 | tr '\n' ' ')"
+[ "${out}" = "ran-as-0 refused " ] && [ "${outu}" = "ran-as-1000 " ] && record share_file_is_executable true "root: ${out}; uid 1000: ${outu}" || record share_file_is_executable false "root: ${out}; uid 1000: ${outu}"
+rm -f "${SHARE}/run.sh" "${SHARE}/norun.sh"
 out="$(run -v "${SHARE_RO}:/ro" "${IMAGE}" sh -c 'cat /ro/ro.txt && echo x > /ro/y.txt' 2>&1 | tr '\n' ' ')"
 case "${out}" in *"Read-only file system"*) record readonly_share_enforced true "${out}" ;; *) record readonly_share_enforced false "${out}" ;; esac
 out="$(run -v "${SHARE}:/data:ro" "${IMAGE}" sh -c 'echo x > /data/z.txt' 2>&1 | tail -1)"
