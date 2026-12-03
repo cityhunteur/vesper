@@ -222,3 +222,28 @@ func TestNamedVolumes(t *testing.T) {
 		t.Errorf("nine volumes: %v", err)
 	}
 }
+
+// An anonymous volume in a share is a cover; one elsewhere is not; a read-only one is refused (council SEC-02).
+func TestCovers(t *testing.T) {
+	anon := func(n string) string {
+		return "/var/lib/docker/100000.100000/volumes/" + strings.Repeat(n, 32) + "/_data"
+	}
+	s := dockerSpec()
+	s.Mounts = append(s.Mounts,
+		specs.Mount{Destination: "/app", Type: "bind", Source: "/Users/me/app"},
+		specs.Mount{Destination: "/app/node_modules/", Type: "bind", Source: anon("0a"), Options: []string{"rbind"}},
+		specs.Mount{Destination: "/application/cache", Type: "bind", Source: anon("0b"), Options: []string{"rbind"}},
+		specs.Mount{Destination: "/app/data", Type: "bind", Source: "/var/lib/docker/100000.100000/volumes/proj_db/_data", Options: []string{"rbind"}})
+	got := Covers(s, map[string]bool{"/app": true})
+	if len(got) != 1 || got[0] != "/app/node_modules" {
+		t.Errorf("covers = %v, want [/app/node_modules]", got)
+	}
+	if got := Covers(s, nil); len(got) != 0 {
+		t.Errorf("covers without shares = %v", got)
+	}
+	ro := dockerSpec()
+	ro.Mounts = append(ro.Mounts, specs.Mount{Destination: "/cache", Type: "bind", Source: anon("0c"), Options: []string{"rbind", "ro"}})
+	if _, _, err := CheckDocker(ro, cid, nil); err == nil || !strings.Contains(err.Error(), "read-only anonymous volume") {
+		t.Errorf("a read-only anonymous volume: %v", err)
+	}
+}

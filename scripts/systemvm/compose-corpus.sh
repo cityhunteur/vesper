@@ -6,7 +6,8 @@
 #   legacy   the same stack with DOCKER_BUILDKIT=0, when the first attempt failed and the stack builds an image
 #   runc     the same stack with every service on vesper-runc, when a failure was not in the build
 # The report gives, for each stack, the failing stage (build, up, probe, leak), a class (refused: the authorisation
-# plugin's own message; build; up; probe; leak) and the outcome of each attempt. The System VM is restarted with the
+# plugin's own message; build; up; probe; leak) and the outcome of each attempt. Builds use a buildkitd in a vesper
+# microVM (scripts/systemvm/builder-up.sh) with CORPUS_BUILDER_MEMORY and CORPUS_BUILDER_CPUS. The System VM is restarted with the
 # corpus directory shared, CORPUS_CPUS and CORPUS_MEMORY_MIB, and `vesper.default-runtime=vesper`; the launch config
 # is restored and the System VM restarted on every exit. CORPUS_BOOTED=1 uses the running System VM as it is.
 #   usage: compose-corpus.sh [NAME...]     (no name: every stack of fixtures/compose-corpus.txt)
@@ -32,8 +33,11 @@ cargo build -q --bin systemvmctl || exit 2
 CTL="${ROOT_DIR}/target/debug/systemvmctl"
 command -v git >/dev/null && docker compose version >/dev/null 2>&1 || { echo "compose-corpus: git and docker compose are required" >&2; exit 2; }
 
+# A start straight after a stop has failed once with "The storage device attachment is invalid" (2026-12-03), so the
+# start is tried a second time after a wait.
 restart() { bash scripts/systemvm/docker-down.sh >/dev/null 2>&1; bash scripts/systemvm/down.sh >/dev/null 2>&1
-  bash scripts/systemvm/up.sh >/dev/null 2>&1 && bash scripts/systemvm/docker-up.sh >/dev/null 2>&1; }
+  bash scripts/systemvm/up.sh >/dev/null 2>&1 || { sleep 5; bash scripts/systemvm/down.sh >/dev/null 2>&1; bash scripts/systemvm/up.sh >/dev/null 2>&1; } || return 1
+  bash scripts/systemvm/docker-up.sh >/dev/null 2>&1; }
 restore() {
   trap - EXIT INT TERM
   [ -f "${SAVED}" ] || return 0
@@ -57,6 +61,21 @@ json.dump(c, open(sys.argv[1], "w"), indent=2)' "${CFG}"
 fi
 dr="$(docker info --format '{{.DefaultRuntime}} {{.NCPU}} {{.MemTotal}}' 2>&1)"
 case "${dr}" in "vesper "*) ;; *) echo "compose-corpus: dockerd's default runtime is not vesper: ${dr}" >&2; exit 2 ;; esac
+
+# Builds go to a buildkitd in a vesper microVM, as a user's do after `make docker-builder-up` with BUILDX_BUILDER set
+# (TD-107, D-121). The corpus has a builder, a cache volume and a buildx configuration of its own, removed at the end,
+# so a run does not depend on an earlier one and does not touch the user's builder. CORPUS_BUILDER=0 runs without it.
+export BUILDX_CONFIG="${ROOT_DIR}/run/systemvm/compose-corpus-buildx"
+export VESPER_BUILDER=vesper-corpus VESPER_BUILDER_CONTAINER=vesper-buildkit-corpus VESPER_BUILDER_VOLUME=vesper-buildkit-corpus-state
+export VESPER_BUILDER_MEMORY="${CORPUS_BUILDER_MEMORY:-3g}" VESPER_BUILDER_CPUS="${CORPUS_BUILDER_CPUS:-4}"
+builder_down() { [ "${CORPUS_BUILDER:-1}" = 1 ] && VESPER_BUILDER_PRUNE=1 bash scripts/systemvm/builder-down.sh >/dev/null 2>&1; return 0; }
+unset BUILDX_BUILDER
+if [ "${CORPUS_BUILDER:-1}" = 1 ]; then
+  mkdir -p "${BUILDX_CONFIG}"; builder_down
+  trap 'builder_down; restore' EXIT
+  bash scripts/systemvm/builder-up.sh </dev/null || { echo "compose-corpus: the builder did not start" >&2; exit 2; }
+  export BUILDX_BUILDER="${VESPER_BUILDER}"
+fi
 
 # limit SECONDS COMMAND...: the command, ended after SECONDS (macOS has no timeout(1)).
 limit() { perl -e 'my $s = shift; my $p = fork; if (!$p) { setpgrp(0, 0); exec @ARGV; exit 127 }
@@ -92,6 +111,14 @@ attempt() {
     else A_DETAIL="rc=${rc} $(grep -v '^ *$' "${log}" | tail -4 | one_line 400)"; fi
     if grep -qE 'Created|Creating|Starting|Started' "${log}"; then A_STAGE=up; else A_STAGE=build; [ "${A_CLASS}" = refused ] || A_CLASS=build; fi
     [ ${rc} -eq 124 ] && A_DETAIL="no result in ${UP_S} s; ${A_DETAIL}"
+    # What a failed start leaves to read: each container's state, its last lines and its health checks' output.
+    if [ "${A_STAGE}" = up ]; then
+      { echo "--- states"; docker compose "${args[@]}" ps -a --format '{{.Service}}={{.State}} {{.Status}}'
+        echo "--- logs"; docker compose "${args[@]}" logs --tail 15
+        echo "--- health"; for id in $(docker compose "${args[@]}" ps -aq); do
+          docker inspect -f '{{.Name}}: {{if .State.Health}}{{.State.Health.Status}}{{range .State.Health.Log}} [{{.ExitCode}}: {{.Output}}]{{end}}{{else}}no check{{end}}' "${id}"; done
+      } >> "${log}" 2>&1 </dev/null
+    fi
   else
     A_STAGE=probe; A_CLASS=probe
     local end=$(( $(date +%s) + WAIT_S ))
@@ -112,10 +139,23 @@ attempt() {
     st="$("${CTL}" control microvm status "${id}" 2>/dev/null | head -1)"
     case "${st}" in RUNNING*) A_LEAK=$(( A_LEAK + 1 )); echo "LEAK ${st}" >> "${log}" ;; esac
   done
+  sweep
   if [ "${A_LEAK}" -gt 0 ]; then A_OK=false; A_STAGE=leak; A_CLASS=leak; A_DETAIL="${A_LEAK} microVM(s) still run after down; ${A_DETAIL}"; fi
 }
 
 RESULTS="${LOGS}/results.tsv"; : > "${RESULTS}"
+# Containers and volumes that were there before the corpus (the builder among them) stay; what an attempt leaves beyond
+# its own `down` (the legacy builder's failed steps, a container whose removal failed) is removed after it, because
+# each one holds a drive's reservation on the data disk and would fail a later stack's start.
+# The sweep is for the System VM the corpus started for itself: with CORPUS_BOOTED=1 the daemon may be in use, and only
+# the stack's own `down` cleans up. A list that cannot be read ends the run: an empty one would name nothing to keep
+# (council SEC-01).
+KEEP=" $(docker ps -aq --no-trunc | tr '\n' ' ')" && KEEPV=" $(docker volume ls -q | tr '\n' ' ')" \
+  && docker info >/dev/null 2>&1 || { echo "compose-corpus: cannot list the daemon's containers and volumes" >&2; exit 2; }
+sweep() { local x
+  [ "${CORPUS_BOOTED:-0}" != 1 ] || return 0
+  for x in $(docker ps -aq --no-trunc 2>/dev/null); do case "${KEEP}" in *" ${x} "*) ;; *) docker rm -f -v "${x}" >/dev/null 2>&1 ;; esac; done
+  for x in $(docker volume ls -q 2>/dev/null); do case "${KEEPV}" in *" ${x} "*) ;; *) docker volume rm "${x}" >/dev/null 2>&1 ;; esac; done; }
 want=" $* "
 while IFS='|' read -r name repo commit sub file url codes; do
   case "${name}" in ''|'#'*) continue ;; esac
@@ -145,7 +185,7 @@ if docker image inspect "${IMAGE}" >/dev/null 2>&1 || docker pull -q "${IMAGE}" 
 fi
 
 python3 -I - "${RESULTS}" "${REPORT}" "${dr}" "$(git rev-parse HEAD)" ${times[@]+"${times[@]}"} <<'PY'
-import json, math, sys, time
+import json, math, os, sys, time
 rows, report, dr, sha, times = sys.argv[1], sys.argv[2], sys.argv[3].split(), sys.argv[4], sorted(int(x) for x in sys.argv[5:])
 stacks = []
 for line in open(rows):
@@ -160,7 +200,7 @@ for s in stacks:
         classes[s["class"]] = classes.get(s["class"], 0) + 1
 pct = lambda p: times[max(0, math.ceil(p / 100 * len(times)) - 1)] if times else None
 out = {"suite": "compose-corpus", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "git_sha": sha,
-       "default_runtime": dr[0], "systemvm_cpus": int(dr[1]), "systemvm_memory_bytes": int(dr[2]),
+       "default_runtime": dr[0], "builder": os.environ.get("BUILDX_BUILDER") or "none", "systemvm_cpus": int(dr[1]), "systemvm_memory_bytes": int(dr[2]),
        "stacks": stacks, "passed_stacks": passed, "total_stacks": len(stacks), "failure_classes": classes,
        "run_true_ms": {"runs": len(times), "p50": pct(50), "p95": pct(95)},
        "passed": bool(stacks) and passed == len(stacks)}

@@ -33,17 +33,22 @@ var ProbeTimeout = 3 * time.Second
 // would hold mount(2) for minutes. Each mount runs in a child (MountOne), killed when this runs out.
 var MountTimeout = 5 * time.Second
 
-// readList reads the share list from the session's OCI config.
-func readList(sessionDir string) ([]Share, error) {
+// readList reads the share list and the cover list from the session's OCI config.
+func readList(sessionDir string) ([]Share, []string, error) {
 	raw, err := os.ReadFile(filepath.Join(sessionDir, "config.json"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var spec specs.Spec
 	if err := json.Unmarshal(raw, &spec); err != nil {
-		return nil, fmt.Errorf("config: %w", err)
+		return nil, nil, fmt.Errorf("config: %w", err)
 	}
-	return FromAnnotations(spec.Annotations)
+	list, err := FromAnnotations(spec.Annotations)
+	if err != nil {
+		return nil, nil, err
+	}
+	covers, err := CoversFromAnnotations(spec.Annotations)
+	return list, covers, err
 }
 
 // openInRoot opens dest beneath root as if root were "/" (symbolic links in the image resolve inside it), making
@@ -104,7 +109,7 @@ func probe() error {
 // MountAll mounts the session's shares under root (the task's root, /newroot), shallowest destination first, and
 // records them. A session without shares does nothing. On a failure it unmounts what it mounted.
 func MountAll(sessionDir, root string) error {
-	list, err := readList(sessionDir)
+	list, covers, err := readList(sessionDir)
 	if err != nil || len(list) == 0 {
 		return err
 	}
@@ -116,6 +121,20 @@ func MountAll(sessionDir, root string) error {
 		return err
 	}
 	defer unix.Close(rfd)
+	// The drive's directory for each cover is opened now, while no share hides it (made when the image has none).
+	under := map[string]int{}
+	defer func() {
+		for _, fd := range under {
+			unix.Close(fd)
+		}
+	}()
+	for _, c := range covers {
+		fd, err := openInRoot(rfd, c)
+		if err != nil {
+			return fmt.Errorf("anonymous volume %s: %w", c, err)
+		}
+		under[c] = fd
+	}
 	var done []string
 	hiddenUp := map[string]bool{} // one hidden mount for each export and mode, however many destinations bind it
 	for _, s := range Sorted(list) {
@@ -139,8 +158,35 @@ func MountAll(sessionDir, root string) error {
 			return err
 		}
 	}
+	// Each cover: the drive's directory bound over its place in the share (the place is made in the share when it is
+	// missing, as dockerd makes a mount point), shallowest first.
+	for _, c := range covers {
+		err := coverOne(rfd, under[c], c)
+		if err == nil {
+			done = append(done, coverMark+c)
+			err = os.WriteFile(filepath.Join(sessionDir, mountedFile), []byte(strings.Join(done, "\n")+"\n"), 0o600)
+		}
+		if err != nil {
+			unmountList(rfd, done)
+			return fmt.Errorf("anonymous volume %s: %w", c, err)
+		}
+	}
 	return nil
 }
+
+// coverOne binds the directory under (of the container's drive) on dest beneath root, which is in a share by now.
+func coverOne(rfd, under int, dest string) error {
+	fd, err := openInRoot(rfd, dest)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	return unix.Mount(fmt.Sprintf("/proc/self/fd/%d", under), fmt.Sprintf("/proc/self/fd/%d", fd), "", unix.MS_BIND|unix.MS_REC, "")
+}
+
+// coverMark starts a line of the mount record that names a cover: a bind of the container's own drive inside the
+// task's root, unmounted as a share is and left out of Mounted, because it is not a share.
+const coverMark = "^"
 
 // hiddenMark starts a line of the mount record that names a guest path outside the task's root: the hidden mount of
 // a file share's export.
@@ -158,7 +204,7 @@ func Mounted(sessionDir, root string) ([]string, error) {
 	}
 	var out []string
 	for _, l := range strings.Split(string(raw), "\n") {
-		if l == "" || strings.HasPrefix(l, hiddenMark) {
+		if l == "" || strings.HasPrefix(l, hiddenMark) || strings.HasPrefix(l, coverMark) {
 			continue
 		}
 		out = append(out, filepath.Join(root, l))
@@ -488,7 +534,7 @@ func unmountList(rfd int, dests []string) error {
 		if h, ok := strings.CutPrefix(dests[i], hiddenMark); ok {
 			fd, err = unix.Open(h, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		} else {
-			fd, err = unix.Openat2(rfd, strings.TrimPrefix(dests[i], "/"), &unix.OpenHow{
+			fd, err = unix.Openat2(rfd, strings.TrimPrefix(strings.TrimPrefix(dests[i], coverMark), "/"), &unix.OpenHow{
 				Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_IN_ROOT | unix.RESOLVE_NO_MAGICLINKS})
 		}
 		if err != nil {
@@ -533,7 +579,7 @@ func Replay(r io.Reader, sessionDir, root string) (touched, missing, rejected in
 	files := map[string]bool{}
 	byDest := map[string]Share{}
 	load := func() {
-		list, err := readList(sessionDir)
+		list, _, err := readList(sessionDir)
 		if err != nil {
 			return
 		}

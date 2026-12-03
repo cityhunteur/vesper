@@ -180,6 +180,21 @@ type hostConfig struct {
 	}
 }
 
+// dockerSocketHint says what a container that binds dockerd's socket (Portainer, Traefik's Docker provider,
+// Watchtower) can expect: no socket of the System VM reaches a microVM, and with vesper-runc the bind mounts but the
+// remapped container cannot open it, because Docker's API is root on the System VM (ADR 0010, TD-110).
+func dockerSocketHint(src string) string {
+	switch path.Clean(src) {
+	case "/var/run/docker.sock", "/run/docker.sock":
+		return "; no container drives Docker here: with --runtime vesper-runc the socket mounts but cannot be opened (ADR 0010)"
+	}
+	return ""
+}
+
+// vesperNetworksMax is the most networks of a vesper container: each is a tap and a device of its microVM
+// (CTR_NETS_MAX in vesper-microvm, TD-111).
+const vesperNetworksMax = 4
+
 func denyVesper(format string, a ...any) Decision {
 	return Decision{Reason: "vesper: " + fmt.Sprintf(format, a...) + " (ADR 0011)"}
 }
@@ -212,11 +227,20 @@ func checkVesperCreate(c *createBody) Decision {
 			continue
 		}
 		if !OnShare(src) {
-			return denyVesper("-v %s is refused for the vesper runtime: only binds from a shared macOS directory reach its microVM", src)
+			return denyVesper("-v %s is refused for the vesper runtime: only binds from a shared macOS directory reach its microVM%s", src, dockerSocketHint(src))
 		}
 	}
 	for _, m := range h.Mounts {
-		if strings.EqualFold(m.Type, "volume") && m.Source != "" {
+		if strings.EqualFold(m.Type, "volume") && m.Source == "" {
+			// An anonymous volume (Compose writes `- /app/node_modules` this way): dockerd names it with 64
+			// hexadecimal digits, and its directory in the container's drive stands in, as for an image's VOLUME
+			// (ADR 0011 §4). It lives and dies with the drive.
+			if m.VolumeOptions != nil && (m.VolumeOptions.Subpath != "" || m.VolumeOptions.DriverConfig != nil) {
+				return denyVesper("--mount type=volume with volume options and no source is refused for the vesper runtime")
+			}
+			continue
+		}
+		if strings.EqualFold(m.Type, "volume") {
 			if m.VolumeOptions != nil && m.VolumeOptions.Subpath != "" {
 				return denyVesper("--mount type=volume with volume-subpath is refused for the vesper runtime")
 			}
@@ -230,7 +254,7 @@ func checkVesperCreate(c *createBody) Decision {
 			return denyVesper("--mount type=%s is refused for the vesper runtime: only named volumes and binds from a shared macOS directory reach its microVM", m.Type)
 		}
 		if !OnShare(m.Source) {
-			return denyVesper("--mount source=%s is refused for the vesper runtime: only binds from a shared macOS directory reach its microVM", m.Source)
+			return denyVesper("--mount source=%s is refused for the vesper runtime: only binds from a shared macOS directory reach its microVM%s", m.Source, dockerSocketHint(m.Source))
 		}
 	}
 	if named > volumes.Max {
@@ -245,8 +269,8 @@ func checkVesperCreate(c *createBody) Decision {
 		}
 	}
 	if c.NetworkingConfig != nil {
-		if len(c.NetworkingConfig.EndpointsConfig) > 1 {
-			return denyVesper("a vesper container gets one network at create")
+		if n := len(c.NetworkingConfig.EndpointsConfig); n > vesperNetworksMax {
+			return denyVesper("%d networks are refused for the vesper runtime: each is a device of its microVM, and it has at most %d", n, vesperNetworksMax)
 		}
 		for name := range c.NetworkingConfig.EndpointsConfig {
 			if name == "host" {
