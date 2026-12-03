@@ -24,7 +24,7 @@ cd "${ROOT_DIR}"; mkdir -p "$(dirname "${REPORT}")"
 steps=()
 record() { local d; d="$(printf '%s' "$3" | tr '\n' ' ' | cut -c1-600 | sed 's/\\/\\\\/g; s/"/\\"/g')"; steps+=("{\"name\":\"$1\",\"ok\":$2,\"detail\":\"${d}\"}"); if [ "$2" = true ]; then echo "ok   $1"; else echo "FAIL $1: ${d:0:300}"; fi; }
 ctl() { "${CTL[@]}" "$@" 2>&1; }
-NAMES="vm-a vm-b vm-p vm-n vm-s vm-h vm-z vm-t vm-t-runc vm-l vm-c peer-a peer-n joiner"
+NAMES="vm-a vm-b vm-p vm-n vm-s vm-h vm-z vm-t vm-t-runc vm-l vm-m vm-c peer-a peer-n joiner"
 NET="${DOCKER_MICROVM_NET:-vesper-microvm-net}"
 cleanup() { docker rm -f ${NAMES} >/dev/null 2>&1; docker network rm "${NET}" >/dev/null 2>&1; }
 trap cleanup EXIT
@@ -88,6 +88,19 @@ mac="$(docker exec vm-p sh -c "m=\$(cat /sys/class/net/eth0/address); ifconfig e
 after="$(docker exec vm-p sh -c "nc -w 3 ${peer} 9000" 2>&1)"
 case "${sp}|${mac}|${after}" in *no-reply*"|"*no-reply*"|peer-ok") record spoofed_frames_go_nowhere true "address: ${sp}; MAC: ${mac}; real: ${after}" ;;
   *) record spoofed_frames_go_nowhere false "address: ${sp}; MAC: ${mac}; real: ${after}" ;; esac
+# TD-106: dockerd announces a container's address with eth0's MAC, which is not the guest's. A neighbour that holds
+# that MAC for the address must still reach the guest (here: a permanent entry in another guest).
+docker run -d --name vm-m --runtime vesper "${IMAGE}" sh -c 'while true; do echo mac-ok | nc -l -p 9200; done' >/dev/null 2>&1; up vm-m
+mip="$(docker inspect -f '{{.NetworkSettings.IPAddress}}' vm-m 2>/dev/null)"; dmac="$(docker inspect -f '{{.NetworkSettings.MacAddress}}' vm-m 2>/dev/null)"
+gmac="$(docker exec vm-m cat /sys/class/net/eth0/address 2>/dev/null)"
+viad="$(docker exec vm-p sh -c "arp -s ${mip} ${dmac} && (nc -w 3 ${mip} 9200 || echo no-reply); arp -d ${mip}" 2>&1 | tr '\n' ' ')"
+viag="$(docker exec vm-p sh -c "nc -w 3 ${mip} 9200 || echo no-reply" 2>&1 | tr '\n' ' ')"
+docker rm -f vm-m >/dev/null 2>&1
+if [ -n "${dmac}" ] && [ -n "${gmac}" ] && [ "${dmac}" != "${gmac}" ] && [ "${viad}" = "mac-ok " ] && [ "${viag}" = "mac-ok " ]; then
+  record reached_by_dockerds_mac true "${mip}: dockerd's MAC ${dmac}, the guest's ${gmac}; through dockerd's: ${viad}; through the guest's: ${viag}"
+else
+  record reached_by_dockerds_mac false "${mip}: dockerd's MAC ${dmac:-none}, the guest's ${gmac:-none}; through dockerd's: ${viad}; through the guest's: ${viag}"
+fi
 
 # --- 7. Writes survive stop and start ------------------------------------------------------------------------------
 docker exec vm-a sh -c 'echo kept-across-starts > /kept.txt' >/dev/null 2>&1
