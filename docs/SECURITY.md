@@ -817,6 +817,26 @@ share namespace (ADR 0009, D-034) and away from Vesper's own state.
   and in an inotify handler on a replayed host edit, with no wait; with `--runtime runc`, or with the replay as
   root, the same checks fail (`run/GH-194/td062/control.txt`).
 
+### The DNS forwarder for containers (TD-039, D-117)
+
+`vesper-dns` listens on `169.254.79.1:53` (UDP and TCP), an address on the System VM's loopback device. Every
+container and every `vesper` guest can reach it; macOS cannot. It is the one System VM process that reads bytes a
+container chose without dockerd in between, so it is small and bounded:
+
+- It binds as root, then sets its groups, gid and uid to `nobody` and checks that root cannot be taken back.
+- It reads the 12-byte header and one question. A response, another opcode, a question count other than one, a
+  compressed or overlong name or a short message gets a format error. Everything after the question is passed on
+  unread. `go test -fuzz FuzzAnswer` covers the parser.
+- It answers two names itself, `host.docker.internal` and `gateway.docker.internal`, and keeps no cache, so one
+  container cannot plant an answer for another. An upstream answer is passed on only when its id, opcode and
+  question are the query's, from a socket connected to that upstream for that one query.
+- Bounds: 256 UDP questions and 64 TCP connections in flight, an eighth of each for one source address, 4096 bytes
+  for a datagram, 30 s for a TCP connection, 3.5 s for a question.
+- Accepted: containers on a user-defined network arrive through dockerd's resolver from the System VM's own
+  address and share one bound; a container that forges source addresses (`NET_RAW` on its bridge) is not held to
+  the per-source bound. Both can slow name resolution for others, which a container could already do to the
+  upstream resolver; neither reaches the System VM's files or other containers' answers.
+
 ## Staging and the snapshot store (ADR 0007, slice 5)
 
 Files reach a `vesperd` jail only through `vesperd` itself: `vesperd --stage SRC:DEST` (tokens on `LAUNCHAPI`,

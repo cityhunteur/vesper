@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+# The DNS forwarder for containers (TD-039, D-117): in a mapped boot /etc/resolv.conf names 169.254.79.1, and dockerd
+# gives that file to every container. It answers host.docker.internal with the macOS host, answers AAAA with no data while the System VM
+# has no IPv6 default route, and passes the rest to the resolvers the DHCP client was given (etc/udhcpc/udhcpc.conf). vesper-services starts it before
+# dockerd; it is not in a runlevel, because an unmapped boot runs without it. It binds port 53 as root and then
+# runs as nobody.
+description="Vesper DNS forwarder for containers"
+supervisor=supervise-daemon
+command=/usr/bin/vesper-dns
+command_args="169.254.79.1 /etc/resolv.conf.upstream"
+error_logger="/usr/local/bin/vesper-boundlog /var/log/vesper-dns.log"
+respawn_delay=1
+respawn_max=0
+
+depend() {
+  need localmount
+  before docker
+}
+
+# The address is on the loopback device, so it needs no kernel module and is local to the System VM on every bridge.
+# Protected from the OOM killer like dockerd (D-107): without it no container resolves a name.
+start_pre() {
+  ip -4 addr show dev lo | grep -q ' 169\.254\.79\.1/32 ' || ip addr add 169.254.79.1/32 dev lo || return 1
+  echo -900 > /proc/self/oom_score_adj
+}

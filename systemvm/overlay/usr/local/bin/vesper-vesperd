@@ -296,7 +296,9 @@ eth0_cidr() {
 eth0_subnet() { c=$(eth0_cidr) && [ -n "$c" ] && x=$(cidr_net "$c") && set -- $x && echo "$(int2ip "$1")/$2"; }
 resolver4() {
   t=$(test_env VESPERD_TEST_RESOLVER); [ -n "$t" ] && { echo "$t"; return; }
-  awk '$1=="nameserver" && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print $2; exit}' /etc/resolv.conf 2>/dev/null
+  # The DHCP client's resolvers, not the containers' forwarder that /etc/resolv.conf may name (TD-039, D-117).
+  rf=/etc/resolv.conf.upstream; [ -s "$rf" ] || rf=/etc/resolv.conf
+  awk '$1=="nameserver" && $2 != "169.254.79.1" && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print $2; exit}' "$rf" 2>/dev/null
 }
 # A tap's gateway ADDR/PREFIX under nat: inside RFC 1918, prefix 16..30, a host address, clear of eth0's subnet,
 # docker0, the veth pool and the resolver. Prints a reason on failure.

@@ -26,6 +26,11 @@ The Go module pins containerd 2.1.5 and builds static Linux arm64 binaries with 
   the entire microVM. `Stats` reports the VMM's cgroup v2 metrics. `Pids` reports its System VM pid.
   `Pause` and `Resume` run `runc pause` and `resume` in the guest (D-090). `Checkpoint`, a `Create` from a
   checkpoint and `Update` return `ErrNotImplemented` (D-114; `TestCheckpointAndUpdateAreRefused`).
+- `cmd/vesper-dns` and `internal/dnsfwd`: the System VM's DNS forwarder for containers (TD-039, D-117). It answers
+  `host.docker.internal` and `gateway.docker.internal` with the IPv4 default gateway, answers AAAA with no data
+  while there is no IPv6 default route, and passes every other question unchanged to the DHCP client's resolvers.
+  It reads only the header and one question of a message; bounds are in `serve.go`. Built by `build-shim.sh` and
+  installed as `/usr/bin/vesper-dns`.
 - `cmd/vesper-authz` and `internal/authz`: dockerd's authorisation plugin in the System VM (ADR 0010, GH #194),
   standard library only. `internal/authz/policy.go` holds the allow-list of Docker API routes and the body rules
   for container and volume create; a request that is not listed, or a create whose body dockerd did not pass, is

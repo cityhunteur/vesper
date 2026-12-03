@@ -315,9 +315,15 @@ Containers on the default bridge inherit the System VM's resolver, which DHCP se
 (`nameserver 192.168.64.1`); user-defined and compose networks use dockerd's embedded DNS (`127.0.0.11`), which
 answers service names and aliases and forwards everything else to that resolver. The System VM's network mode is
 `nat` from the image lock and dockerd runs with its default bridge and address pools, so the defaults are the
-same on every boot. Caveats: the host resolver may return IPv6 addresses although containers have no IPv6
-route (clients fall back to IPv4); `host.docker.internal` is not provided (TD-039). `make dns-suite`
-(`scripts/systemvm/dns-suite.sh` with `fixtures/dns-stack.yml`) runs the GH #30 checklist (12 steps) from macOS
+same on every boot. In a mapped boot that resolver is the System VM's DNS forwarder (`vesper-dns` on `169.254.79.1`, TD-039, D-117):
+`/etc/resolv.conf` names it, and the DHCP client writes the resolvers it is given to `/etc/resolv.conf.upstream`
+(`etc/udhcpc/udhcpc.conf`). The forwarder answers `host.docker.internal` and `gateway.docker.internal` with the NAT
+gateway, answers an AAAA question with no data while the System VM has no IPv6 default route, and passes the rest
+on. When it does not answer at boot, `/etc/resolv.conf` is a link to the upstream file and HEALTH reports
+`"dns":"off"`; a forwarder that stops later is respawned, and HEALTH reports `"dns":"down"` meanwhile. Caveat: with an
+IPv6 default route the resolver returns IPv6 addresses although containers have no IPv6 route (clients fall back to
+IPv4, as on Linux). `make dns-suite`
+(`scripts/systemvm/dns-suite.sh` with `fixtures/dns-stack.yml`) runs the GH #30 checklist (18 steps) from macOS
 into `run/systemvm/dns-report.json`.
 
 ### Cross-architecture containers (GH #39)

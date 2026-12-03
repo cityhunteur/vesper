@@ -29,6 +29,9 @@ start() {
     # so its DHCP wait does not delay the login prompt either.
     if rc-service networking start > /dev/null 2>&1; then
       touch /run/vesper/net-ready
+      # The DHCP client wrote its resolvers to /etc/resolv.conf.upstream (etc/udhcpc/udhcpc.conf); the System VM
+      # uses them directly until vesper-containers names the DNS forwarder (TD-039, D-117).
+      ln -sfn /etc/resolv.conf.upstream /etc/resolv.conf
       echo "vesper: networking up" > /dev/console
     else
       echo "vesper: networking failed to start" > /dev/console
@@ -38,6 +41,14 @@ start() {
     echo "vesper: $(/usr/local/bin/vesper-data mount 2>&1 | tail -1)" > /dev/console
     # Container confinement (ADR 0010): remapped containers behind the authorisation plugin, unless this one boot
     # asked for unmapped containers and its data disk allows that. A refusal leaves dockerd stopped.
+    # The DNS forwarder for containers (TD-039, D-117) starts first: prepare names it in /etc/resolv.conf only when
+    # it answers, so a forwarder that cannot start leaves containers on the resolvers of the System VM.
+    if ! tr " " "\n" < /proc/cmdline | grep -qx "vesper.containers=unmapped"; then
+      rc-service vesper-dns start > /dev/null 2>&1
+      i=0; until /usr/local/bin/vesper-containers dns-ready || [ "$i" -ge 5 ]; do sleep 0.2; i=$((i+1)); done   # 13 s at most
+      /usr/local/bin/vesper-containers dns-ready && echo "vesper: service vesper-dns started" > /dev/console \
+        || echo "vesper: service vesper-dns failed to start; containers use the System VM resolvers" > /dev/console
+    fi
     conf="$(/usr/local/bin/vesper-containers prepare 2>&1 | tail -1)"
     echo "vesper: $conf" > /dev/console
     case "$conf" in
@@ -93,6 +104,7 @@ stop() {
   env -i PATH=/sbin:/usr/sbin:/bin:/usr/bin rc-service docker stop >/dev/null 2>&1 || true
   env -i PATH=/sbin:/usr/sbin:/bin:/usr/bin rc-service containerd stop >/dev/null 2>&1 || true
   env -i PATH=/sbin:/usr/sbin:/bin:/usr/bin rc-service vesper-authz stop >/dev/null 2>&1 || true
+  env -i PATH=/sbin:/usr/sbin:/bin:/usr/bin rc-service vesper-dns stop >/dev/null 2>&1 || true
   /usr/local/bin/vesper-data stop >/dev/null 2>&1 || true
   rm -f /run/vesper/services-ready
   eend 0

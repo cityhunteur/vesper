@@ -117,11 +117,12 @@ while IFS= read -r -t "$AGENT_IDLE_S" line; do
       ip=$(ip -4 -o addr show dev eth0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
       # ADR 0010: the container mode of this boot, the plugin's state and whether an old unmapped store is on the disk.
       cst=$(/usr/local/bin/vesper-containers status 2>/dev/null | sed 's/^CONTAINERS //')
-      cmode=${cst%% authz=*}; rest=${cst#* authz=}; authz=${rest%% legacy=*}; legacy=${rest#* legacy=}
+      cmode=${cst%% authz=*}; rest=${cst#* authz=}; authz=${rest%% legacy=*}; legacy=${rest#* legacy=}; legacy=${legacy%% dns=*}
+      cdns=${cst##* dns=}; case "$cdns" in up|down|off) ;; *) cdns=unknown ;; esac  # the DNS forwarder (TD-039, D-117)
       # TD-070: the shim microVMs whose share server has stopped for good (ids are [A-Za-z0-9_.-]).
       sdown=$(/usr/local/bin/vesper-microvm unfs-down 2>/dev/null | tr -cd 'A-Za-z0-9_.\n-' | paste -sd, -)
-      printf 'HEALTH {"packages_ready":%s,"services_ready":%s,"services":{"containerd":"%s","docker":"%s","vesper-agent":"%s"},"containerd_ok":%s,"docker_ok":%s,"docker_version":"%s","kvm":%s,"tun":%s,"ip":"%s","containers":"%s","authz":"%s","legacy_store":"%s","share_servers_down":"%s","handlers":%s,"handlers_max":%s}\n' \
-        "$ready" "$sready" "$(service_state containerd)" "$(service_state docker)" "$(service_state vesper-agent)" "$cok" "$dok" "$dver" "$kvm" "$tun" "$ip" "${cmode:-unknown}" "${authz:-unknown}" "${legacy:-unknown}" "$sdown" "$(handlers || echo -1)" "$HANDLERS_MAX"
+      printf 'HEALTH {"packages_ready":%s,"services_ready":%s,"services":{"containerd":"%s","docker":"%s","vesper-agent":"%s"},"containerd_ok":%s,"docker_ok":%s,"docker_version":"%s","kvm":%s,"tun":%s,"ip":"%s","containers":"%s","authz":"%s","legacy_store":"%s","dns":"%s","share_servers_down":"%s","handlers":%s,"handlers_max":%s}\n' \
+        "$ready" "$sready" "$(service_state containerd)" "$(service_state docker)" "$(service_state vesper-agent)" "$cok" "$dok" "$dver" "$kvm" "$tun" "$ip" "${cmode:-unknown}" "${authz:-unknown}" "${legacy:-unknown}" "$cdns" "$sdown" "$(handlers || echo -1)" "$HANDLERS_MAX"
       ;;
     KILL)
       case "$2" in

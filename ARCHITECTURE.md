@@ -485,7 +485,8 @@ microVM gets the same binds from its own share server over NFSv3 ([A containerd 
 microVM](#a-containerd-task-as-a-microvm); `make systemvm-unfs-suite`, `systemvm-microvm-shares-suite`,
 `systemvm-microvm-binds-suite`). `make data-disk-suite` proves that images, stopped containers and volumes survive a System VM
 reboot on the persistent data disk, that only an empty disk is formatted, and that a disk with another label is
-refused while Docker keeps working on tmpfs (GH #164; packages are still reinstalled on every boot, TD-025). `make dns-suite` proves dockerd's
+refused while Docker keeps working on tmpfs (GH #164; packages are still reinstalled on every boot, TD-025). Containers resolve names through the System VM's DNS forwarder
+(`vesper-dns`, D-117), which gives them `host.docker.internal`. `make dns-suite` proves that, and dockerd's
 embedded DNS, aliases and external forwarding for a compose stack driven from macOS; `make workflow-suite` covers
 compose, build, `logs -f`, interactive `exec -it` and signals, and `--platform linux/amd64` now runs through `binfmt_misc` and the pinned `qemu-x86_64` in the
 System VM (`make crossarch-suite`, `vesper-arch mode` for native/emulated/unsupported). A shim or workload microVM
