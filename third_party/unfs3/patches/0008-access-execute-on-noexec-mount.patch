@@ -1,0 +1,28 @@
+Vesper: a file on a share can be executed (TD-114).
+
+The server's own mounts of the share sources are nosuid, nodev and noexec (SECURITY.md), and
+access(X_OK) on a regular file of a noexec mount fails with EACCES whatever the file's mode. ACCESS
+therefore never granted EXECUTE, and a client could not run ./script.sh, a health check script or a
+binary from a bound directory (Permission denied, for root too). The server never executes a file;
+the client asks whether its user may. A regular file that access(X_OK) refuses with EACCES is now
+judged as access() judges it for the server on a mount that allows execution: it has an execute bit
+and can be read. The mounts stay noexec.
+
+--- a/nfs.c
++++ b/nfs.c
+@@ -257,7 +257,14 @@
+     if (access(path, W_OK) != -1)
+         newaccess |= ACCESS3_MODIFY | ACCESS3_EXTEND;
+ 
+-    if (access(path, X_OK) != -1) {
++    /* Vesper: the server's own mounts of the sources are noexec, so access(X_OK) on a regular file
++       fails there whatever its mode, and no client could execute a file on a share (TD-114). The
++       server never executes a file; the client asks whether its user may. A regular file that
++       access() refuses for that reason alone is judged by its mode: any execute bit, as access()
++       judges it for the server on a mount that allows execution. */
++    if (access(path, X_OK) != -1
++        || (errno == EACCES && post.post_op_attr_u.attributes.type == NF3REG
++            && (mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0 && access(path, R_OK) != -1)) {
+         newaccess |= ACCESS3_EXECUTE;
+         if (opt_readable_executables)
+             newaccess |= ACCESS3_READ;
