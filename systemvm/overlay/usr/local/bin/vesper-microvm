@@ -457,9 +457,11 @@ prepare() {
     kver=$(uname -r)
     mdir="$MVM/initroot/lib/modules/$kver"
     mkdir -p "$mdir"
+    # overlay is for a workload that stacks directories, as BuildKit's snapshots do (TD-107): without it a rootless
+    # buildkitd copies the whole root of an image for each step.
     # The NFSv3 client for host shares (ADR 0009, GH #160 M4) is named by its top module only: every module is
     # copied with its whole modules.dep closure, so a dependency the kernel adds cannot go missing at boot.
-    want="kernel/drivers/virtio/virtio_mmio kernel/drivers/block/virtio_blk kernel/crypto/crc32c_generic kernel/lib/libcrc32c kernel/fs/ext4/ext4 kernel/fs/jbd2/jbd2 kernel/fs/mbcache kernel/lib/crc16 kernel/net/vmw_vsock/vsock kernel/net/vmw_vsock/vmw_vsock_virtio_transport_common kernel/net/vmw_vsock/vmw_vsock_virtio_transport kernel/drivers/virtio/virtio_balloon kernel/drivers/virtio/virtio_mem kernel/net/core/failover kernel/drivers/net/net_failover kernel/drivers/net/virtio_net kernel/fs/nfs/nfsv3"
+    want="kernel/drivers/virtio/virtio_mmio kernel/drivers/block/virtio_blk kernel/crypto/crc32c_generic kernel/lib/libcrc32c kernel/fs/ext4/ext4 kernel/fs/jbd2/jbd2 kernel/fs/mbcache kernel/lib/crc16 kernel/net/vmw_vsock/vsock kernel/net/vmw_vsock/vmw_vsock_virtio_transport_common kernel/net/vmw_vsock/vmw_vsock_virtio_transport kernel/drivers/virtio/virtio_balloon kernel/drivers/virtio/virtio_mem kernel/net/core/failover kernel/drivers/net/net_failover kernel/drivers/net/virtio_net kernel/fs/nfs/nfsv3 kernel/fs/overlayfs/overlay"
     files=""
     for rel in $want; do
       src=$(ls "/lib/modules/$kver/$rel".ko* 2>/dev/null | head -1)
@@ -703,8 +705,8 @@ jail_base() { if [ -e "$CTRNS/$1" ]; then echo "$DISK_JAIL"; else echo "$JAIL"; 
 # there is no link; fails with a reason otherwise.
 ctrns_links() {
   cl_f="$CTRNS/$1"
-  cl_nics=""; cl_boot=""; cl_mtu=1500
-  cl_ifs=$(nsenter --net="$cl_f" ip -o link 2>/dev/null | awk -F': ' '{print $2}' | sed 's/@.*//' | grep -v '^lo$' | tr '\n' ' ' | sed 's/ $//')
+  cl_nics=""; cl_boot=""
+  cl_ifs=$(nsenter --net="$cl_f" ip -o link 2>/dev/null | awk -F': ' '{print $2}' | sed 's/@.*//' | grep -v '^lo$' | sort | tr '\n' ' ' | sed 's/ $//')
   [ -n "$cl_ifs" ] && { ctrns_data_links "$1" || return 1; }
   if [ "${2:-0}" = 1 ]; then
     cl_n=0; [ -n "$cl_nics" ] && cl_n=$(printf '%s' "$cl_nics" | grep -o '"iface_id"' | wc -l | tr -d ' ')
@@ -714,7 +716,6 @@ ctrns_links() {
   fi
   [ -z "$cl_nics" ] && return 0
   echo ",\"network-interfaces\":[$cl_nics]"
-  [ "$cl_mtu" = 1500 ] || cl_boot="$cl_boot vesper_mtu=$cl_mtu"
   echo "$cl_boot"
 }
 # ctrns_share_link ID: the share link (ADR 0011 §3, slice 4). vh1, made with vh0 in the share namespace, moves into
@@ -747,47 +748,80 @@ ctrns_share_link() {
     tc filter add dev vs0 parent ffff: prio 2 protocol arp flower src_mac "$1" arp_sip "$2" arp_sha "$1" action mirred egress redirect dev vh1
     tc filter add dev vs0 parent ffff: prio 9 matchall action drop' sh "$SHARE_MAC" "$SHARE_GUEST" 2>&1 || { echo "tc failed"; return 1; }
 }
-# ctrns_data_links ID: the data and DNS links (sets cl_nics, cl_boot, cl_mtu); a reason on failure.
+# The most networks of one Docker task (TD-111): each is a tap and a device of the microVM. ctrns_links_down names
+# eth0..eth3 and vd0..vd3 itself, and vesper-microvm-init reads vesper_net1..3: change them with this number.
+CTR_NETS_MAX=4
+# ctrns_data_links ID: a data link for each network of the namespace (eth0, eth1, ... as dockerd names them; TD-111)
+# and the DNS link (sets cl_nics, cl_boot); a reason on failure.
 ctrns_data_links() {
   cl_f="$CTRNS/$1"
-  [ "$cl_ifs" = eth0 ] || { echo "the container's namespace holds $cl_ifs; a vesper container has one network (ADR 0011)"; return 1; }
-  cl_addr=$(nsenter --net="$cl_f" ip -o -4 addr show dev eth0 | awk '{print $4}')
-  [ "$(printf '%s\n' "$cl_addr" | grep -c .)" = 1 ] || { echo "eth0 needs exactly one IPv4 address, it has: ${cl_addr:-none}"; return 1; }
-  [ -z "$(nsenter --net="$cl_f" ip -o -6 addr show dev eth0 scope global 2>/dev/null)" ] || { echo "IPv6 networks are refused for the vesper runtime (ADR 0011)"; return 1; }
+  cl_k=0
+  # The default route names the one network that has the gateway; the others reach only their own subnet.
+  cl_def=$(nsenter --net="$cl_f" ip route | awk '/^default/ {for (i = 1; i < NF; i++) { if ($i == "via") g = $(i+1); if ($i == "dev") d = $(i+1) }; print d, g; exit}')
+  for cl_if in $cl_ifs; do
+    [ "$cl_if" = "eth$cl_k" ] || { echo "the container's namespace holds $cl_ifs; the networks of a vesper container are eth0, eth1, ... (ADR 0011)"; return 1; }
+    [ "$cl_k" -lt "$CTR_NETS_MAX" ] || { echo "the container's namespace holds $cl_ifs; a vesper container has at most $CTR_NETS_MAX networks (ADR 0011)"; return 1; }
+    ctrns_data_link "$1" "$cl_k" || return 1
+    cl_k=$((cl_k + 1))
+  done
+  ctrns_dns_link "$1" "$cl_k"
+}
+# ctrns_data_link ID K: the data link of network K: tap vdK carries the frames of ethK, and the guest's device K has
+# the address of ethK (adds to cl_nics and cl_boot); a reason on failure.
+ctrns_data_link() {
+  cl_f="$CTRNS/$1"; cl_dev="eth$2"; cl_tap="vd$2"
+  cl_addr=$(nsenter --net="$cl_f" ip -o -4 addr show dev "$cl_dev" | awk '{print $4}')
+  [ "$(printf '%s\n' "$cl_addr" | grep -c .)" = 1 ] || { echo "$cl_dev needs exactly one IPv4 address, it has: ${cl_addr:-none}"; return 1; }
+  [ -z "$(nsenter --net="$cl_f" ip -o -6 addr show dev "$cl_dev" scope global 2>/dev/null)" ] || { echo "IPv6 networks are refused for the vesper runtime (ADR 0011)"; return 1; }
   # The guest's MAC is the container's own, derived from its id (stable across its starts, unique per container):
-  # dockerd sets eth0's final MAC only after the task starts, and until then eth0 may carry a placeholder that
+  # dockerd sets the final MAC only after the task starts, and until then the interface may carry a placeholder that
   # other containers share. Peers learn the guest's MAC by ARP; `docker inspect` reports dockerd's (TD-086).
-  cl_mac=$(printf '%s' "$1" | sha256sum | sed 's/^\(..\)\(..\)\(..\)\(..\)\(..\).*/02:\1:\2:\3:\4:\5/')
-  cl_mtu=$(nsenter --net="$cl_f" cat /sys/class/net/eth0/mtu)
-  cl_gw=$(nsenter --net="$cl_f" ip route | awk '/^default/ {print $3; exit}')
+  # Each further network has a MAC of its own, from the id and the network's number.
+  if [ "$2" = 0 ]; then cl_seed=$1; else cl_seed="$1:$2"; fi
+  cl_mac=$(printf '%s' "$cl_seed" | sha256sum | sed 's/^\(..\)\(..\)\(..\)\(..\)\(..\).*/02:\1:\2:\3:\4:\5/')
+  # From ip, not /sys: nsenter changes the network namespace and leaves /sys the System VM's own, whose eth0 is
+  # another device (the MTU of a container on eth0 was read from there until TD-111).
+  cl_mtu=$(nsenter --net="$cl_f" ip -o link show dev "$cl_dev" | sed -n 's/.* mtu \([0-9]*\).*/\1/p')
+  digits "$cl_mtu" || { echo "$cl_dev has no MTU"; return 1; }
+  cl_gw=""; [ "${cl_def%% *}" = "$cl_dev" ] && cl_gw=${cl_def#* }
   cl_ip=${cl_addr%/*}
-  # The tap carries the guest's frames; eth0's are redirected to it before the namespace's stack sees them, and the
-  # guest's are passed to eth0 only from the container's MAC and address (an allow-list, council SEC-5).
-  cl_why=$(vnetns_tap "$cl_f" "$JUSER" vd0) || { echo "data link: $cl_why"; return 1; }
+  # The tap carries the guest's frames; the interface's are redirected to it before the namespace's stack sees them,
+  # and the guest's are passed to the interface only from this link's MAC and address (an allow-list, council SEC-5),
+  # so a guest cannot send on one network with the address it has on another.
+  cl_why=$(vnetns_tap "$cl_f" "$JUSER" "$cl_tap") || { echo "data link $cl_dev: $cl_why"; return 1; }
   nsenter --net="$cl_f" sh -c '
     set -e
-    ip link set dev vd0 mtu "$2" up
-    tc qdisc add dev eth0 ingress
-    # dockerd announces the container address with eth0 MAC, twice, about a second apart, as the guest starts
-    # (measured, TD-106, D-118). A neighbour that keeps that MAC sends the guest frames it would drop, so an IPv4
-    # frame to the container address, and an ARP frame that asks for it, get the guest MAC as their destination.
-    # Every other frame passes as it is, so the guest still drops a flooded frame that is for another station.
-    # (The first form needs act_skbmod, the second act_pedit; this output goes to the caller, so the first is silent.)
+    DEV=$5; TAP=$6
+    ip link set dev "$TAP" mtu "$2" up
+    tc qdisc add dev "$DEV" ingress
+    # dockerd announces the container address with its own MAC for the interface, twice, about a second apart, as
+    # the guest starts (measured, TD-106, D-118). A neighbour that keeps that MAC sends the guest frames it would
+    # drop, so an IPv4 frame to the container address, and an ARP frame that asks for it, get the guest MAC as their
+    # destination. Every other frame passes as it is, so the guest still drops a flooded frame that is for another
+    # station. (The first form needs act_skbmod, the second act_pedit; this output goes to the caller, so the first
+    # is silent.)
     tomac() {
-      tc filter add dev eth0 parent ffff: "$@" action skbmod set dmac "$MAC" pipe action mirred egress redirect dev vd0 2>/dev/null \
-        || tc filter add dev eth0 parent ffff: "$@" action pedit ex munge eth dst set "$MAC" pipe action mirred egress redirect dev vd0
+      tc filter add dev "$DEV" parent ffff: "$@" action skbmod set dmac "$MAC" pipe action mirred egress redirect dev "$TAP" 2>/dev/null \
+        || tc filter add dev "$DEV" parent ffff: "$@" action pedit ex munge eth dst set "$MAC" pipe action mirred egress redirect dev "$TAP"
     }
     MAC=$3
     tomac prio 1 protocol ip flower dst_ip "$4"
     tomac prio 2 protocol arp flower arp_tip "$4"
-    tc filter add dev eth0 parent ffff: prio 9 matchall action mirred egress redirect dev vd0
-    tc qdisc add dev vd0 ingress
-    tc filter add dev vd0 parent ffff: prio 1 protocol ip flower src_mac "$3" src_ip "$4" action mirred egress redirect dev eth0
-    tc filter add dev vd0 parent ffff: prio 2 protocol arp flower src_mac "$3" arp_sip "$4" arp_sha "$3" action mirred egress redirect dev eth0
-    tc filter add dev vd0 parent ffff: prio 9 matchall action drop' sh "$JUSER" "$cl_mtu" "$cl_mac" "$cl_ip" 2>&1 \
-    || { echo "data link: tc failed"; return 1; }
-  cl_nics="{\"iface_id\":\"eth0\",\"host_dev_name\":\"vd0\",\"guest_mac\":\"$cl_mac\"}"
-  cl_boot=" vesper_net=$cl_addr${cl_gw:+,$cl_gw}"
+    tc filter add dev "$DEV" parent ffff: prio 9 matchall action mirred egress redirect dev "$TAP"
+    tc qdisc add dev "$TAP" ingress
+    tc filter add dev "$TAP" parent ffff: prio 1 protocol ip flower src_mac "$3" src_ip "$4" action mirred egress redirect dev "$DEV"
+    tc filter add dev "$TAP" parent ffff: prio 2 protocol arp flower src_mac "$3" arp_sip "$4" arp_sha "$3" action mirred egress redirect dev "$DEV"
+    tc filter add dev "$TAP" parent ffff: prio 9 matchall action drop' sh "$JUSER" "$cl_mtu" "$cl_mac" "$cl_ip" "$cl_dev" "$cl_tap" 2>&1 \
+    || { echo "data link $cl_dev: tc failed"; return 1; }
+  cl_nics="${cl_nics:+$cl_nics,}{\"iface_id\":\"$cl_dev\",\"host_dev_name\":\"$cl_tap\",\"guest_mac\":\"$cl_mac\"}"
+  # vesper_net and vesper_mtu are eth0's, vesper_netK and vesper_mtuK those of ethK (K from 1).
+  cl_sfx=$2; [ "$2" = 0 ] && cl_sfx=""
+  cl_boot="$cl_boot vesper_net$cl_sfx=$cl_addr${cl_gw:+,$cl_gw}"
+  [ "$cl_mtu" = 1500 ] || cl_boot="$cl_boot vesper_mtu$cl_sfx=$cl_mtu"
+}
+# ctrns_dns_link ID K: the DNS link, the guest's device K (after its data links); adds to cl_nics and cl_boot.
+ctrns_dns_link() {
+  cl_f="$CTRNS/$1"
   # The DNS link (ADR 0011 §3), when dockerd runs its resolver in the namespace (a user-defined network): a tap with
   # 169.254.78.1/30 whose DNS is DNATed to the resolver's ports, read from dockerd's own DOCKER_OUTPUT rules; INPUT
   # accepts only that DNS, matched on the original destination; the tap is rate-limited. No process on this side.
@@ -818,12 +852,12 @@ ctrns_data_links() {
       iptables -w -A VESPER_DNS_IN -s 169.254.78.2 -p tcp -m conntrack --ctstate DNAT --ctorigdst 169.254.78.1 --ctorigdstport 53 -j ACCEPT' \
       sh "$cl_udp" "$cl_tcp" 2>&1 || { echo "DNS link: rules failed"; return 1; }
     cl_rl='{"bandwidth":{"size":1048576,"refill_time":1000},"ops":{"size":200,"refill_time":1000}}'
-    cl_nics="$cl_nics,{\"iface_id\":\"eth1\",\"host_dev_name\":\"vn0\",\"guest_mac\":\"06:00:a9:fe:4e:02\",\"rx_rate_limiter\":$cl_rl,\"tx_rate_limiter\":$cl_rl}"
-    cl_boot="$cl_boot vesper_dns=169.254.78.2/30"
+    cl_nics="$cl_nics,{\"iface_id\":\"eth$2\",\"host_dev_name\":\"vn0\",\"guest_mac\":\"06:00:a9:fe:4e:02\",\"rx_rate_limiter\":$cl_rl,\"tx_rate_limiter\":$cl_rl}"
+    cl_boot="$cl_boot vesper_dns=169.254.78.2/30 vesper_dns_dev=eth$2"
   fi
   return 0
 }
-ctrns_links_down() { [ -e "$CTRNS/$1" ] && nsenter --net="$CTRNS/$1" sh -c 'tc qdisc del dev eth0 ingress 2>/dev/null; ip link del vd0 2>/dev/null; ip link del vn0 2>/dev/null; ip link del vs0 2>/dev/null; ip link del vh1 2>/dev/null; iptables -w -t nat -F VESPER_DNS 2>/dev/null; iptables -w -F VESPER_DNS_IN 2>/dev/null' ; return 0; }
+ctrns_links_down() { [ -e "$CTRNS/$1" ] && nsenter --net="$CTRNS/$1" sh -c 'for k in 0 1 2 3; do tc qdisc del dev eth$k ingress 2>/dev/null; ip link del vd$k 2>/dev/null; done; ip link del vn0 2>/dev/null; ip link del vs0 2>/dev/null; ip link del vh1 2>/dev/null; iptables -w -t nat -F VESPER_DNS 2>/dev/null; iptables -w -F VESPER_DNS_IN 2>/dev/null' ; return 0; }
 
 # ctrns-up ID HOLDER: make the bound namespace default-deny before dockerd wires it (ADR 0011 §2).
 ctrns_up() {

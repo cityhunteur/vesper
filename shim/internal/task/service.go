@@ -233,6 +233,17 @@ func (s *Service) createDocker(ctx context.Context, r *taskAPI.CreateTaskRequest
 		}
 		annotations[bundle.VolumesAnnotation] = enc
 	}
+	// An anonymous volume in a share: the guest binds the drive's directory over it (shares.CoversAnnotation).
+	if covers := bundle.Covers(spec, shareDests); len(covers) > 0 {
+		enc, err := shares.EncodeCovers(covers)
+		if err != nil {
+			return nil, errgrpc.ToGRPCf(errdefs.ErrInvalidArgument, "%v", err)
+		}
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations[shares.CoversAnnotation] = enc
+	}
 	// An image for another architecture is refused here, naming the runtime that can run it, and not left to fail in
 	// the guest with "exec format error" (D-099 G3).
 	if err := bundle.CheckArch(root, spec.Process); err != nil {

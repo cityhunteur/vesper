@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
@@ -145,6 +146,10 @@ func checkDocker(spec *specs.Spec, id string, shareDests map[string]bool) ([]Doc
 			// and the plugin refuses that shape for a named one.
 			name, _ := volumes.FromSource(m.Source)
 			if !volumes.Named(name) {
+				// Nothing is mounted for it in the guest, so "ro" cannot be honoured.
+				if hasOpt(m.Options, "ro") {
+					return nil, nil, fmt.Errorf("the read-only anonymous volume at %s is refused for the vesper runtime: its directory in the container's drive stands in, and that is writable (ADR 0011)", m.Destination)
+				}
 				continue
 			}
 			dest := path.Clean(m.Destination)
@@ -167,6 +172,32 @@ func checkDocker(spec *specs.Spec, id string, shareDests map[string]bool) ([]Doc
 		}
 	}
 	return files, vols, nil
+}
+
+// Covers lists the destinations of the anonymous volumes that lie in a share (Compose's `.:/app` with
+// `/app/node_modules`). The guest binds the directory of the container's drive over each one after it mounts the
+// shares (shares.CoversAnnotation): without that the share would show through, and writes meant for the volume
+// would reach the Mac.
+func Covers(spec *specs.Spec, shareDests map[string]bool) []string {
+	var out []string
+	for _, m := range spec.Mounts {
+		if m.Type != "bind" && !hasOpt(m.Options, "bind") && !hasOpt(m.Options, "rbind") {
+			continue
+		}
+		name, ok := volumes.FromSource(m.Source)
+		if !ok || volumes.Named(name) || !dockerVolumeRe.MatchString(m.Source) {
+			continue
+		}
+		dest := path.Clean(m.Destination)
+		for d := range shareDests {
+			if strings.HasPrefix(dest, strings.TrimSuffix(d, "/")+"/") {
+				out = append(out, dest)
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // hiddenBy names what the guest's runc mounts at or above dest after the shares are mounted: /proc, /sys, /dev and

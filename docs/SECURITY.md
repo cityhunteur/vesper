@@ -747,7 +747,9 @@ share namespace (ADR 0009, D-034) and away from Vesper's own state.
 - **The authorisation plugin** (`vesper-authz`, `shim/internal/authz`) closes the switch that turns remapping off,
   and it is default-deny:
   - A request whose method and cleaned, version-stripped path are not on its list is refused. Swarm, managed
-    plugins, checkpoints and BuildKit (`/session`, `/grpc`, `/build?version=2`) are not on the list.
+    plugins, checkpoints and BuildKit (`/session`, `/grpc`, `/build?version=2`) are not on the list. A BuildKit
+    build runs in a `vesper` microVM instead (`make docker-builder-up`, ADR 0010 "BuildKit in a microVM"): the CLI
+    reaches that `buildkitd` through `docker exec`, so the build adds no route to this list and no socket.
   - A container create is refused unless dockerd passed its body (dockerd withholds a body of 1 MiB or more) and
     the body has no `UsernsMode`, no runtime but `vesper-runc` (the default) or `runc`, and no volume driver options. Volume create follows
     the same rule.

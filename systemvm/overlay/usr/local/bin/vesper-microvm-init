@@ -62,23 +62,41 @@ if [ -n "$sharenet" ]; then
   # The NFS client for the task's shares (GH #160 M4); vesper-console mounts them when the session starts.
   /bin/busybox modprobe -a nfsv3 >/dev/null 2>&1 && echo "VESPER-NFS-CLIENT-OK" || echo "VESPER-NFS-CLIENT-FAILED"
 fi
-mtu=$(/bin/busybox sed -n 's/.*vesper_mtu=\([0-9]*\).*/\1/p' /proc/cmdline)
-if [ -n "$net" ]; then
-  [ -n "$mtu" ] && ip link set dev eth0 mtu "$mtu"
-  case "$net" in
-    *,*) ip link set dev eth0 up && ip addr add "${net%,*}" dev eth0 && ip route add default via "${net#*,}" \
-           && mkdir -p /etc && echo "nameserver ${net#*,}" > /etc/resolv.conf && echo "VESPER-NET-OK ${net}" || echo "VESPER-NET-FAILED"
-         # Peers that knew another MAC for this address learn the guest's at once (council COR-5).
-         arping -U -c 1 -I eth0 "${net%%/*}" >/dev/null 2>&1 & ;;
-    *) ip link set dev eth0 up && ip addr add "$net" dev eth0 && echo "VESPER-NET-OK ${net}" || echo "VESPER-NET-FAILED" ;;   # no gateway (council COR-7)
+# net_up DEV ADDR/PREFIX[,GATEWAY] [MTU]: one data link. With a gateway it is the default route and the guest's own
+# resolver; without one the link reaches only its subnet (council COR-7).
+net_up() {
+  [ -n "$3" ] && ip link set dev "$1" mtu "$3"
+  case "$2" in
+    *,*) ip link set dev "$1" up && ip addr add "${2%,*}" dev "$1" && ip route add default via "${2#*,}" \
+           && mkdir -p /etc && echo "nameserver ${2#*,}" > /etc/resolv.conf && echo "VESPER-NET-OK ${2}" || echo "VESPER-NET-FAILED $1" ;;
+    *) ip link set dev "$1" up && ip addr add "$2" dev "$1" && echo "VESPER-NET-OK ${2}" || echo "VESPER-NET-FAILED $1" ;;
   esac
+  # Peers that knew another MAC for this address learn the guest's at once (council COR-5).
+  arping -U -c 1 -I "$1" "${2%%/*}" >/dev/null 2>&1 &
+}
+mtu=$(/bin/busybox sed -n 's/.*vesper_mtu=\([0-9]*\).*/\1/p' /proc/cmdline)
+[ -n "$net" ] && net_up eth0 "$net" "$mtu"
+# A Docker task on several networks (TD-111): vesper_netK and vesper_mtuK are those of ethK, K from 1, with no gap.
+if [ -n "$net" ]; then
+  for k in 1 2 3; do
+    netk=$(/bin/busybox sed -n "s/.*vesper_net$k=\([0-9./,]*\).*/\1/p" /proc/cmdline)
+    [ -n "$netk" ] || break
+    for i in $(seq 1 40); do [ -e "/sys/class/net/eth$k" ] && break; sleep 0.05; done
+    net_up "eth$k" "$netk" "$(/bin/busybox sed -n "s/.*vesper_mtu$k=\([0-9]*\).*/\1/p" /proc/cmdline)"
+  done
 fi
-# A Docker task's DNS link (ADR 0011 §3): eth1 reaches dockerd's resolver at 169.254.78.1; the container keeps
-# dockerd's resolv.conf, which names 127.0.0.11, so that address is on the guest's lo with forwarders to the link.
+# A Docker task's DNS link (ADR 0011 §3): the device after the data links (vesper_dns_dev, eth1 without it) reaches
+# dockerd's resolver at 169.254.78.1; the container keeps dockerd's resolv.conf, which names 127.0.0.11, so that
+# address is on the guest's lo with forwarders to the link. Its MAC must be the DNS link's, so a reordered device
+# fails clearly.
 dns=$(/bin/busybox sed -n 's/.*vesper_dns=\([0-9./]*\).*/\1/p' /proc/cmdline)
+dnsdev=$(/bin/busybox sed -n 's/.*vesper_dns_dev=\(eth[0-9]\).*/\1/p' /proc/cmdline)
+[ -n "$dnsdev" ] || dnsdev=eth1
 if [ -n "$dns" ] && [ -n "$net" ]; then
-  for i in $(seq 1 40); do [ -e /sys/class/net/eth1 ] && break; sleep 0.05; done
-  if ip link set dev eth1 up && ip addr add "$dns" dev eth1 && ip addr add 127.0.0.11/32 dev lo; then
+  for i in $(seq 1 40); do [ -e "/sys/class/net/$dnsdev" ] && break; sleep 0.05; done
+  if [ "$(cat "/sys/class/net/$dnsdev/address" 2>/dev/null)" != 06:00:a9:fe:4e:02 ]; then
+    echo "VESPER-DNS-FAILED $dnsdev is not the DNS link"
+  elif ip link set dev "$dnsdev" up && ip addr add "$dns" dev "$dnsdev" && ip addr add 127.0.0.11/32 dev lo; then
     # -t 5: an answer may take longer than socat's default half-close wait of 0.5 s (council COR-3).
     digest_ok
     socat -t 5 UDP4-RECVFROM:53,bind=127.0.0.11,fork UDP4-SENDTO:169.254.78.1:53 </dev/null >/dev/null 2>&1 &
@@ -128,6 +146,9 @@ if /bin/busybox grep -q vesper_rootfs=1 /proc/cmdline; then
     src=$(/bin/busybox sed -n 's/.*"content_key":"\([^"]*\)".*/\1/p' /newroot/etc/vesper-provenance.json 2>/dev/null)
     echo "VESPER-ROOTFS-OK ${src:-no-provenance}"
     if grep -q vesper_guest_exec=1 /proc/cmdline; then
+      # A workload cannot load a module (it has no CAP_SYS_MODULE and no module files), so the overlay filesystem is
+      # loaded for it here: BuildKit's snapshots need it (TD-107).
+      /bin/busybox modprobe overlay >/dev/null 2>&1 || echo "VESPER-OVERLAY-FAILED"
       mkdir -p /run/sessions /newroot/proc /newroot/sys /newroot/dev
       mount --rbind /proc /newroot/proc
       mount --rbind /sys /newroot/sys

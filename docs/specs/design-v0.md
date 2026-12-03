@@ -403,7 +403,7 @@ containerd runs workloads on the Vesper runtime without special handling, includ
 * No container is root on the System VM ([ADR 0010](../design-docs/adr/0010-no-container-is-systemvm-root.md), GH #194). **Meets the requirement** on the Docker path (`make systemvm-confine-suite`, 15 steps). It costs these **accepted deviations** from Docker on other hosts (D-035), each listed with its effect in [DEVELOPMENT.md](../DEVELOPMENT.md#containers-are-not-root-on-the-system-vm-adr-0010):
   * `--privileged`, `--pid=host`, `--network=host`, `--ipc=host` and `--userns=host` are refused.
   * A runtime other than the default (`vesper-runc`) or `runc`, and a volume with driver options, are refused.
-  * BuildKit builds are refused; the legacy builder (`DOCKER_BUILDKIT=0`) works and its steps run remapped.
+  * dockerd's own BuildKit is refused; BuildKit builds run in a builder microVM (`make docker-builder-up`, TD-107, D-122), and the legacy builder (`DOCKER_BUILDKIT=0`) works with its steps remapped.
   * `docker swarm`, `docker service` and `docker plugin` are refused, and so is any route outside the plugin's list.
   * A container create of 1 MiB or more is refused, because dockerd does not pass such a body to the plugin.
   * A bind of the Docker socket mounts, but the container cannot open it.
@@ -503,7 +503,7 @@ Integration, on one machine and automated:
 End to end, from macOS against a running Vesper:
 
 * `docker run hello-world`; `docker run -p 8080:80 nginx`; `docker run --platform linux/amd64 alpine uname -m`; `docker compose up` on a small stack; a bind mount edited on macOS and observed in the container; `docker logs -f`, `docker exec -it`, `docker stop` (SIGTERM, then SIGKILL).
-* `docker build` in the System VM. **Meets the requirement** on the Docker path with the legacy builder (`make workflow-suite`, `DOCKER_BUILDKIT=0`). BuildKit is refused under ADR 0010 until a test shows its builds stay remapped.
+* `docker build` in the System VM. **Meets the requirement** on the Docker path with the legacy builder (`make workflow-suite`, `DOCKER_BUILDKIT=0`) and with BuildKit in a builder microVM (`make systemvm-builder-suite`, TD-107, D-122). dockerd's own BuildKit stays refused under ADR 0010.
 
 [TESTING.md](../TESTING.md) lists the suites that exist, their Make targets and what each needs. Every suite writes a JSON report.
 

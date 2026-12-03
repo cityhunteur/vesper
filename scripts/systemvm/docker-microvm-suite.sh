@@ -26,10 +26,10 @@ cd "${ROOT_DIR}"; mkdir -p "$(dirname "${REPORT}")"
 steps=()
 record() { local d; d="$(printf '%s' "$3" | tr '\n' ' ' | cut -c1-600 | sed 's/\\/\\\\/g; s/"/\\"/g')"; steps+=("{\"name\":\"$1\",\"ok\":$2,\"detail\":\"${d}\"}"); if [ "$2" = true ]; then echo "ok   $1"; else echo "FAIL $1: ${d:0:300}"; fi; }
 ctl() { "${CTL[@]}" "$@" 2>&1; }
-NAMES="vm-a vm-b vm-p vm-n vm-s vm-h vm-z vm-t vm-t-runc vm-l vm-m vm-c vm-v vm-v2 vm-v-runc vm-db peer-a peer-n joiner"
+NAMES="vm-w peer-w1 peer-w2 vm-a vm-b vm-p vm-n vm-s vm-h vm-z vm-t vm-t-runc vm-l vm-m vm-c vm-v vm-v2 vm-v-runc vm-db peer-a peer-n joiner"
 VOLS="vesper-suite-vol vesper-suite-runc vesper-suite-late vesper-suite-db vesper-suite-own vesper-suite-two"
-NET="${DOCKER_MICROVM_NET:-vesper-microvm-net}"
-cleanup() { docker rm -f ${NAMES} >/dev/null 2>&1; docker network rm "${NET}" >/dev/null 2>&1; docker volume rm ${VOLS} >/dev/null 2>&1; }
+NET="${DOCKER_MICROVM_NET:-vesper-microvm-net}"; NET2="${NET}-back"
+cleanup() { docker rm -f ${NAMES} >/dev/null 2>&1; docker network rm "${NET}" "${NET2}" >/dev/null 2>&1; docker volume rm ${VOLS} >/dev/null 2>&1; }
 trap cleanup EXIT
 [ -S "${SOCKET}" ] || { echo "docker-microvm-suite: ${SOCKET} missing; run 'make docker-up'" >&2; exit 2; }
 docker image inspect "${IMAGE}" >/dev/null 2>&1 || docker pull -q "${IMAGE}" >/dev/null 2>&1 || { echo "docker-microvm-suite: cannot pull ${IMAGE}" >&2; exit 2; }
@@ -84,6 +84,29 @@ n="${n}${vv} "
 case "${n}|${closed}" in "nameserver 127.0.0.11 named-ok external-ok vm-b-ok |closed") record user_network_names_and_dns true "${n}; other ports on the DNS link: ${closed}" ;;
   *) record user_network_names_and_dns false "${n}; other ports on the DNS link: ${closed}" ;; esac
 docker rm -f vm-n vm-b peer-n >/dev/null 2>&1
+
+# --- 5c. A container on two networks has a link for each (TD-111) --------------------------------------------------
+# vm-w is on the user network and on an internal one, as a Compose service between a front and a back network is. It
+# must reach a runc peer on the first and a vesper peer on the second by name, keep its way out, be reached over the
+# second, have dockerd's two addresses, and not be able to send on one network with its address on the other.
+docker network create --internal "${NET2}" >/dev/null 2>&1
+docker run -d --name peer-w1 --network "${NET}" "${IMAGE}" sh -c 'while true; do echo front-ok | nc -l -p 9000; done' >/dev/null 2>&1
+docker run -d --name peer-w2 --runtime vesper --network "${NET2}" "${IMAGE}" sh -c 'while true; do echo back-ok | nc -l -p 9000; done' >/dev/null 2>&1
+wout="$(docker run -d --name vm-w --runtime vesper --network "${NET}" --network "${NET2}" "${IMAGE}" sh -c 'while true; do echo vm-w-ok | nc -l -p 9300; done' 2>&1 | tail -1)"
+up vm-w; up peer-w2
+w="$(docker exec vm-w sh -c 'nc -w 3 peer-w1 9000; nc -w 3 peer-w2 9000; nslookup example.com >/dev/null 2>&1 && echo external-ok' 2>&1 | tr '\n' ' ')"
+wback="$(docker exec peer-w2 sh -c 'nc -w 3 vm-w 9300' 2>&1)"
+wwant="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{"\n"}}{{end}}' vm-w 2>/dev/null | grep . | sort | tr '\n' ' ')"
+whave="$(docker exec vm-w sh -c 'for d in eth0 eth1; do ip -o -4 addr show dev $d | sed "s/.* inet \([0-9.]*\).*/\1/"; done' 2>&1 | sort | tr '\n' ' ')"
+wfront="$(docker inspect -f "{{(index .NetworkSettings.Networks \"${NET}\").IPAddress}}" vm-w 2>/dev/null)"
+wpeer="$(docker inspect -f "{{(index .NetworkSettings.Networks \"${NET2}\").IPAddress}}" peer-w2 2>/dev/null)"
+wspoof="$(docker exec vm-w sh -c "nc -w 3 -s ${wfront} ${wpeer} 9000 || echo no-reply" 2>&1 | tr '\n' ' ')"
+wafter="$(docker exec vm-w sh -c "nc -w 3 ${wpeer} 9000" 2>&1)"
+wd="names and DNS: ${w}; reached over the second: ${wback}; dockerd's addresses: ${wwant}; the guest's: ${whave}; ${wfront} sent to ${wpeer}: ${wspoof}; then: ${wafter}"
+case "${w}|${wback}|${wspoof}|${wafter}" in
+  "front-ok back-ok external-ok |vm-w-ok|"*no-reply*"|back-ok") if [ -n "${wwant}" ] && [ "${wwant}" = "${whave}" ]; then record two_networks_two_links true "${wd}"; else record two_networks_two_links false "${wd}"; fi ;;
+  *) record two_networks_two_links false "${wd}; run: ${wout:0:200}" ;; esac
+docker rm -f vm-w peer-w1 peer-w2 >/dev/null 2>&1; docker network rm "${NET2}" >/dev/null 2>&1
 
 # --- 6. A spoofed source address and a spoofed MAC go nowhere; the real ones still work ----------------------------
 sp="$(docker exec vm-p sh -c "ip addr add 172.17.250.250/16 dev eth0 && (nc -w 3 -s 172.17.250.250 ${peer} 9000 || echo no-reply); ip addr del 172.17.250.250/16 dev eth0" 2>&1 | tr '\n' ' ')"
@@ -163,6 +186,14 @@ nn="$(docker run --rm --runtime vesper --network none -v "${SD}:/data" "${IMAGE}
 un="$(docker run --rm --runtime vesper --network "${NET}" -v "${SD}:/data" "${IMAGE}" sh -c "${addr}" 2>&1 | tr '\n' ' ')"
 case "${nn}|${un}" in "from-mac eth0 |from-mac eth2 ") record share_link_on_each_network true "none: ${nn}; ${NET}: ${un}" ;;
   *) record share_link_on_each_network false "none: ${nn}; ${NET}: ${un}" ;; esac
+# An anonymous volume in a share (Compose's `.:/app` with `/app/node_modules`, D-123): the directory of the container's
+# drive covers that place, so a file the Mac has there is not seen, and a write there does not reach the Mac.
+mkdir -p "${SD}/deps" && echo from-mac > "${SD}/deps/mac.txt" && rm -f "${SD}/deps/guest.txt"
+cv="$(docker run --rm --runtime vesper -v "${SD}:/data" -v /data/deps "${IMAGE}" sh -c 'cat /data/in.txt; ls /data/deps | tr "\n" ","; echo; echo from-vesper > /data/deps/guest.txt && cat /data/deps/guest.txt; grep " /data/deps " /proc/mounts | cut -d" " -f1,3' 2>&1 | tr '\n' ' ')"
+onmac="$(ls "${SD}/deps" | tr '\n' ',')"
+case "${cv}|${onmac}" in "from-mac  from-vesper /dev/vda ext4 |mac.txt,") record anonymous_volume_covers_a_share true "in the container: ${cv}; on the Mac: ${onmac}" ;;
+  *) record anonymous_volume_covers_a_share false "in the container: ${cv}; on the Mac: ${onmac}" ;; esac
+rm -rf "${SD:?}/deps"
 # The share link reaches the server's NFS ports and nothing else (review of D-086: each check must fail if its guard
 # is missing):
 # - a listener on another port of the server address is closed (the INPUT rules on vh0);
@@ -322,7 +353,9 @@ moved="$(docker run --rm --runtime vesper -v vesper-suite-runc:/x "${IMAGE}" cat
 # 12d. A database keeps its rows across containers (initdb needs an empty directory that the server's user owns).
 if docker image inspect "${DB_IMAGE}" >/dev/null 2>&1 || docker pull -q "${DB_IMAGE}" >/dev/null 2>&1; then
   pg() { docker run -d --name vm-db --runtime vesper -e POSTGRES_PASSWORD=x -v vesper-suite-db:/var/lib/postgresql/data "${DB_IMAGE}" >/dev/null 2>&1
-    local i; for i in $(seq 1 90); do docker exec vm-db psql -U postgres -tAc 'select 1' 2>/dev/null | grep -q 1 && return 0; sleep 1; done; return 1; }
+    # Over TCP: the image's first start runs a server on the Unix socket only, then stops it, and a statement sent
+    # to that one fails with "the database system is shutting down" (seen 2026-12-03).
+    local i; for i in $(seq 1 90); do docker exec vm-db psql -h 127.0.0.1 -U postgres -tAc 'select 1' 2>/dev/null | grep -q 1 && return 0; sleep 1; done; return 1; }
   # Two volumes are two drives, in the order of dockerd's mounts (by destination), and a directory the image gives to another user stays that user's.
   two="$(docker run --rm --runtime vesper --entrypoint sh -v vesper-suite-own:/var/lib/postgresql/data -v vesper-suite-two:/two "${DB_IMAGE}" -c 'stat -c %U:%a /var/lib/postgresql/data; awk "\$3==\"ext4\" && \$1!=\"/dev/vda\"{print \$1, \$2}" /proc/mounts' 2>&1 | tr '\n' ' ')"
   pg; w="$(docker exec vm-db psql -U postgres -tAc 'create table t(a int); insert into t values (42); select count(*) from t' 2>&1 | tail -1)"

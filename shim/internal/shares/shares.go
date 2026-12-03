@@ -95,6 +95,39 @@ func Sorted(list []Share) []Share {
 	return out
 }
 
+// CoversAnnotation is the key of the cover list in the guest's OCI config: the destinations of anonymous volumes that
+// lie in a share (Compose's `.:/app` with `/app/node_modules`). At each one the guest binds the directory of the
+// container's drive over the share, so the share does not show through and writes there stay off the Mac.
+const CoversAnnotation = "io.vesper.covers"
+
+// EncodeCovers is the annotation value of a cover list: absolute, clean paths.
+func EncodeCovers(dests []string) (string, error) {
+	for _, d := range dests {
+		if !path.IsAbs(d) || path.Clean(d) != d || d == "/" || strings.ContainsRune(d, 0) {
+			return "", fmt.Errorf("cover %q is not an absolute, clean path", d)
+		}
+	}
+	b, err := json.Marshal(dests)
+	return string(b), err
+}
+
+// CoversFromAnnotations reads the cover list; no annotation is an empty list.
+func CoversFromAnnotations(a map[string]string) ([]string, error) {
+	raw, ok := a[CoversAnnotation]
+	if !ok || raw == "" {
+		return nil, nil
+	}
+	var dests []string
+	if err := json.Unmarshal([]byte(raw), &dests); err != nil {
+		return nil, fmt.Errorf("cover list: %w", err)
+	}
+	if _, err := EncodeCovers(dests); err != nil {
+		return nil, err
+	}
+	sort.Slice(dests, func(i, j int) bool { return len(dests[i]) < len(dests[j]) })
+	return dests, nil
+}
+
 // FromAnnotations reads the list from an OCI config's annotations; no annotation is an empty list.
 func FromAnnotations(a map[string]string) ([]Share, error) {
 	raw, ok := a[Annotation]

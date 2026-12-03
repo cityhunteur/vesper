@@ -252,3 +252,22 @@ func TestRecursiveReadOnlyIsReadOnly(t *testing.T) {
 		t.Errorf("rro was not read-only: %+v %+v", p.Shares, p.Sources)
 	}
 }
+
+func TestCovers(t *testing.T) {
+	enc, err := EncodeCovers([]string{"/app/node_modules/x", "/app/node_modules"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := CoversFromAnnotations(map[string]string{CoversAnnotation: enc})
+	if err != nil || len(got) != 2 || got[0] != "/app/node_modules" {
+		t.Errorf("covers = %v, %v; want the shallowest first", got, err)
+	}
+	for _, bad := range []string{"app", "/app/../etc", "/", "/app/"} {
+		if _, err := EncodeCovers([]string{bad}); err == nil {
+			t.Errorf("cover %q accepted", bad)
+		}
+	}
+	if got, err := CoversFromAnnotations(nil); err != nil || got != nil {
+		t.Errorf("no annotation: %v, %v", got, err)
+	}
+}

@@ -34,6 +34,10 @@ func TestVesperRuntimeAllowedAlone(t *testing.T) {
 		`{"Image":"alpine","HostConfig":{"Runtime":"vesper","NetworkMode":"none","PidMode":"private"}}`,
 		`{"Image":"alpine","HostConfig":{"Runtime":"vesper"},"NetworkingConfig":{"EndpointsConfig":{"bridge":{}}}}`,
 		`{"Image":"alpine","HostConfig":{"Runtime":"vesper","NetworkMode":"mynet"},"NetworkingConfig":{"EndpointsConfig":{"mynet":{}}}}`,
+		// An anonymous volume as Compose writes it: a directory of the container's drive.
+		`{"Image":"alpine","HostConfig":{"Runtime":"vesper","Mounts":[{"Type":"volume","Target":"/app/node_modules"}]}}`,
+		// A Compose service on several networks (TD-111).
+		`{"Image":"alpine","HostConfig":{"Runtime":"vesper","NetworkMode":"a"},"NetworkingConfig":{"EndpointsConfig":{"a":{},"b":{},"c":{},"d":{}}}}`,
 	} {
 		if d := decide("POST", create, b); !d.Allow {
 			t.Errorf("%s refused: %s", b, d.Reason)
@@ -53,7 +57,7 @@ func TestVesperRefusals(t *testing.T) {
 		"hex volume":     `{"HostConfig":{"Runtime":"vesper","Binds":["0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a:/x"]}}`,
 		"bad volume":     `{"HostConfig":{"Runtime":"vesper","Binds":["a@b:/x"]}}`,
 		"mount":          `{"HostConfig":{"Runtime":"vesper","Mounts":[{"Type":"tmpfs","Target":"/t"}]}}`,
-		"anon mount":     `{"HostConfig":{"Runtime":"vesper","Mounts":[{"Type":"volume","Target":"/t"}]}}`,
+		"anon subpath":   `{"HostConfig":{"Runtime":"vesper","Mounts":[{"Type":"volume","Target":"/t","VolumeOptions":{"Subpath":"a"}}]}}`,
 		"volume subpath": `{"HostConfig":{"Runtime":"vesper","Mounts":[{"Type":"volume","Source":"data","Target":"/t","VolumeOptions":{"Subpath":"a"}}]}}`,
 		"nine volumes":   `{"HostConfig":{"Runtime":"vesper","Binds":["a:/1","b:/2","c:/3","d:/4","e:/5","f:/6","g:/7","h:/8","i:/9"]}}`,
 		"system mount":   `{"HostConfig":{"Runtime":"vesper","Mounts":[{"Type":"bind","Source":"/etc","Target":"/t"}]}}`,
@@ -62,7 +66,7 @@ func TestVesperRefusals(t *testing.T) {
 		"host pid":       `{"HostConfig":{"Runtime":"vesper","PidMode":"host"}}`,
 		"host ipc":       `{"HostConfig":{"Runtime":"vesper","IpcMode":"host"}}`,
 		"host uts":       `{"HostConfig":{"Runtime":"vesper","UTSMode":"host"}}`,
-		"two networks":   `{"HostConfig":{"Runtime":"vesper"},"NetworkingConfig":{"EndpointsConfig":{"a":{},"b":{}}}}`,
+		"five networks":  `{"HostConfig":{"Runtime":"vesper"},"NetworkingConfig":{"EndpointsConfig":{"a":{},"b":{},"c":{},"d":{},"e":{}}}}`,
 		"host endpoint":  `{"HostConfig":{"Runtime":"vesper"},"NetworkingConfig":{"EndpointsConfig":{"host":{}}}}`,
 		"lower-case key": `{"hostconfig":{"runtime":"vesper","privileged":true}}`,
 	} {
@@ -248,5 +252,22 @@ func TestVesperHonestyEdges(t *testing.T) {
 	}
 	if d := decide("POST", "/v1.51/networks/n1/connect", `{"Container":"fresh"}`); d.Allow {
 		t.Error("network connect of a never-started vesper container was allowed")
+	}
+}
+
+// TD-110: the refusal of a bind of dockerd's socket says that no runtime gives a container Docker's API.
+func TestVesperDockerSocketBindSaysNoContainerDrivesDocker(t *testing.T) {
+	for _, body := range []string{
+		`{"HostConfig":{"Runtime":"vesper","Binds":["/var/run/docker.sock:/var/run/docker.sock"]}}`,
+		`{"HostConfig":{"Runtime":"vesper","Mounts":[{"Type":"bind","Source":"/run/docker.sock","Target":"/var/run/docker.sock"}]}}`,
+	} {
+		d := Decide(Request{Method: "POST", URI: "/v1.51/containers/create", Body: []byte(body)})
+		if d.Allow || !strings.Contains(d.Reason, "no container drives Docker here") {
+			t.Errorf("%s: got allow=%v reason=%q, want a refusal that says no container drives Docker", body, d.Allow, d.Reason)
+		}
+	}
+	d := Decide(Request{Method: "POST", URI: "/v1.51/containers/create", Body: []byte(`{"HostConfig":{"Runtime":"vesper","Binds":["/etc:/x"]}}`)})
+	if d.Allow || strings.Contains(d.Reason, "drives Docker") {
+		t.Errorf("another bind: got allow=%v reason=%q, want a refusal without the hint", d.Allow, d.Reason)
 	}
 }

@@ -183,6 +183,44 @@ Found while building it (2026-11-14):
 - An unconfined remapped container can make a vsock socket; its connects reach no listener.
 
 Still unknown: whether BuildKit builds stay mapped, and so whether `/session` and `/grpc` can join the allow-list.
+Since TD-107 (D-122) the question does not block `docker build`: see "BuildKit in a microVM" below.
+
+## BuildKit in a microVM (TD-107, D-122)
+
+dockerd's own BuildKit stays refused. A build that needs BuildKit goes to a `buildkitd` that is not dockerd's:
+
+- `make docker-builder-up` starts the container `vesper-buildkit` with the `vesper` runtime (ADR 0011), from the
+  rootless BuildKit image, pinned by digest. `buildkitd` and every build step are processes of that microVM's guest,
+  under a user that is not root there. Nothing of a build runs on the System VM, mapped or not.
+- The Docker CLI reaches it through `docker exec` (buildx's `remote` driver with the endpoint
+  `docker-container://vesper-buildkit`), a route the plugin already allows and checks. No socket is added on the
+  Mac or in the System VM, and the builder publishes no port.
+- A built image comes back through the CLI and `POST /images/load` (`default-load`), as `docker load` does. The
+  build context goes the other way through the same `docker exec` stream.
+- The build cache is the named volume `vesper-buildkit-state`, a drive of the microVM (D-120).
+- The guest loads the `overlay` filesystem for every Docker task, because a workload cannot load a module. Without
+  it BuildKit copies the root of an image for each step (measured: 107 s for a `WORKDIR` step on a Go image, and a
+  4 GiB drive full after three stacks).
+- The container runs with `seccomp=unconfined`, `apparmor=unconfined` and `--oci-worker-no-process-sandbox`, which
+  rootless BuildKit needs. They widen what a build step can do to the builder's own guest (it can signal
+  `buildkitd`), not to the System VM: the boundary of a `vesper` container is its microVM.
+
+Rejected:
+
+| Alternative | Why not |
+| --- | --- |
+| Allow `/session` and `/grpc` for dockerd's BuildKit | The plugin cannot read a hijacked gRPC stream, so it could not refuse a build on the host network or an entitlement; and a build step would be a process of the System VM |
+| buildx's `docker-container` driver | It creates its container with `--privileged` and `--userns=host`, which this ADR and ADR 0011 refuse |
+| Rootful `buildkitd` with `--privileged` in the microVM | It needs the `vesper` runtime to accept `--privileged`; rootless works without that change |
+| A TCP or Unix socket for `buildkitd` on the Mac | A new host-visible socket to secure and keep; `docker exec` adds none |
+
+Limits: plain `docker build` uses the builder only with `BUILDX_BUILDER=vesper` in the environment (the Docker CLI
+gives it the Docker context's builder otherwise); `docker compose build` and `docker buildx build` follow
+`docker buildx use`, which `docker-builder-up` runs. The builder's memory is booked while it runs (2 GiB by default,
+so the System VM needs more than its default 2 GiB). Its cache drive is 8 GiB (TD-108). One builder serves all
+builds, so two builds share a guest and a cache: a builder is one trust domain, and a build that is not trusted
+needs a builder and a cache volume of its own (`VESPER_BUILDER`, `VESPER_BUILDER_CONTAINER`,
+`VESPER_BUILDER_VOLUME`).
 
 ## Implementation and migration impact
 

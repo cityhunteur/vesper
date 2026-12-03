@@ -61,7 +61,7 @@ the System VM, and runc containers against `vesper` containers.
 - For a create with runtime `vesper` it refuses: `Privileged`; `Devices` and `DeviceRequests`; `NetworkMode` `host`
   or `container:*`; `PidMode`, `IpcMode` or `UTSMode` other than empty or `private`; `ReadonlyRootfs`; `Binds` or
   `Mounts` whose source is not inside a shared macOS directory (a named volume is allowed since D-120, see "Named volumes" below); `VolumesFrom`; more than
-  one entry in `NetworkingConfig.EndpointsConfig`; and an unreadable body. Each reason names the option and
+  four entries in `NetworkingConfig.EndpointsConfig` (one until TD-111, D-121); and an unreadable body. Each reason names the option and
   "(ADR 0011)".
 - Until slice 3 the plugin also refuses, for runtime `vesper`, a `NetworkMode` other than empty, `default`,
   `bridge` or `none`, and until slice 4 every bind and mount whose source is a shared macOS directory; the shim
@@ -102,19 +102,23 @@ the System VM, and runc containers against `vesper` containers.
 ### 3. Links, set up at `Start`
 
 `Start` reads the namespace. With no interface but `lo` (a `ctr` task, or `--network none`) there is no data or DNS
-link, as today. With exactly one other interface, `eth0`, with one IPv4 address and no global IPv6 address, the
-shim reads its address, prefix, MAC, MTU and routes and sets up the links below. Anything else (two interfaces, an
-IPv6 address) fails the start with a message naming it.
+link, as today. With one to four other interfaces, `eth0` to `eth3` as dockerd names them, each with one IPv4
+address and no global IPv6 address, the shim reads each one's address, prefix, MTU and the default route and sets up
+the links below. Anything else (a fifth interface, another name, an IPv6 address) fails the start with a message
+naming it. Until TD-111 (D-121) the limit was one interface; a Compose service on two networks needs two.
 
 | Link | In the container's namespace | Guest | Carries |
 | --- | --- | --- | --- |
-| data | tap `vd0`, mirred both ways with `eth0` (ingress redirect of every frame; since D-118 an IPv4 frame to the container's address and an ARP frame that asks for it first get the guest's MAC as destination, because dockerd announces the address with `eth0`'s MAC); an allow-list on `vd0` ingress | `eth0` with `eth0`'s address, prefix, MTU and routes, and a MAC of its own derived from the container id (dockerd sets `eth0`'s final MAC only after the task starts) | what a runc container's `eth0` carries |
-| DNS (only when dockerd's `resolv.conf` names `127.0.0.11`) | tap `vn0` with `169.254.78.1/30`; `INPUT` accepts DNS to that address on `vn0` (the conntrack rule below); DNS to it is passed to dockerd's resolver (below) | `eth1` with `169.254.78.2/30`; `127.0.0.11/32` on the guest's `lo` and a forwarder in the guest from there to `169.254.78.1:53`, so the container's `resolv.conf` is dockerd's, unchanged | DNS only |
+| data, one for each network `K` (0 to 3) | tap `vdK`, mirred both ways with `ethK` (the row describes `K` = 0) (ingress redirect of every frame; since D-118 an IPv4 frame to the container's address and an ARP frame that asks for it first get the guest's MAC as destination, because dockerd announces the address with `eth0`'s MAC); an allow-list on `vd0` ingress | `eth0` with `eth0`'s address, prefix, MTU and routes, and a MAC of its own derived from the container id, and for `K` above 0 from the id and `K` (dockerd sets `eth0`'s final MAC only after the task starts). The default route is on the network that has it in the namespace; the other networks reach their own subnet | what a runc container's `ethK` carries |
+| DNS (only when dockerd's `resolv.conf` names `127.0.0.11`) | tap `vn0` with `169.254.78.1/30`; `INPUT` accepts DNS to that address on `vn0` (the conntrack rule below); DNS to it is passed to dockerd's resolver (below) | the device after the data links (`eth1` with one network; named in `vesper_dns_dev` and checked by its MAC) with `169.254.78.2/30`; `127.0.0.11/32` on the guest's `lo` and a forwarder in the guest from there to `169.254.78.1:53`, so the container's `resolv.conf` is dockerd's, unchanged | DNS only |
 | share (only with share binds) | tap `vs0`, mirred both ways with the end `vh1` of a veth pair whose other end `vh0` is in the share namespace | the next `ethN` with `169.254.77.2/30` | NFS to the task's own server |
 
-- **Allow-list on `vd0`** (`tc` flower, `cls_flower` is built in): pass frames whose source MAC is the guest's and that
-  are IPv4 from the container's address, or ARP whose sender MAC and sender address are the container's; drop
-  everything else, including VLAN-tagged frames, other ethertypes, IPv6 and link-local multicast.
+- **Allow-list on each `vdK`** (`tc` flower, `cls_flower` is built in): pass frames whose source MAC is that link's
+  and that are IPv4 from the container's address on that network, or ARP whose sender MAC and sender address are
+  those; drop everything else, including VLAN-tagged frames, other ethertypes and IPv6 with its link-local
+  multicast (an IPv4 frame from the guest's own MAC and address passes whatever its destination, multicast too). A
+  guest on two networks cannot send on one with the address it has on the other, so it is not a router between
+  them unless it translates addresses, as a runc container with two interfaces is not.
 - **DNS to dockerd's resolver**: first choice, a DNAT rule in the namespace's `PREROUTING` on `vn0` from
   `169.254.78.1:53` to dockerd's resolver ports (read from dockerd's own `DOCKER_OUTPUT` rules), with
   `route_localnet` on `vn0`; no process. `INPUT` filters after DNAT, so its accept rule matches the original
@@ -152,7 +156,7 @@ IPv6 address) fails the start with a message naming it.
 | mount `/dev/shm` (tmpfs with a size), user `--tmpfs` | made in the guest with the size and options |
 | binds of `resolv.conf`, `hosts`, `hostname` | the shim opens exactly `/var/lib/docker/<remap>/containers/<task id>/{resolv.conf,hosts,hostname}` with `openat2` and `RESOLVE_NO_SYMLINKS`, at most 64 KiB each, and writes them in the guest before the workload; later changes by dockerd do not reach the guest |
 | binds from shared macOS directories | NFS from the task's server (ADR 0009) |
-| binds under `/var/lib/docker/<remap>/volumes/` of an anonymous volume (an image's `VOLUME`; dockerd names it with 64 hexadecimal digits) | the image's own directory in the container's drive (data not shared, deleted with the container) |
+| binds under `/var/lib/docker/<remap>/volumes/` of an anonymous volume (an image's `VOLUME`, `-v /path`, or Compose's `- /app/node_modules`; dockerd names it with 64 hexadecimal digits) | the image's own directory in the container's drive (data not shared, deleted with the container, and not carried to the container that replaces it at `docker compose up`). When the destination lies in a share (`.:/app` with `/app/node_modules`), the guest opens the drive's directory before it mounts the shares and binds it over that place in the share afterwards (`io.vesper.covers`), so the share does not show through and the volume's writes stay off the Mac. A read-only anonymous volume is refused (by dockerd itself, and by the shim should one arrive): nothing is mounted for it that could be read-only |
 | binds under `/var/lib/docker/<remap>/volumes/` of a named volume | a drive of its own, mounted by the guest's runc (D-120, "Named volumes" below) |
 | `--init` (a bind of `docker-init`) | the guest's `tini` |
 | any other bind, `linux.devices` entries | refused |
