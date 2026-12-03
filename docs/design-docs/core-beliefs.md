@@ -61,7 +61,8 @@ parsed into typed shapes at the edge (`serde` structs, `proxy::parse_target`, `b
 
 **Verified.** The crate depends on axum, clap, serde, tokio and a few utility crates; harness tooling is Python
 standard library only. A tiny repo-local abstraction is preferred over an opaque helper package.
-*Enforced by:* the "ask a human first" list in [AGENTS.md](../../AGENTS.md) (new runtime dependencies); there is no
+*Enforced by:* the "ask a human first" list in [AGENTS.md](../../AGENTS.md) for a dependency that crosses a trust
+boundary; an internal package or tool needs a pin, a notices entry and a decision-log line (D-115). There is no
 automated dependency review.
 
 ### When the agent struggles, upgrade the harness

@@ -89,6 +89,8 @@ harness (GH #87) and a design of the shim boundary (D-017), are not met.
   ADR 0012.
 - The council's acceptance is never the owner's consent: every further ask-first item that appears during the
   work is asked by name.
+- 2026-12-03 (D-115): the ask-first list no longer holds internal packages and tools; the Linux reference run and
+  a first alpha no longer wait for code complete. Spend, releases, packaging, trust boundaries and licences stay.
 
 ## Outcomes & Retrospective
 

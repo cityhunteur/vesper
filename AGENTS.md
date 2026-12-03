@@ -89,7 +89,7 @@ These rules are not negotiable. Each one says how it is enforced; detail is in [
 
 - Releases, packaging changes, or anything that widens host-visible sockets or entitlements.
 - Destructive or irreversible operations: force-pushes, history rewrites, deleting runtime evidence.
-- New runtime dependencies or licence changes.
+- Spend, licence changes, or a new runtime dependency that crosses a trust boundary (internal packages: [D-115](docs/design-docs/decision-log.md)).
 - Closing or advancing an issue before its acceptance criteria are met in code, tests and green CI.
 
 ## Definition of done

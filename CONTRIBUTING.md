@@ -8,8 +8,8 @@ guide is short; the detail lives in the documents it links.
 - Read [AGENTS.md](AGENTS.md). It is written for coding agents and humans alike: the invariants, where to look and
   what needs the maintainer's agreement first.
 - For anything larger than a small fix, open or find an issue first and say what you plan. Releases, packaging,
-  new host-visible sockets or entitlements, new runtime dependencies and licence changes always need the
-  maintainer's agreement before work starts.
+  new host-visible sockets or entitlements, spend, licence changes and a new runtime dependency that crosses a
+  trust boundary always need the maintainer's agreement before work starts (the list in AGENTS.md; D-115).
 - Set up your machine with [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Runtime suites need an Apple silicon Mac,
   M3 or later.
 

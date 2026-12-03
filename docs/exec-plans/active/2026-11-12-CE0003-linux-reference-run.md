@@ -7,10 +7,10 @@ docs/PLANS.md.
 Trackers: GitHub #172 (comparator), history in GitHub #166. Decisions D-014, D-023, D-024. Exceptions CE-0001,
 CE-0003.
 
-**Gate: this plan runs once, when Vesper is code complete (D-024), and not before.** Code complete means ADR 0007
-slices 1 to 6 are merged (GH #156) and the scripted Backend A run with its comparator is merged (GH #172), so one
-paid run produces the pass set and the comparison together. A paid host also needs, at that time, the owner's
-approval of a current quote and of a CPU quota increase.
+**Gate: the owner's approval of a current quote and of a CPU quota increase.** D-115 (2026-12-03) removed D-024's
+timing rule that the run waits for code complete; both of its conditions are merged in any case (ADR 0007 slices 1
+to 6, GH #156; the scripted Backend A run and comparator, GH #172), so one paid run produces the pass set and the
+comparison together. The spend is not approved by D-115.
 
 ## Purpose / Big Picture
 
