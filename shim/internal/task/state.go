@@ -41,21 +41,24 @@ func (p Phase) String() string {
 type Task struct {
 	// paused: the workload's cgroup is frozen in the guest by runc pause (ADR 0011 slice 5, D-090); changed under
 	// opMu, read by State.
-	paused      atomic.Bool
-	opMu        sync.Mutex
-	mu          sync.Mutex
-	ID          string
-	Bundle      string
-	Image       string
-	Config      []byte
-	LaunchArgs  []string // vesper-microvm launch arguments for the task's host shares (GH #160 M5)
-	SizeArgs    []string // vesper-microvm launch arguments for the machine the spec's resources ask for (TD-048)
-	Docker      bool     // a dockerd task: its own drive and network namespace (ADR 0011)
-	Holder      int      // pid of the namespace holder of a Docker task
-	holderDead  bool
-	vmmPid      int // a Docker task's Firecracker pid; its pid is the holder's (ADR 0011 §2)
-	dockerSpec  *specs.Spec
-	dockerFiles []bundle.DockerFile
+	paused atomic.Bool
+	// pauseUnknown: a pause or resume got no answer, so the guest may or may not have carried it out (TD-104). While
+	// it is set, Pause and Resume both go to the guest, which answers OK when the workload is already in that state.
+	pauseUnknown atomic.Bool
+	opMu         sync.Mutex
+	mu           sync.Mutex
+	ID           string
+	Bundle       string
+	Image        string
+	Config       []byte
+	LaunchArgs   []string // vesper-microvm launch arguments for the task's host shares (GH #160 M5)
+	SizeArgs     []string // vesper-microvm launch arguments for the machine the spec's resources ask for (TD-048)
+	Docker       bool     // a dockerd task: its own drive and network namespace (ADR 0011)
+	Holder       int      // pid of the namespace holder of a Docker task
+	holderDead   bool
+	vmmPid       int // a Docker task's Firecracker pid; its pid is the holder's (ADR 0011 §2)
+	dockerSpec   *specs.Spec
+	dockerFiles  []bundle.DockerFile
 	// dockerAnnotations carries the share list to the guest config built at Start (ADR 0011 slice 4).
 	dockerAnnotations map[string]string
 	Port              uint32

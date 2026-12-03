@@ -50,10 +50,13 @@ case "$op" in
     # the microVM's vCPUs instead left Firecracker taking no new vsock connection after the resume (D-090).
     [ "$port" = 1028 ] || fail "$op" workload-only
     [ -f "$dir/pid" ] && [ ! -f "$dir/status" ] || fail "$op" session-not-running
+    # Both are idempotent: the shim repeats one whose answer it lost (TD-104), and runc refuses to pause a paused
+    # container or resume a running one. The state is read again after a failure, for a repeat that raced the first.
+    frozen() { /usr/bin/runc --root /run/runc state workload 2>/dev/null | grep -q '"status": *"paused"'; }
     if [ "$op" = PAUSE ]; then
-      /usr/bin/runc --root /run/runc pause workload 2>/dev/ttyS0 || fail pause runc-pause-failed
+      frozen || /usr/bin/runc --root /run/runc pause workload 2>/dev/ttyS0 || frozen || fail pause runc-pause-failed
     else
-      /usr/bin/runc --root /run/runc resume workload 2>/dev/ttyS0 || fail resume runc-resume-failed
+      ! frozen || /usr/bin/runc --root /run/runc resume workload 2>/dev/ttyS0 || ! frozen || fail resume runc-resume-failed
     fi
     echo OK
     exit ;;

@@ -24,7 +24,7 @@ cd "${ROOT_DIR}"; mkdir -p "$(dirname "${REPORT}")"
 steps=()
 record() { local d; d="$(printf '%s' "$3" | tr '\n' ' ' | cut -c1-600 | sed 's/\\/\\\\/g; s/"/\\"/g')"; steps+=("{\"name\":\"$1\",\"ok\":$2,\"detail\":\"${d}\"}"); if [ "$2" = true ]; then echo "ok   $1"; else echo "FAIL $1: ${d:0:300}"; fi; }
 ctl() { "${CTL[@]}" "$@" 2>&1; }
-NAMES="vm-a vm-b vm-p vm-n vm-s vm-h vm-z vm-t vm-t-runc vm-c peer-a peer-n joiner"
+NAMES="vm-a vm-b vm-p vm-n vm-s vm-h vm-z vm-t vm-t-runc vm-l vm-c peer-a peer-n joiner"
 NET="${DOCKER_MICROVM_NET:-vesper-microvm-net}"
 cleanup() { docker rm -f ${NAMES} >/dev/null 2>&1; docker network rm "${NET}" >/dev/null 2>&1; }
 trap cleanup EXIT
@@ -235,6 +235,25 @@ if [ "${tp1}" = paused ] && [ "${t1}" = "${t2}" ] && [ "${t3}" -gt "${t2}" ] && 
   record pause_terminal_and_stop true "${detail}"
 else
   record pause_terminal_and_stop false "${detail}"
+fi
+# TD-104: the guest carried out a pause or a resume and the shim never heard (here: sent past the shim). The same
+# request again must succeed, because the guest answers OK when the workload is already in that state.
+docker run -d --name vm-l --runtime vesper "${IMAGE}" sh -c 'i=0; while :; do echo $i; i=$((i+1)); sleep 0.2; done' >/dev/null 2>&1; up vm-l
+lid="$(docker inspect -f '{{.Id}}' vm-l 2>/dev/null)"
+# An exec that is already running is frozen and thawed with the workload: its lines go to the container's output.
+docker exec -d vm-l sh -c 'while :; do echo exec-line > /proc/1/fd/1; sleep 0.2; done' >/dev/null 2>&1; sleep 1.5
+g1="$(ctl microvm -- test-guest-freeze "${lid}" pause | head -1)"
+l1="$(docker logs vm-l 2>/dev/null | wc -l | tr -d ' ')"; e1="$(docker logs vm-l 2>/dev/null | grep -c exec-line)"; sleep 2; l2="$(docker logs vm-l 2>/dev/null | wc -l | tr -d ' ')"; e2="$(docker logs vm-l 2>/dev/null | grep -c exec-line)"
+lp="$(docker pause vm-l 2>&1)"; ls1="$(docker inspect -f '{{.State.Status}}' vm-l 2>&1)"
+g2="$(ctl microvm -- test-guest-freeze "${lid}" resume | head -1)"; sleep 1.5; l3="$(docker logs vm-l 2>/dev/null | wc -l | tr -d ' ')"; e3="$(docker logs vm-l 2>/dev/null | grep -c exec-line)"
+lu="$(docker unpause vm-l 2>&1)"; ls2="$(docker inspect -f '{{.State.Status}}' vm-l 2>&1)"
+lex="$(timeout 15 docker exec vm-l echo exec-ok 2>&1 | head -1)"
+docker rm -f vm-l >/dev/null 2>&1
+detail="frozen past the shim (${g1}): lines ${l1} then ${l2} after 2 s, a running exec's ${e1} then ${e2}; docker pause: ${ls1}; thawed past the shim (${g2}): ${l3} lines, the exec's ${e3}; docker unpause: ${ls2}; exec: ${lex}"
+if [ "${l1}" = "${l2}" ] && [ "${e1}" -ge 1 ] && [ "${e1}" = "${e2}" ] && [ "${e3}" -gt "${e2}" ] && [ "${ls1}" = paused ] && [ "${l3}" -gt "${l2}" ] && [ "${ls2}" = running ] && [ "${lex}" = exec-ok ]; then
+  record pause_repeats_after_a_lost_reply true "${detail}"
+else
+  record pause_repeats_after_a_lost_reply false "${detail}; ${lp} ${lu}"
 fi
 
 # --- 9. Nothing is left, and the sweep removes the drives ---------------------------------------------------------

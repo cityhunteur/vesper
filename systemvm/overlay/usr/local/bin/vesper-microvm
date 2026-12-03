@@ -1342,6 +1342,12 @@ case "$cmd" in
       [ "$(cat "/proc/$p/comm" 2>/dev/null)" = unfsd ] && kill "-$sig" "$p" && n=$((n + 1))
     done
     [ "$n" -gt 0 ] && echo "SIG$sig unfsd $id" || { echo "ERR no unfsd of $id"; exit 1; } ;;
+  # Sends PAUSE or RESUME straight to a Docker task's guest, past the shim: the state a lost answer leaves (TD-104).
+  test-guest-freeze)   # ID pause|resume
+    id=${1:-}; valid_id "$id" || { echo "ERR bad id"; exit 2; }
+    case "${2:-}" in pause) op=PAUSE ;; resume) op=RESUME ;; *) echo "ERR usage: test-guest-freeze ID pause|resume"; exit 2 ;; esac
+    d="$(jail_base "$id")/firecracker/$id/root"; [ -S "$d/v.sock" ] || { echo "ERR no guest socket of $id"; exit 1; }
+    (cd "$d" && printf 'CONNECT 1025\n%s 1028 0 0\n' "$op" | timeout 8 socat -t 6 - UNIX-CONNECT:v.sock) | tr '\n' ' '; echo ;;
   # Makes the kernel forget the files of the shares it does not hold open, so that a test can tell whether an
   # object keeps its inode number when it is looked up again (TD-073).
   test-drop-caches) sync; echo 2 > /proc/sys/vm/drop_caches && echo "DROPPED" ;;
