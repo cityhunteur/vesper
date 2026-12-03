@@ -1,0 +1,17 @@
+# The Compose corpus (D-119): real open-source stacks that `make compose-corpus` runs unchanged.
+# NAME|REPOSITORY|COMMIT|DIRECTORY|COMPOSE FILE (empty: Compose finds it)|PROBE URL|HTTP CODES THAT PASS
+flask-redis|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959|flask-redis||http://127.0.0.1:8000/|200
+nginx-golang-postgres|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959|nginx-golang-postgres||http://127.0.0.1:80/|200
+react-express-mongodb|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959|react-express-mongodb||http://127.0.0.1:3000/|200
+django|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959|django||http://127.0.0.1:8000/|200
+fastapi|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959|fastapi||http://127.0.0.1:8000/|200
+vuejs|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959|vuejs||http://127.0.0.1:8080/|200
+traefik-golang|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959|traefik-golang||http://127.0.0.1:80/|200
+wordpress-mysql|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959|wordpress-mysql||http://127.0.0.1:80/|200,301,302
+nextcloud-redis-mariadb|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959|nextcloud-redis-mariadb||http://127.0.0.1:80/|200,301,302
+prometheus-grafana|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959|prometheus-grafana||http://127.0.0.1:9090/-/ready|200
+gitea-postgres|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959|gitea-postgres||http://127.0.0.1:3000/|200
+portainer|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959|portainer||http://127.0.0.1:9000/|200
+example-voting-app|https://github.com/dockersamples/example-voting-app.git|63e9150ca17af4ed05880d4245e486481f73fcb4|.||http://127.0.0.1:8080/|200
+miniflux|https://github.com/miniflux/v2.git|0fa6c919d0c3337c07ae2b44eeaf70aaabf66e0e|contrib/docker-compose|basic.yml|http://127.0.0.1:80/|200
+todo-app|https://github.com/docker/getting-started-todo-app.git|55680777bc46c59d3fe0ab9ff7e79ee947d0c757|.||http://127.0.0.1:80/|200
