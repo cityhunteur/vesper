@@ -45,6 +45,15 @@ func main() {
 		}
 		return
 	}
+	// volumes SESSION-DIR: check that each named volume's drive is there and carries its label (D-120). A failure
+	// prints one line on stdout and fails the session.
+	if len(os.Args) == 3 && os.Args[1] == "volumes" {
+		if err := checkVolumes(os.Args[2]); err != nil {
+			fmt.Println(err)
+			os.Exit(1)
+		}
+		return
+	}
 	// shares refresh SESSION-DIR: ask the share server for each mounted share as the task's uid (TD-097). It never
 	// fails the session; its one line goes to the console.
 	if len(os.Args) == 4 && os.Args[1] == "shares" && os.Args[2] == "refresh" {

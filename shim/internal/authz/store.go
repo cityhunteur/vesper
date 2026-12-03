@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/cityhunteur/vesper/shim/internal/volumes"
 )
 
 // The vesper runtime (ADR 0011). dockerd's name for it, as daemon.json registers it.
@@ -27,6 +29,8 @@ type storedContainer struct {
 	// started: dockerd has started it at least once (State.StartedAt set); a vesper container's drive is built from
 	// dockerd's tree at its first start, so before that the tree is the container's own.
 	started bool
+	// volumes: the named volumes it mounts (dockerd's MountPoints), which decide who may use a volume (D-120).
+	volumes []string
 }
 
 // readStore lists dockerd's containers. An unreadable store is an error: a caller that guards a boundary refuses.
@@ -51,8 +55,9 @@ func readStore() ([]storedContainer, error) {
 			}
 			dir := filepath.Join(root, e.Name())
 			var cfg struct {
-				ID, Name string
-				State    struct{ StartedAt string }
+				ID, Name    string
+				State       struct{ StartedAt string }
+				MountPoints map[string]struct{ Name, Type string }
 			}
 			raw, err := os.ReadFile(filepath.Join(dir, "config.v2.json"))
 			if errors.Is(err, os.ErrNotExist) {
@@ -79,7 +84,13 @@ func readStore() ([]storedContainer, error) {
 				return nil, fmt.Errorf("parse %s/hostconfig.json: %w", dir, err)
 			}
 			started := cfg.State.StartedAt != "" && !strings.HasPrefix(cfg.State.StartedAt, "0001-01-01")
-			out = append(out, storedContainer{id: cfg.ID, name: strings.TrimPrefix(cfg.Name, "/"), runtime: hc.Runtime, started: started})
+			var vols []string
+			for _, mp := range cfg.MountPoints {
+				if mp.Type == "volume" && volumes.Named(mp.Name) {
+					vols = append(vols, mp.Name)
+				}
+			}
+			out = append(out, storedContainer{id: cfg.ID, name: strings.TrimPrefix(cfg.Name, "/"), runtime: hc.Runtime, started: started, volumes: vols})
 		}
 	}
 	if !found {

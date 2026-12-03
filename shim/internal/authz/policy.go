@@ -7,11 +7,15 @@ package authz
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/cityhunteur/vesper/shim/internal/volumes"
 )
 
 // Request is what the policy needs from dockerd's AuthZReq message.
@@ -64,7 +68,8 @@ var routes = []route{
 	r("GET", `/containers/`+seg+`/changes`, checkContainerFiles("docker diff")),
 	r("GET", `/containers/`+seg+`/export`, checkContainerFiles("docker export")),
 	r("GET HEAD PUT", `/containers/`+seg+`/archive`, checkContainerFiles("docker cp")),
-	r("POST", `/containers/`+seg+`/(start|stop|restart|kill|pause|unpause|wait|resize|attach|rename|update|exec)`, nil),
+	r("POST", `/containers/`+seg+`/(start|restart)`, checkStart),
+	r("POST", `/containers/`+seg+`/(stop|kill|pause|unpause|wait|resize|attach|rename|update|exec)`, nil),
 	r("DELETE", `/containers/`+seg, nil),
 	r("POST", `/exec/`+seg+`/(start|resize)`, nil),
 	r("GET", `/exec/`+seg+`/json`, nil),
@@ -170,6 +175,7 @@ type hostConfig struct {
 		Source        string
 		VolumeOptions *struct {
 			DriverConfig *driverConfig
+			Subpath      string
 		}
 	}
 }
@@ -179,8 +185,9 @@ func denyVesper(format string, a ...any) Decision {
 }
 
 // checkVesperCreate refuses what a vesper container cannot honour (ADR 0011 §1). A bind reaches a vesper container
-// only from a shared macOS directory, through its microVM's share server (slice 4); named volumes, tmpfs mounts and
-// binds of the System VM's own files stay refused. The shim decides again after resolving links (CheckDocker).
+// only from a shared macOS directory, through its microVM's share server (slice 4); a named volume reaches it as a
+// drive of its own (D-120); tmpfs mounts and binds of the System VM's own files stay refused. The shim decides again
+// after resolving links (CheckDocker).
 func checkVesperCreate(c *createBody) Decision {
 	h := c.HostConfig
 	switch {
@@ -193,23 +200,41 @@ func checkVesperCreate(c *createBody) Decision {
 	case len(h.VolumesFrom) > 0:
 		return denyVesper("--volumes-from is refused for the vesper runtime")
 	}
+	named := 0
 	for _, b := range h.Binds {
 		// "source:target[:options]"; a source that is not a path names a volume.
 		src, _, _ := strings.Cut(b, ":")
 		if !strings.HasPrefix(src, "/") {
-			return denyVesper("the named volume %q is refused for the vesper runtime: only binds from a shared macOS directory reach its microVM", src)
+			if why := vesperVolumeProblem(src); why != "" {
+				return denyVesper("%s", why)
+			}
+			named++
+			continue
 		}
 		if !OnShare(src) {
 			return denyVesper("-v %s is refused for the vesper runtime: only binds from a shared macOS directory reach its microVM", src)
 		}
 	}
 	for _, m := range h.Mounts {
+		if strings.EqualFold(m.Type, "volume") && m.Source != "" {
+			if m.VolumeOptions != nil && m.VolumeOptions.Subpath != "" {
+				return denyVesper("--mount type=volume with volume-subpath is refused for the vesper runtime")
+			}
+			if why := vesperVolumeProblem(m.Source); why != "" {
+				return denyVesper("%s", why)
+			}
+			named++
+			continue
+		}
 		if !strings.EqualFold(m.Type, "bind") {
-			return denyVesper("--mount type=%s is refused for the vesper runtime: only binds from a shared macOS directory reach its microVM", m.Type)
+			return denyVesper("--mount type=%s is refused for the vesper runtime: only named volumes and binds from a shared macOS directory reach its microVM", m.Type)
 		}
 		if !OnShare(m.Source) {
 			return denyVesper("--mount source=%s is refused for the vesper runtime: only binds from a shared macOS directory reach its microVM", m.Source)
 		}
+	}
+	if named > volumes.Max {
+		return denyVesper("%d named volumes are refused for the vesper runtime: each is a drive of its microVM, and it has at most %d", named, volumes.Max)
 	}
 	if h.NetworkMode == "host" || strings.HasPrefix(h.NetworkMode, "container:") {
 		return denyVesper("--network=%s is refused for the vesper runtime: its network namespace is its own", h.NetworkMode)
@@ -282,6 +307,11 @@ func checkCreate(u *url.URL, body []byte) Decision {
 	if h.VolumeDriver != "" && h.VolumeDriver != "local" {
 		return deny("volume driver %q is not allowed", h.VolumeDriver)
 	}
+	if h.Runtime != VesperRuntime {
+		if why := otherRuntimeVolumeProblem(h); why != "" {
+			return denyVesper("%s", why)
+		}
+	}
 	for _, b := range h.Binds {
 		// "source:target[:options]"; a source that is not a path names a volume.
 		src, _, _ := strings.Cut(b, ":")
@@ -301,6 +331,163 @@ func checkCreate(u *url.URL, body []byte) Decision {
 		if p := m.VolumeOptions.DriverConfig.problem(); p != "" {
 			return deny("%s", p)
 		}
+	}
+	return allow
+}
+
+// A named volume belongs to one kind of runtime (D-120). For vesper containers it is an ext4 image, a drive of the
+// microVM, seeded once from dockerd's directory; a container of another runtime would read and write that directory,
+// which the image left behind. So: a vesper container may take a volume that is already vesper's, or one that no
+// container of another runtime mounts; a container of another runtime may not take a vesper volume, nor a volume
+// that a vesper container mounts, at create or at start. Containers count whether or not they have started: dockerd
+// starts a container with a restart policy itself, without asking the plugin. A store or volume that cannot be read
+// refuses.
+
+// vesperVolumeProblem is why a vesper container may not have the named volume, or "".
+func vesperVolumeProblem(name string) string {
+	if volumes.Anonymous(name) {
+		return fmt.Sprintf("the volume %q is refused for the vesper runtime: a name of 64 hexadecimal digits is how dockerd names an image's own volumes, which are not shared", name)
+	}
+	if !volumes.Named(name) {
+		return fmt.Sprintf("the volume name %q is refused for the vesper runtime", name)
+	}
+	owned, err := volumes.Owned(name)
+	if err != nil {
+		return fmt.Sprintf("the volume %q is refused: its state could not be read (%v)", name, err)
+	}
+	if owned {
+		return ""
+	}
+	all, err := readStore()
+	if err != nil && !errors.Is(err, errNoStore) {
+		return fmt.Sprintf("the volume %q is refused: dockerd's container store could not be read (%v)", name, err)
+	}
+	for _, c := range all {
+		if c.runtime != VesperRuntime && slices.Contains(c.volumes, name) {
+			return fmt.Sprintf("the volume %q is refused for the vesper runtime: container %s (runtime %s) has it, and a volume belongs to containers of one kind of runtime; "+
+				"remove that container first (the volume's data is then copied into the vesper volume), or use another volume", name, c.name, c.runtime)
+		}
+	}
+	return ""
+}
+
+// vesperVolumeOf names a vesper volume among names, or "". problem is set when it could not be decided.
+func vesperVolumeOf(names []string) (name, problem string) {
+	for _, n := range names {
+		if !volumes.Named(n) {
+			continue
+		}
+		owned, err := volumes.Owned(n)
+		if err != nil {
+			return n, fmt.Sprintf("the volume %q is refused: its state could not be read (%v)", n, err)
+		}
+		if owned {
+			return n, ""
+		}
+	}
+	return "", ""
+}
+
+const vesperVolumeAdvice = "it belongs to the vesper runtime, whose containers keep its data in a drive that this runtime cannot see; use --runtime vesper, or another volume"
+
+// otherRuntimeVolumeProblem is why a container of another runtime may not be created with h's volumes, or "".
+func otherRuntimeVolumeProblem(h *hostConfig) string {
+	var names []string
+	for _, b := range h.Binds {
+		if src, _, _ := strings.Cut(b, ":"); !strings.HasPrefix(src, "/") {
+			names = append(names, src)
+		}
+	}
+	for _, m := range h.Mounts {
+		if strings.EqualFold(m.Type, "volume") && m.Source != "" {
+			names = append(names, m.Source)
+		}
+	}
+	if n, problem := vesperVolumeOf(names); problem != "" {
+		return problem
+	} else if n != "" {
+		return fmt.Sprintf("the volume %q is refused for --runtime %s: %s", n, h.Runtime, vesperVolumeAdvice)
+	}
+	if len(names) == 0 && len(h.VolumesFrom) == 0 {
+		return ""
+	}
+	all, err := readStore()
+	if err != nil && !(errors.Is(err, errNoStore) && len(h.VolumesFrom) == 0) {
+		return fmt.Sprintf("a container with a named volume is refused: dockerd's container store could not be read (%v)", err)
+	}
+	// A vesper container that has the volume will make it vesper's when it starts, with or without the plugin.
+	for _, c := range all {
+		if c.runtime != VesperRuntime {
+			continue
+		}
+		for _, n := range names {
+			if volumes.Named(n) && slices.Contains(c.volumes, n) {
+				return fmt.Sprintf("the volume %q is refused for --runtime %s: the vesper container %s has it, and a volume belongs to containers of one kind of runtime", n, h.Runtime, c.name)
+			}
+		}
+	}
+	for _, vf := range h.VolumesFrom {
+		ref, _, _ := strings.Cut(vf, ":")
+		c, found := resolveContainer(ref, all)
+		if !found {
+			return fmt.Sprintf("--volumes-from %s is refused: %q names no single container", vf, ref)
+		}
+		if c.runtime == VesperRuntime {
+			return fmt.Sprintf("--volumes-from %s is refused: the volumes of a vesper container are drives of its microVM", vf)
+		}
+		if n, problem := vesperVolumeOf(c.volumes); problem != "" {
+			return problem
+		} else if n != "" {
+			return fmt.Sprintf("--volumes-from %s is refused: its volume %q is refused for --runtime %s: %s", vf, n, h.Runtime, vesperVolumeAdvice)
+		}
+	}
+	return ""
+}
+
+var startPath = regexp.MustCompile(`/containers/([^/]+)/(?:start|restart)$`)
+
+// checkStart keeps a container of another runtime, created before a volume became vesper's, from starting on the
+// directory the volume's image left behind, and a vesper container from claiming a volume that a container of
+// another runtime has taken since (D-120). Create already refuses both; this is for what create could not see.
+func checkStart(u *url.URL, _ []byte) Decision {
+	m := startPath.FindStringSubmatch(u.Path)
+	if m == nil {
+		return deny("container start refused: the request path names no container")
+	}
+	all, err := readStore()
+	if errors.Is(err, errNoStore) {
+		return allow
+	}
+	if err != nil {
+		return deny("container start refused: dockerd's container store could not be read (%v)", err)
+	}
+	c, found := resolveContainer(m[1], all)
+	if !found {
+		// dockerd answers for a container it does not have. A container that is being renamed is also not found by
+		// its new name: while some container would be refused here, a name that resolves to nothing is refused too.
+		for _, o := range all {
+			if o.runtime == VesperRuntime {
+				continue
+			}
+			if n, problem := vesperVolumeOf(o.volumes); n != "" || problem != "" {
+				return denyVesper("container start refused: %q names no container that the authorisation plugin can read yet; try again", m[1])
+			}
+		}
+		return allow
+	}
+	if c.runtime == VesperRuntime {
+		// Judged again: a container of another runtime may have started on the volume since this one was created.
+		for _, n := range c.volumes {
+			if why := vesperVolumeProblem(n); why != "" {
+				return denyVesper("container %s is not started: %s", c.name, why)
+			}
+		}
+		return allow
+	}
+	if n, problem := vesperVolumeOf(c.volumes); problem != "" {
+		return denyVesper("%s", problem)
+	} else if n != "" {
+		return denyVesper("container %s is not started: its volume %q is refused for --runtime %s: %s", c.name, n, c.runtime, vesperVolumeAdvice)
 	}
 	return allow
 }

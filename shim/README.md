@@ -146,6 +146,7 @@ How each field of dockerd's spec is handled (ADR 0011 §4; tests in `internal/bu
 | mount sysfs | the guest's `/sys` bound read-only (a second sysfs in the guest's network namespace is refused) |
 | binds of `resolv.conf`, `hosts`, `hostname` | written by the guest from the config, then bound |
 | binds of anonymous volumes | the image's own directory in the drive |
+| binds of named volumes | a drive for each (`internal/volumes`, `backend.PrepareVolume`), checked by `vesper-console volumes` and mounted by the guest's runc (D-120) |
 | `--init` (docker-init) | the guest's `/sbin/tini-static` |
 | any other bind, devices, a namespace `path`, hooks, a read-only root | refused |
 | namespaces | as given, without the user namespace; network is the guest's own |

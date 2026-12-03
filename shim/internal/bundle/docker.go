@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+
+	"github.com/cityhunteur/vesper/shim/internal/volumes"
 )
 
 // FilesAnnotation carries the files dockerd binds into a container (resolv.conf, hosts, hostname) to the guest,
@@ -37,6 +39,47 @@ func DockerRoot(spec *specs.Spec) (string, bool) {
 	return spec.Root.Path, true
 }
 
+// VolumesAnnotation carries a Docker task's named volumes to the guest: each is a drive of the microVM, which the
+// guest's runc mounts at the destination, after vesper-console has checked the drive's label (D-120).
+const VolumesAnnotation = "io.vesper.volumes"
+
+// DockerVolume is one named volume of a Docker task: dockerd's directory for it and where the container mounts it.
+type DockerVolume struct {
+	Name     string `json:"name"`
+	Dest     string `json:"dest"`
+	Source   string `json:"-"`
+	ReadOnly bool   `json:"ro,omitempty"`
+	// Device and Label are the guest's: the drive that holds the volume and the ext4 label it must carry.
+	Device string `json:"device"`
+	Label  string `json:"label"`
+}
+
+// EncodeVolumes gives each volume its device, in the order the drives are attached after the root drive
+// (/dev/vdb, /dev/vdc, ...), and returns the annotation's value.
+func EncodeVolumes(vols []DockerVolume) (string, error) {
+	if len(vols) > volumes.Max {
+		return "", fmt.Errorf("%d named volumes: a vesper container has at most %d (ADR 0011)", len(vols), volumes.Max)
+	}
+	for i := range vols {
+		vols[i].Device = "/dev/vd" + string(rune('b'+i))
+		vols[i].Label = volumes.Label(vols[i].Name)
+	}
+	enc, err := json.Marshal(vols)
+	return string(enc), err
+}
+
+// DecodeVolumes reads the annotation's value.
+func DecodeVolumes(v string) ([]DockerVolume, error) {
+	var vols []DockerVolume
+	if v == "" {
+		return nil, nil
+	}
+	if err := json.Unmarshal([]byte(v), &vols); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", VolumesAnnotation, err)
+	}
+	return vols, nil
+}
+
 // DockerFile is one file the guest must write: its destination in the container and where dockerd keeps it.
 type DockerFile struct {
 	Dest   string
@@ -46,26 +89,46 @@ type DockerFile struct {
 // CheckDocker applies ADR 0011 §4 to dockerd's spec for task id and returns the files to read for the guest.
 // shareDests holds the destinations the share plan maps to the microVM's share server (slice 4): those binds are
 // allowed, unless runc would mount over them in the guest (under /proc, /sys, /dev or a tmpfs); every other bind of
-// a System VM path is refused.
-func CheckDocker(spec *specs.Spec, id string, shareDests map[string]bool) ([]DockerFile, error) {
+// a System VM path is refused. It also returns the task's named volumes, each of which becomes a drive (D-120).
+func CheckDocker(spec *specs.Spec, id string, shareDests map[string]bool) ([]DockerFile, []DockerVolume, error) {
+	files, vols, err := checkDocker(spec, id, shareDests)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The guest mounts the shares first and runc mounts the volumes after: a share under a volume would be covered.
+	for _, v := range vols {
+		for d := range shareDests {
+			if strings.HasPrefix(d, strings.TrimSuffix(v.Dest, "/")+"/") {
+				return nil, nil, fmt.Errorf("the bind at %s is refused for the vesper runtime: it lies in the named volume %s at %s, which the guest mounts over it (ADR 0011)", d, v.Name, v.Dest)
+			}
+		}
+	}
+	if len(vols) > volumes.Max {
+		return nil, nil, fmt.Errorf("%d named volumes: a vesper container has at most %d (ADR 0011)", len(vols), volumes.Max)
+	}
+	return files, vols, nil
+}
+
+func checkDocker(spec *specs.Spec, id string, shareDests map[string]bool) ([]DockerFile, []DockerVolume, error) {
 	if spec.Root != nil && spec.Root.Readonly {
-		return nil, fmt.Errorf("a read-only root filesystem is refused for the vesper runtime (ADR 0011)")
+		return nil, nil, fmt.Errorf("a read-only root filesystem is refused for the vesper runtime (ADR 0011)")
 	}
 	if spec.Hooks != nil && (len(spec.Hooks.Prestart) > 0 || len(spec.Hooks.CreateRuntime) > 0 || len(spec.Hooks.CreateContainer) > 0 ||
 		len(spec.Hooks.StartContainer) > 0 || len(spec.Hooks.Poststart) > 0 || len(spec.Hooks.Poststop) > 0) {
-		return nil, fmt.Errorf("OCI hooks are refused for the vesper runtime (ADR 0011)")
+		return nil, nil, fmt.Errorf("OCI hooks are refused for the vesper runtime (ADR 0011)")
 	}
 	if spec.Linux != nil {
 		if len(spec.Linux.Devices) > 0 {
-			return nil, fmt.Errorf("devices are refused for the vesper runtime (ADR 0011)")
+			return nil, nil, fmt.Errorf("devices are refused for the vesper runtime (ADR 0011)")
 		}
 		for _, ns := range spec.Linux.Namespaces {
 			if ns.Path != "" {
-				return nil, fmt.Errorf("a %s namespace path (%s) is refused for the vesper runtime (ADR 0011)", ns.Type, ns.Path)
+				return nil, nil, fmt.Errorf("a %s namespace path (%s) is refused for the vesper runtime (ADR 0011)", ns.Type, ns.Path)
 			}
 		}
 	}
 	var files []DockerFile
+	var vols []DockerVolume
 	for _, m := range spec.Mounts {
 		if m.Type != "bind" && !hasOpt(m.Options, "bind") && !hasOpt(m.Options, "rbind") {
 			continue
@@ -73,21 +136,37 @@ func CheckDocker(spec *specs.Spec, id string, shareDests map[string]bool) ([]Doc
 		switch {
 		case dockerFileRe.MatchString(m.Source):
 			if got := dockerFileRe.FindStringSubmatch(m.Source)[1]; got != id {
-				return nil, fmt.Errorf("bind %s is another container's file (ADR 0011)", m.Source)
+				return nil, nil, fmt.Errorf("bind %s is another container's file (ADR 0011)", m.Source)
 			}
 			files = append(files, DockerFile{Dest: m.Destination, Source: m.Source})
 		case dockerVolumeRe.MatchString(m.Source):
-			// An anonymous volume of the image: its directory in the container's drive stands in (ADR 0011 §4).
+			// An anonymous volume of the image: its directory in the container's drive stands in (ADR 0011 §4). A
+			// named volume is a drive of its own (D-120); dockerd names an anonymous one with 64 hexadecimal digits,
+			// and the plugin refuses that shape for a named one.
+			name, _ := volumes.FromSource(m.Source)
+			if !volumes.Named(name) {
+				continue
+			}
+			dest := path.Clean(m.Destination)
+			if under := hiddenBy(spec, dest); under != "" {
+				return nil, nil, fmt.Errorf("the named volume %s at %s is refused for the vesper runtime: the guest mounts %s over it (ADR 0011)", name, dest, under)
+			}
+			for _, v := range vols {
+				if v.Name == name {
+					return nil, nil, fmt.Errorf("the named volume %s is mounted twice: a vesper container mounts a volume at one place (ADR 0011)", name)
+				}
+			}
+			vols = append(vols, DockerVolume{Name: name, Dest: dest, Source: m.Source, ReadOnly: hasOpt(m.Options, "ro")})
 		case m.Destination == "/sbin/docker-init":
 		case shareDests[path.Clean(m.Destination)]:
 			if under := hiddenBy(spec, path.Clean(m.Destination)); under != "" {
-				return nil, fmt.Errorf("bind %s:%s is refused for the vesper runtime: the guest mounts %s over it (ADR 0011)", m.Source, m.Destination, under)
+				return nil, nil, fmt.Errorf("bind %s:%s is refused for the vesper runtime: the guest mounts %s over it (ADR 0011)", m.Source, m.Destination, under)
 			}
 		default:
-			return nil, fmt.Errorf("bind %s:%s is refused for the vesper runtime: only a bind from a shared macOS directory reaches its microVM (ADR 0011)", m.Source, m.Destination)
+			return nil, nil, fmt.Errorf("bind %s:%s is refused for the vesper runtime: only a bind from a shared macOS directory reaches its microVM (ADR 0011)", m.Source, m.Destination)
 		}
 	}
-	return files, nil
+	return files, vols, nil
 }
 
 // hiddenBy names what the guest's runc mounts at or above dest after the shares are mounted: /proc, /sys, /dev and
@@ -127,11 +206,27 @@ func GuestDockerConfig(spec *specs.Spec, files map[string][]byte, resources *spe
 		return nil, err
 	}
 	out := &specs.Spec{Version: specs.Version, Process: process, Root: &specs.Root{Path: "/newroot"}, Hostname: spec.Hostname}
+	vols, err := DecodeVolumes(annotations[VolumesAnnotation])
+	if err != nil {
+		return nil, err
+	}
 	for _, m := range spec.Mounts {
 		switch {
 		case m.Type == "bind" || hasOpt(m.Options, "bind") || hasOpt(m.Options, "rbind"):
 			base := filepath.Base(m.Source)
-			if dockerFileRe.MatchString(m.Source) {
+			if name, ok := volumes.FromSource(m.Source); ok {
+				// A named volume: its drive, in the place dockerd gave the bind among the mounts.
+				for _, v := range vols {
+					if v.Name == name && v.Dest == path.Clean(m.Destination) {
+						opts := []string{"nosuid", "nodev"}
+						if v.ReadOnly {
+							// The drive itself is read-only, so the journal cannot be replayed (noload).
+							opts = append(opts, "ro", "noload")
+						}
+						out.Mounts = append(out.Mounts, specs.Mount{Destination: v.Dest, Type: "ext4", Source: v.Device, Options: opts})
+					}
+				}
+			} else if dockerFileRe.MatchString(m.Source) {
 				opts := []string{"rbind", "rprivate"}
 				if hasOpt(m.Options, "ro") {
 					opts = append(opts, "ro")

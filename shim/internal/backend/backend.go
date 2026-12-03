@@ -41,6 +41,9 @@ type Backend interface {
 	// PrepareDocker returns a Docker container's own drive, built from dockerd's rootfs on its first start and kept
 	// across its starts (ADR 0011 §5); built is false for a reused drive.
 	PrepareDocker(ctx context.Context, id, root string, uids, gids []specs.LinuxIDMapping) (image string, built bool, err error)
+	// PrepareVolume returns the image that holds a named volume for vesper containers, made on the volume's first
+	// use from dockerd's directory for it (D-120).
+	PrepareVolume(ctx context.Context, name, source string, uids, gids []specs.LinuxIDMapping) (image string, err error)
 	// Launch boots the microVM and its private guest control listener; returns the VMM pid. extra are further
 	// vesper-microvm launch arguments: the share network and server of a task with host shares (GH #160 M5).
 	Launch(ctx context.Context, id, image string, extra []string) (pid int, err error)

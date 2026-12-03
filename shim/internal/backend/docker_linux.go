@@ -16,10 +16,12 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/containerd/log"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"golang.org/x/sys/unix"
 
 	"github.com/cityhunteur/vesper/shim/internal/bundle"
+	"github.com/cityhunteur/vesper/shim/internal/volumes"
 )
 
 const (
@@ -30,6 +32,9 @@ const (
 	// DriveAllowanceKiB is the writable room each drive gets beyond its image (sparse; a recorded residual).
 	DriveAllowanceKiB = 4 << 20
 	maxDockerFile     = 64 << 10
+	// VolumeAllowanceKiB is the room a named volume's image gets beyond what dockerd copied into the volume when
+	// the image is made (sparse and not reserved; the size is fixed from then on, D-120).
+	VolumeAllowanceKiB = 8 << 20
 )
 
 // DataDiskInUse reports whether StateDir is the data disk's ext4 mount, as vesper-vesperd's data_ok checks.
@@ -117,9 +122,26 @@ func (m *MicroVM) PrepareDocker(ctx context.Context, id, root string, uids, gids
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
 		return "", false, diagnose("take the drive admission lock", err, "")
 	}
-	if err := admitDrive(size); err != nil {
+	if err := admitSwept(ctx, size); err != nil {
 		return "", false, err
 	}
+	tmp, err := buildExt4(ctx, root, "vesper-task", "root_owner=0:0", false, size, uids, gids)
+	if err != nil {
+		return "", false, err
+	}
+	if err = os.Rename(tmp, image); err != nil {
+		_ = os.Remove(tmp)
+		return "", false, diagnose("publish the drive", err, "")
+	}
+	return image, true, nil
+}
+
+// buildExt4 makes an ext4 image of size KiB from the tree at src, under a random name in drives/.build, and returns
+// that name; the caller publishes it with a rename. mke2fs runs in a user namespace with the mapping, so the image
+// holds the owners the container sees. rootOpts are mke2fs's extended options for the image's root directory;
+// noLostFound removes the lost+found that mke2fs makes, with debugfs in the same namespace, so that no tool of the
+// System VM's root reads a file the mapping's root could write.
+func buildExt4(ctx context.Context, src, label, rootOpts string, noLostFound bool, size int64, uids, gids []specs.LinuxIDMapping) (_ string, err error) {
 	host := func(maps []specs.LinuxIDMapping) (uint32, uint32, bool) {
 		for _, mp := range maps {
 			if mp.ContainerID == 0 {
@@ -132,35 +154,35 @@ func (m *MicroVM) PrepareDocker(ctx context.Context, id, root string, uids, gids
 	hg, sg, okG := host(gids)
 	build := filepath.Join(DriveDir, ".build")
 	if err := os.Mkdir(build, 0o700); err != nil && !os.IsExist(err) {
-		return "", false, diagnose("create the build directory", err, "")
+		return "", diagnose("create the build directory", err, "")
 	}
 	var rnd [16]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
-		return "", false, diagnose("name the build", err, "")
+		return "", diagnose("name the build", err, "")
 	}
 	tmp := filepath.Join(build, hex.EncodeToString(rnd[:]))
 	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_RDWR|unix.O_CLOEXEC, 0o600)
 	if err != nil {
-		return "", false, diagnose("create the drive", err, "")
+		return "", diagnose("create the drive", err, "")
 	}
 	defer func() {
 		out.Close()
+		_ = os.Chown(build, 0, 0)
 		if err != nil {
 			_ = os.Remove(tmp)
 		}
 	}()
-	cmd := exec.CommandContext(ctx, "mke2fs", "-q", "-F", "-t", "ext4", "-d", root, "-L", "vesper-task",
-		"-E", "root_owner=0:0", tmp, strconv.FormatInt(size, 10)+"K")
+	var attr *syscall.SysProcAttr
 	if okU && okG {
 		// The namespace's root is the mapping's host id: it owns the build directory and the output file, and
 		// reaches dockerd's rootfs as dockerd's remapped root does (group traversal of /var/lib/docker).
 		if err := os.Chown(build, int(hu), int(hg)); err != nil {
-			return "", false, diagnose("give the build directory to the build", err, "")
+			return "", diagnose("give the build directory to the build", err, "")
 		}
 		if err := out.Chown(int(hu), int(hg)); err != nil {
-			return "", false, diagnose("give the drive to the build", err, "")
+			return "", diagnose("give the drive to the build", err, "")
 		}
-		cmd.SysProcAttr = &syscall.SysProcAttr{
+		attr = &syscall.SysProcAttr{
 			Cloneflags:  syscall.CLONE_NEWUSER,
 			UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: int(hu), Size: int(su)}},
 			GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: int(hg), Size: int(sg)}},
@@ -169,14 +191,25 @@ func (m *MicroVM) PrepareDocker(ctx context.Context, id, root string, uids, gids
 			Credential: &syscall.Credential{Uid: 0, Gid: 0, NoSetGroups: true},
 		}
 	}
+	args := []string{"-q", "-F", "-t", "ext4", "-d", src, "-L", label}
+	if rootOpts != "" {
+		args = append(args, "-E", rootOpts)
+	}
+	cmd := exec.CommandContext(ctx, "mke2fs", append(args, tmp, strconv.FormatInt(size, 10)+"K")...)
+	cmd.SysProcAttr = attr
 	if b, e := cmd.CombinedOutput(); e != nil {
-		err = diagnose("build the drive", fmt.Errorf("mke2fs: %w: %s", e, strings.TrimSpace(string(b))), "an owner outside the container's mapping cannot be shifted")
-		return "", false, err
+		return "", diagnose("build the drive", fmt.Errorf("mke2fs: %w: %s", e, strings.TrimSpace(string(b))), "an owner outside the container's mapping cannot be shifted")
 	}
-	if err = out.Chown(0, 0); err != nil {
-		return "", false, diagnose("give the drive back to root", err, "")
+	if noLostFound {
+		cmd := exec.CommandContext(ctx, "debugfs", "-w", "-R", "rmdir lost+found", tmp)
+		cmd.SysProcAttr = attr
+		if b, e := cmd.CombinedOutput(); e != nil || strings.Contains(string(b), "rmdir:") {
+			return "", diagnose("finish the drive", fmt.Errorf("debugfs: %v: %s", e, strings.TrimSpace(string(b))), "")
+		}
 	}
-	_ = os.Chown(build, 0, 0)
+	if err := out.Chown(0, 0); err != nil {
+		return "", diagnose("give the drive back to root", err, "")
+	}
 	// What is published is the file this build wrote, not whatever the name points at now (council SEC-4).
 	var a, b unix.Stat_t
 	if err = unix.Fstat(int(out.Fd()), &a); err == nil {
@@ -186,12 +219,154 @@ func (m *MicroVM) PrepareDocker(ctx context.Context, id, root string, uids, gids
 		if err == nil {
 			err = fmt.Errorf("the build's file was replaced")
 		}
-		return "", false, diagnose("check the drive", err, "")
+		return "", diagnose("check the drive", err, "")
 	}
-	if err = os.Rename(tmp, image); err != nil {
-		return "", false, diagnose("publish the drive", err, "")
+	return tmp, nil
+}
+
+// PrepareVolume returns the image of the named volume whose data directory dockerd has at source, making it on the
+// volume's first use by a vesper container from what that directory holds (dockerd's copy of the image's files, or
+// what containers of another runtime left). From then on the image is the volume (D-120). The build is as the root
+// drive's; the image's root directory keeps the directory's owner and mode, and has no lost+found, which a database
+// would take for a foreign file.
+func (m *MicroVM) PrepareVolume(ctx context.Context, name, source string, uids, gids []specs.LinuxIDMapping) (string, error) {
+	if n, ok := volumes.FromSource(source); !ok || n != name || !volumes.Named(name) {
+		return "", diagnose("place the volume", fmt.Errorf("%s is not the data directory of a named volume %q", source, name), "")
 	}
-	return image, true, nil
+	if !DataDiskInUse() {
+		return "", diagnose("place the volume", fmt.Errorf("the vesper runtime needs the System VM's data disk"), "start the System VM with its data disk (docs/process/systemvm-bringup.md)")
+	}
+	for _, dir := range []string{DriveDir, volumes.Dir} {
+		if err := os.MkdirAll(dir, 0o711); err != nil {
+			return "", diagnose("create the volume directory", err, "")
+		}
+	}
+	_ = os.Chmod(filepath.Dir(DriveDir), 0o711)
+	_ = os.Chmod(DriveDir, 0o711)
+	// Images are root's alone: launch links one into a jail and gives that link's file to the jail user.
+	if err := os.Chmod(volumes.Dir, 0o700); err != nil {
+		return "", diagnose("close the volume directory", err, "")
+	}
+	lock, err := os.OpenFile(filepath.Join(DriveDir, ".admit"), os.O_CREATE|os.O_RDWR|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return "", diagnose("open the drive admission lock", err, "")
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return "", diagnose("take the drive admission lock", err, "")
+	}
+	volumes.Sweep()
+	image, ok, err := volumes.ImagePath(name)
+	if err != nil || !ok {
+		if err == nil {
+			err = fmt.Errorf("dockerd has no volume %q", name)
+		}
+		return "", diagnose("find the volume", err, "")
+	}
+	if filepath.Dir(source) != mustVolumeDir(name) {
+		return "", diagnose("place the volume", fmt.Errorf("%s is not dockerd's directory for the volume %q", source, name), "")
+	}
+	if _, err := os.Lstat(image); err == nil {
+		return image, nil
+	}
+	used, err := diskUsageKiB(source)
+	if err != nil {
+		return "", diagnose("size the volume", err, "")
+	}
+	// A volume's image is thin: admission counts what the volume holds now, not the room it may grow into. Counting
+	// the room, as for a container's drive, admitted two volumes on a 64 GiB data disk (measured 2026-12-03); a full
+	// data disk is then an I/O error in the guest, as it is a write error for a container of another runtime.
+	seed := used + used/5 + 4096
+	size := seed + VolumeAllowanceKiB
+	if err := admitSwept(ctx, seed); err != nil {
+		return "", err
+	}
+	// The image's root directory is the volume's: the owner and mode dockerd gave the data directory (those of the
+	// image's directory at the mount point), as the container sees them.
+	var st unix.Stat_t
+	if err := unix.Lstat(source, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		if err == nil {
+			err = fmt.Errorf("not a directory")
+		}
+		return "", diagnose("read the volume's directory", err, "")
+	}
+	uid, okU := containerID(uids, st.Uid)
+	gid, okG := containerID(gids, st.Gid)
+	if !okU || !okG {
+		return "", diagnose("read the volume's directory", fmt.Errorf("its owner %d:%d is outside the container's mapping", st.Uid, st.Gid), "")
+	}
+	// mke2fs makes a lost+found that a database would take for a foreign file; a seed's own lost+found stays.
+	_, lfErr := os.Lstat(filepath.Join(source, "lost+found"))
+	tmp, err := buildExt4(ctx, source, volumes.Label(name), fmt.Sprintf("root_owner=%d:%d,root_perms=%o", uid, gid, st.Mode&0o7777), os.IsNotExist(lfErr), size, uids, gids)
+	if err != nil {
+		return "", err
+	}
+	// The image is the volume's only copy from here: it reaches the disk before it gets its name, and its name does
+	// too. An image that could not be made durable is not published, and the next start makes it again.
+	publish := func() error {
+		f, err := os.Open(tmp)
+		if err != nil {
+			return err
+		}
+		err = f.Sync()
+		f.Close()
+		if err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, image); err != nil {
+			return err
+		}
+		d, err := os.Open(volumes.Dir)
+		if err != nil {
+			return err
+		}
+		defer d.Close()
+		return d.Sync()
+	}
+	if err := publish(); err != nil {
+		_ = os.Remove(tmp)
+		_ = os.Remove(image)
+		return "", diagnose("publish the volume", err, "")
+	}
+	return image, nil
+}
+
+// containerID is host id as the mapping's container sees it.
+func containerID(maps []specs.LinuxIDMapping, host uint32) (uint32, bool) {
+	if len(maps) == 0 {
+		return host, true
+	}
+	for _, mp := range maps {
+		if host >= mp.HostID && host-mp.HostID < mp.Size {
+			return mp.ContainerID + (host - mp.HostID), true
+		}
+	}
+	return 0, false
+}
+
+// mustVolumeDir is dockerd's directory for the volume, or "" when it has none.
+func mustVolumeDir(name string) string {
+	for _, root := range volumes.Roots() {
+		if st, err := os.Lstat(filepath.Join(root, name)); err == nil && st.IsDir() {
+			return filepath.Join(root, name)
+		}
+	}
+	return ""
+}
+
+// admitSwept is admitDrive, tried again after a sweep when it refuses: the drive of a removed container stays until
+// the reaper's next pass, and counted, it refused the containers of a stack started just after another was removed
+// (measured with the Compose corpus on 2026-12-03, D-120).
+func admitSwept(ctx context.Context, sizeKiB int64) error {
+	err := admitDrive(sizeKiB)
+	if err == nil {
+		return nil
+	}
+	if out, e := exec.CommandContext(ctx, microvmBin, "drives-sweep").CombinedOutput(); e != nil {
+		log.G(ctx).WithError(e).Warnf("drives-sweep before a second admission: %s", strings.TrimSpace(string(out)))
+		return err
+	}
+	return admitDrive(sizeKiB)
 }
 
 // admitDrive refuses a drive that would leave less than the reserve free on the data disk (the System VM's memory

@@ -60,7 +60,7 @@ the System VM, and runc containers against `vesper` containers.
 - The plugin allows `HostConfig.Runtime` equal to `vesper`, exactly, beside `vesper-runc` and `runc`.
 - For a create with runtime `vesper` it refuses: `Privileged`; `Devices` and `DeviceRequests`; `NetworkMode` `host`
   or `container:*`; `PidMode`, `IpcMode` or `UTSMode` other than empty or `private`; `ReadonlyRootfs`; `Binds` or
-  `Mounts` whose source is not inside a shared macOS directory (named volumes included); `VolumesFrom`; more than
+  `Mounts` whose source is not inside a shared macOS directory (a named volume is allowed since D-120, see "Named volumes" below); `VolumesFrom`; more than
   one entry in `NetworkingConfig.EndpointsConfig`; and an unreadable body. Each reason names the option and
   "(ADR 0011)".
 - Until slice 3 the plugin also refuses, for runtime `vesper`, a `NetworkMode` other than empty, `default`,
@@ -152,7 +152,8 @@ IPv6 address) fails the start with a message naming it.
 | mount `/dev/shm` (tmpfs with a size), user `--tmpfs` | made in the guest with the size and options |
 | binds of `resolv.conf`, `hosts`, `hostname` | the shim opens exactly `/var/lib/docker/<remap>/containers/<task id>/{resolv.conf,hosts,hostname}` with `openat2` and `RESOLVE_NO_SYMLINKS`, at most 64 KiB each, and writes them in the guest before the workload; later changes by dockerd do not reach the guest |
 | binds from shared macOS directories | NFS from the task's server (ADR 0009) |
-| binds under `/var/lib/docker/<remap>/volumes/` (anonymous volumes from an image's `VOLUME`; named ones are refused by the plugin) | the image's own directory in the container's drive (data not shared, deleted with the container) |
+| binds under `/var/lib/docker/<remap>/volumes/` of an anonymous volume (an image's `VOLUME`; dockerd names it with 64 hexadecimal digits) | the image's own directory in the container's drive (data not shared, deleted with the container) |
+| binds under `/var/lib/docker/<remap>/volumes/` of a named volume | a drive of its own, mounted by the guest's runc (D-120, "Named volumes" below) |
 | `--init` (a bind of `docker-init`) | the guest's `tini` |
 | any other bind, `linux.devices` entries | refused |
 | `linux.namespaces` | `network` is the shim's; the others are made in the guest; any entry with a `path` is refused |
@@ -236,7 +237,7 @@ The table is kept in the shim's README with a test for each row.
 - New costs per container: a holder, two or three taps, possibly a veth pair, a drive on the data disk, a guest NIC
   per link; `iproute2-tc` in the System VM; a store reader in the plugin.
 - Deviations, recorded in design-v0 and the tracker: `docker cp`, `diff`, `export`, `commit` and `network connect`
-  refused for a `vesper` container since slice 5 (D-090); named volumes and `--read-only` refused; anonymous volumes are not shared; changes
+  refused for a `vesper` container since slice 5 (D-090); `--read-only` refused; a named volume is a drive for one running microVM and one kind of runtime (D-120); anonymous volumes are not shared; changes
   dockerd makes to `hosts` or `resolv.conf` after start do not reach the guest; IPv6 networks refused; `docker
   pause` and `unpause` freeze and thaw the workload's cgroup in the guest since slice 5, as runc does on the host (a
   paused task is thawed before a signal, and `exec` is refused while paused, as Docker does; D-090; a pause of
@@ -287,3 +288,43 @@ run on the System VM:
   `systemvm/overlay/usr/local/bin/vesper-containers`, `vesper-microvm`, `vesper-data`, `vesper-memadmit`,
   `systemvm/overlay/usr/local/lib/vesper/netns.sh`.
 - GH #53, TD-032, TD-035, TD-042, TD-051 (this ADR's review is the threat-table pre-review).
+
+## Named volumes (D-120, 2026-12-03)
+
+A named volume of dockerd's `local` driver is a directory on the System VM, which a microVM cannot reach. For
+`vesper` containers the volume is an ext4 image instead:
+
+- **The image.** The first `vesper` container that starts with the volume gets
+  `/var/lib/vesper/state/microvm/volumes/NAME@GENERATION.ext4`, made by `mke2fs -d` from dockerd's data directory in
+  a user namespace with the container's mapping, as the root drive is made. The data directory then holds what
+  dockerd copied from the image at create, or what containers of another runtime left. The image's root directory
+  keeps the data directory's owner and mode; the `lost+found` that `mke2fs` makes is removed. The image is sparse:
+  what the volume holds plus 20% plus 8 GiB, fixed from then on, and admission counts only what it holds.
+  `GENERATION` is the birth time and inode of dockerd's directory for the volume, so a volume removed and made again
+  under one name starts empty. From its first use the image is the volume; dockerd's directory is a stale copy.
+- **The drive.** `vesper-microvm launch --volume IMAGE[:ro]` links the image into the jail and gives it to
+  Firecracker as a further drive (`/dev/vdb` onwards, in the order of dockerd's mounts; at most 8). A read-only
+  volume is a read-only drive. The guest's `vesper-console volumes` checks that each device holds the ext4 label the
+  config names (a hash of the volume's name) and fails the start otherwise; the guest's runc then mounts the device
+  at the destination with `nosuid,nodev` (`ro,noload` when read-only). A read-only drive cannot replay its journal:
+  when the volume was not unmounted cleanly (its writer's microVM was killed), `vesper-console` refuses the
+  read-only start and names the cure, a read-write start.
+- **One microVM at a time.** Two guests must not mount one ext4. The image has one link when no jail has it; a
+  launch links first and then reads the count, and refuses when another jail links it (`ERR volume busy`, naming
+  the volume). Cleanup keeps a jail that links a volume while its Firecracker has not gone.
+- **One kind of runtime.** A container of another runtime would read and write the stale directory. The
+  authorisation plugin therefore refuses: a `vesper-runc` or `runc` create that names a volume that has an image or
+  that a `vesper` container has (`-v`, `--mount`, and `--volumes-from` a container that has one or is a `vesper`
+  container); and a `vesper` create with a volume that has no image while a container of another runtime has it.
+  A container counts whether or not it has started, because dockerd starts a container with a restart policy
+  itself, without asking the plugin. The same rules are applied again at `start` and `restart`. When the other
+  runtime's container is removed, the next `vesper` start copies its data into the image. A store or volume that
+  cannot be read refuses.
+- **Removal.** `docker volume rm` removes dockerd's directory; the reaper's `volumes-sweep` then removes the image
+  when no jail links it, and the shim removes an image of an earlier generation before it uses a name.
+
+Deviations, in the tracker (TD-108): two running `vesper` containers cannot share a volume; a volume cannot move
+between runtimes while a container of the other runtime that has it still exists; an image's anonymous volume
+under a named volume lands in the named volume; `docker cp` is refused for a `vesper` container with a named volume
+even before its first start; a volume's size is fixed; `--mount` with `volume-subpath`, and a named volume whose name
+is 64 hexadecimal digits, are refused; a full data disk is an I/O error in the guest.
