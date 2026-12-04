@@ -21,6 +21,13 @@ start() {
   mkdir -p /run/vesper
   # TAP devices (microVM networks, TD-032; the upstream suite, GH #173) need /dev/net/tun.
   modprobe tun 2>/dev/null || echo "vesper: modprobe tun failed" > /dev/console
+  # Huge pages for the memory of microVMs (TD-119, D-128). Under nested virtualization a guest whose memory is on
+  # 4 KiB pages is 6 to 15 times slower at memory work, and its start takes 9 s where 1.4 s is usual. The kernel
+  # gives a huge page at a fault only when one is free, and file cache soon takes all free memory. So kswapd keeps
+  # a tenth of memory free (the default is a thousandth), and khugepaged looks every second, not every ten, for
+  # memory that had to start on small pages.
+  echo 1000 > /proc/sys/vm/watermark_scale_factor 2>/dev/null || echo "vesper: vm.watermark_scale_factor not set; microVMs may be slow when memory is full" > /dev/console
+  echo 1000 > /sys/kernel/mm/transparent_hugepage/khugepaged/scan_sleep_millisecs 2>/dev/null || true
   # Detached so the default runlevel (and the login prompt) does not wait for dockerd;
   # /run/vesper/services-ready marks completion and the probe and HEALTH wait for it.
   # A clean environment: inside a runlevel change rc-service would only schedule the start.

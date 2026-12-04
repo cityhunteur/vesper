@@ -414,6 +414,12 @@ else
   record docker_socket_is_a_read_only_view false "cannot pull ${RO_IMAGE}"
 fi
 
+# --- 14. The System VM keeps memory free for huge pages (D-128, TD-119) ---------------------------------------------
+# A guest whose memory is on 4 KiB pages is several times slower. vesper-services sets what keeps huge pages at hand.
+wm="$(ctl microvm -- test-vm watermark_scale_factor | head -1)"; ks="$(ctl microvm -- test-vm scan_sleep_millisecs | head -1)"; thp="$(ctl microvm -- test-thp show | head -1)"
+case "${wm}|${ks}|${thp}" in "VM watermark_scale_factor=1000|VM scan_sleep_millisecs=1000|THP [always] "*) record huge_page_reserve_is_set true "${wm}; ${ks}; ${thp}" ;;
+  *) record huge_page_reserve_is_set false "${wm}; ${ks}; ${thp}" ;; esac
+
 # --- 9. Nothing is left, and the sweep removes the drives ---------------------------------------------------------
 pid_vm_p="$(docker inspect -f '{{.Id}}' vm-p 2>/dev/null)"
 docker rm -f vm-a vm-p peer-a >/dev/null 2>&1; sleep 2
