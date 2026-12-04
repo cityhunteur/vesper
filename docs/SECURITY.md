@@ -131,7 +131,14 @@ listener on `127.0.0.1:<host port>` per TCP `-p` binding of a running container,
 binding (TD-037, D-077), closed when the container stops or the proxy exits. A UDP mapping's frames carry no
 address, so the guest relay can send only to `127.0.0.1:<n>`; its flows are capped at 1,024 and dropped after 90 s
 idle. Listeners are loopback only; a binding to any other host ip is recorded as
-`unsupported` and not opened. Every connection travels the bridge to the guest gateway `vesper-port-relay`, which
+`unsupported` and not opened. One exception, the owner's decision (D-126, TD-109): macOS refuses a bind of a port below
+1024 on a loopback address without privilege and allows it on all addresses, so for such a port the listener is on
+`0.0.0.0:<host port>`, and the proxy serves loopback peers only: it closes a TCP connection and drops a UDP datagram
+whose peer address is not loopback, before any byte goes to the bridge. The port is then seen as open from the
+network, and no peer there gets data from the container or reaches it; `ports.json` shows such a mapping with
+`"host": "0.0.0.0:<port>"` and `"peers": "loopback"`. macOS's application firewall, when it is on, may ask once
+whether `vesper-proxy` accepts incoming connections; either answer keeps loopback clients working. No root helper and
+no new entitlement is used. Every connection travels the bridge to the guest gateway `vesper-port-relay`, which
 only connects to guest loopback ports, so nothing in the guest becomes reachable that dockerd did not publish.
 A TCP mapping relays at most 64 connections at once and closes the next at once (D-093), so one port cannot take the
 bridge's 512 connections from the Docker socket and `vesperd`. The live set is `run/vesper/ports.json`. Widening to non-loopback addresses is a human decision.
@@ -831,6 +838,41 @@ share namespace (ADR 0009, D-034) and away from Vesper's own state.
   (`run/GH-194/td062/battery/summary.txt`). `make binds-suite` checks ownership in a container's first command
   and in an inotify handler on a replayed host edit, with no wait; with `--runtime runc`, or with the replay as
   root, the same checks fail (`run/GH-194/td062/control.txt`).
+
+### The read-only view of Docker's API for containers (TD-110, D-127)
+
+A container that binds `/var/run/docker.sock` gets a read-only view of Docker's API, by the owner's decision
+(D-127); ADR 0010 has the design. What it changes in the trust picture:
+
+- **A second process reads bytes a container chose.** `vesper-docker-ro` parses each request with Go's `net/http`
+  server (headers at most 16 KiB, 10 s to send them) and passes only the requests on its list: lists, inspects and
+  events of containers, networks and volumes, the image list, `/version`, `/info`, `/_ping`. It builds the request to
+  dockerd itself, from a path it has checked byte for byte and the query, so no header, body or second request of
+  the client's reaches dockerd. Every other request gets `403` from the view.
+- **It runs with dockerd's group and nothing else.** A user of its own (10040, so no other service of the System VM
+  can trace or signal it), not dumpable, no capability, one group: the one that opens dockerd's socket, and never
+  group 0. A fault in the view that let a request through would give a container Docker's API as the plugin limits
+  it (the plugin still sees every request), and that API can start a container, so the list above is a boundary and
+  changes to it need the owner: a longer list widens what a container can do across the boundary of ADR 0010.
+- **What a container with the bind can read.** Every container's configuration on this daemon, with environment
+  variables, labels, the Mac paths of binds and the output of health checks; the events stream, which carries the
+  command line of every `docker exec`; and the daemon's configuration. It cannot read a container's logs or files,
+  and cannot change anything. Do not put secrets in the environment, a health check's output or an exec command
+  line of containers that share a daemon with one that has the bind.
+- **The socket is world-connectable in the System VM** (`0666`), because a container's root is a remapped uid there.
+  Nothing in the System VM is less trusted than a container, and a container reaches the socket only through the
+  bind, which the plugin allows by the two exact paths of dockerd's socket.
+- **A `vesper` microVM gets one more host listener**, only when its container has the bind: the Unix socket
+  `v.sock_1040` in its jail, owned by the jail's user with mode `0600`, served by the shim, which connects each
+  connection to the view and passes bytes. A guest whose container has no bind has no listener for that port, so a
+  workload that opens a vsock socket itself reaches nothing, as before. At most 8 connections for a microVM and 64
+  for the view are open at once, 48 of them events streams at most. Containers under `vesper-runc` share one
+  remapped uid range, so the view cannot tell them apart and gives them no share each: one of them can take the
+  view's connections from the others (TD-118). `vesper-runc` asks the view only for a container that has the
+  bind, with a 2 s limit, so a busy view does not slow other creates.
+- `make systemvm-docker-microvm-suite` (step `docker_socket_is_a_read_only_view`) checks on both runtimes that a
+  list, `/version` and `/_ping` answer and that a create, a delete, an exec, a container's logs, an escaped path and
+  an upgrade get `403`, and that the service runs as its own user with dockerd's group and no capability.
 
 ### The DNS forwarder for containers (TD-039, D-117)
 

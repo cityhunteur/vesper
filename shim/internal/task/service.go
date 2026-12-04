@@ -123,7 +123,7 @@ func (s *Service) Create(ctx context.Context, r *taskAPI.CreateTaskRequest) (_ *
 		return nil, errgrpc.ToGRPCf(errdefs.ErrInvalidArgument, "%v", err)
 	}
 	// The machine and the limits the guest applies both come from the spec's resources (TD-048).
-	size, err := bundle.SizeOf(spec, bundle.SystemCPUs())
+	size, err := bundle.SizeOf(spec, bundle.SystemCPUs(), bundle.SystemMemMiB())
 	if err != nil {
 		return nil, errgrpc.ToGRPCf(errdefs.ErrInvalidArgument, "%v", err)
 	}
@@ -183,6 +183,18 @@ func planShares(spec *specs.Spec) (shares.Plan, map[string]string, error) {
 }
 
 // hasShareNet reports whether a launch has a share server to stop.
+// dockerAPIArg is the launch argument of a task that gets the read-only view of Docker's API (D-127).
+const dockerAPIArg = "--docker-api"
+
+func hasArg(args []string, want string) bool {
+	for _, a := range args {
+		if a == want {
+			return true
+		}
+	}
+	return false
+}
+
 func hasShareNet(args []string) bool {
 	for _, a := range args {
 		if a == "--share-net" {
@@ -249,7 +261,7 @@ func (s *Service) createDocker(ctx context.Context, r *taskAPI.CreateTaskRequest
 	if err := bundle.CheckArch(root, spec.Process); err != nil {
 		return nil, errgrpc.ToGRPCf(errdefs.ErrInvalidArgument, "%v", err)
 	}
-	size, err := bundle.SizeOf(spec, bundle.SystemCPUs())
+	size, err := bundle.SizeOf(spec, bundle.SystemCPUs(), bundle.SystemMemMiB())
 	if err != nil {
 		return nil, errgrpc.ToGRPCf(errdefs.ErrInvalidArgument, "%v", err)
 	}
@@ -293,6 +305,10 @@ func (s *Service) createDocker(ctx context.Context, r *taskAPI.CreateTaskRequest
 	t.Image, t.Docker, t.Holder = image, true, holder
 	t.SetCreatedPid(holder)
 	t.LaunchArgs, t.SizeArgs = append(append([]string{"--ctrns"}, plan.LaunchArgs()...), volumeArgs...), size.LaunchArgs()
+	if bundle.WantsDockerAPI(spec) {
+		// The container bound dockerd's socket: its guest listens for the read-only view of Docker's API (D-127).
+		t.LaunchArgs = append(t.LaunchArgs, dockerAPIArg)
+	}
 	t.Stdin, t.Stdout, t.Stderr, t.Terminal = r.Stdin, r.Stdout, r.Stderr, r.Terminal
 	s.task = t
 	s.persist(ctx, t)
@@ -371,6 +387,16 @@ func (s *Service) Start(ctx context.Context, r *taskAPI.StartRequest) (*taskAPI.
 		}
 		pid = parent.Pid()
 	}
+	if r.ExecID == "" && hasArg(t.LaunchArgs, dockerAPIArg) {
+		// Before the workload starts: Firecracker passes the guest's dials of the Docker API port to this relay,
+		// which connects them to the read-only view (D-127). The jail's removal takes the socket with it.
+		relay, err := s.backend.RelayDockerAPI(r.ID)
+		if err != nil {
+			_ = s.backend.Cleanup(context.Background(), r.ID, false)
+			return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "the read-only view of Docker's API: %v", err)
+		}
+		t.setDockerAPI(relay)
+	}
 	t.guestKnows = true
 	sessionAt := time.Now()
 	session, err := s.backend.OpenSession(ctx, r.ID, t.Port, t.Config, r.ExecID != "", backend.IO{Stdin: t.Stdin, Stdout: t.Stdout, Stderr: t.Stderr, Terminal: t.Terminal})
@@ -380,6 +406,7 @@ func (s *Service) Start(ctx context.Context, r *taskAPI.StartRequest) (*taskAPI.
 	}
 	if err != nil {
 		if r.ExecID == "" {
+			t.closeDockerAPI()
 			_ = s.backend.Cleanup(context.Background(), r.ID, false)
 		} else {
 			_ = s.backend.Abort(context.Background(), r.ID, t.Port)
@@ -430,6 +457,7 @@ func (s *Service) watch(ctx context.Context, containerID string, t *Task) {
 		t.opMu.Lock()
 		t.exiting = true
 		t.opMu.Unlock()
+		t.closeDockerAPI()
 		if err != nil {
 			_ = s.backend.Cleanup(ctx, containerID, false)
 		}
@@ -629,6 +657,7 @@ func (s *Service) Delete(ctx context.Context, r *taskAPI.DeleteRequest) (*taskAP
 	}
 	s.persist(ctx, t)
 	cleanupAt := time.Now()
+	t.closeDockerAPI()
 	if err := s.backend.Cleanup(ctx, t.ID, true); err != nil {
 		log.G(ctx).WithError(err).Warn("microVM cleanup on delete")
 	}

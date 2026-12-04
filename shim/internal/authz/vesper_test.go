@@ -255,19 +255,26 @@ func TestVesperHonestyEdges(t *testing.T) {
 	}
 }
 
-// TD-110: the refusal of a bind of dockerd's socket says that no runtime gives a container Docker's API.
-func TestVesperDockerSocketBindSaysNoContainerDrivesDocker(t *testing.T) {
+// TD-110, D-127: a bind of dockerd's socket is allowed for a vesper container, which gets the read-only view of
+// Docker's API in its place; no other file of the System VM is.
+func TestVesperDockerSocketBindIsAllowed(t *testing.T) {
 	for _, body := range []string{
 		`{"HostConfig":{"Runtime":"vesper","Binds":["/var/run/docker.sock:/var/run/docker.sock"]}}`,
+		`{"HostConfig":{"Runtime":"vesper","Binds":["/var/run/docker.sock:/var/run/docker.sock:ro"]}}`,
 		`{"HostConfig":{"Runtime":"vesper","Mounts":[{"Type":"bind","Source":"/run/docker.sock","Target":"/var/run/docker.sock"}]}}`,
 	} {
-		d := Decide(Request{Method: "POST", URI: "/v1.51/containers/create", Body: []byte(body)})
-		if d.Allow || !strings.Contains(d.Reason, "no container drives Docker here") {
-			t.Errorf("%s: got allow=%v reason=%q, want a refusal that says no container drives Docker", body, d.Allow, d.Reason)
+		if d := Decide(Request{Method: "POST", URI: "/v1.51/containers/create", Body: []byte(body)}); !d.Allow {
+			t.Errorf("%s: refused: %s", body, d.Reason)
 		}
 	}
-	d := Decide(Request{Method: "POST", URI: "/v1.51/containers/create", Body: []byte(`{"HostConfig":{"Runtime":"vesper","Binds":["/etc:/x"]}}`)})
-	if d.Allow || strings.Contains(d.Reason, "drives Docker") {
-		t.Errorf("another bind: got allow=%v reason=%q, want a refusal without the hint", d.Allow, d.Reason)
+	for _, body := range []string{
+		`{"HostConfig":{"Runtime":"vesper","Binds":["/etc:/x"]}}`,
+		`{"HostConfig":{"Runtime":"vesper","Binds":["/run/vesper/docker-ro.sock:/var/run/docker.sock"]}}`,
+		`{"HostConfig":{"Runtime":"vesper","Binds":["/run/containerd/containerd.sock:/var/run/docker.sock"]}}`,
+		`{"HostConfig":{"Runtime":"vesper","Mounts":[{"Type":"bind","Source":"/run/docker","Target":"/x"}]}}`,
+	} {
+		if d := Decide(Request{Method: "POST", URI: "/v1.51/containers/create", Body: []byte(body)}); d.Allow {
+			t.Errorf("%s: allowed", body)
+		}
 	}
 }

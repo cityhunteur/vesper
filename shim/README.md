@@ -26,6 +26,14 @@ The Go module pins containerd 2.1.5 and builds static Linux arm64 binaries with 
   the entire microVM. `Stats` reports the VMM's cgroup v2 metrics. `Pids` reports its System VM pid.
   `Pause` and `Resume` run `runc pause` and `resume` in the guest (D-090). `Checkpoint`, a `Create` from a
   checkpoint and `Update` return `ErrNotImplemented` (D-114; `TestCheckpointAndUpdateAreRefused`).
+- `cmd/vesper-docker-ro` and `internal/dockerro`: the read-only view of Docker's API for a container that binds
+  dockerd's socket (ADR 0010, D-127). `dockerro.Allowed(method, path)` is the whole list of requests that pass;
+  `Handler` builds a new request for dockerd from a checked path and answers every other one with `403`; `Serve`
+  caps the connections at 64. The command makes `/run/vesper/docker-ro.sock` as root and then runs as a user of its own (uid 10040) with
+  dockerd's group only, as a holder of the socket and a worker that serves it; at most 48 of the 64 connections are events streams. `internal/dockersock` names the sockets and the vsock port (1040) and has `IsDockerd(src)`;
+  `internal/dockersock/relay.Listen` is the shim's byte relay from a microVM's jail (`v.sock_1040`) to the view.
+  `runcwrap.SwapDockerSocket` changes the mount's source for `vesper-runc`. Cross-built by
+  `scripts/systemvm/build-shim.sh`, installed as `/usr/bin/vesper-docker-ro`.
 - `cmd/vesper-dns` and `internal/dnsfwd`: the System VM's DNS forwarder for containers (TD-039, D-117). It answers
   `host.docker.internal` and `gateway.docker.internal` with the IPv4 default gateway, answers AAAA with no data
   while there is no IPv6 default route, and passes every other question unchanged to the DHCP client's resolvers.

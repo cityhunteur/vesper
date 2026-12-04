@@ -44,6 +44,8 @@ APK_ARGS+=(--file "${ROOT_DIR}/build/shim/vesper-udp-relay:/usr/bin/vesper-udp-r
 # The guest side of the Docker relay and TCP published ports (TD-093): passes both half-closes, so a server that
 # closes first is seen as closed on the Mac.
 APK_ARGS+=(--file "${ROOT_DIR}/build/shim/vesper-stream-relay:/usr/bin/vesper-stream-relay:0755")
+# The read-only view of Docker's API for containers (D-127); etc/init.d/vesper-docker-ro runs it.
+APK_ARGS+=(--file "${ROOT_DIR}/build/shim/vesper-docker-ro:/usr/bin/vesper-docker-ro:0755")
 # The DNS forwarder for containers (TD-039, D-117); etc/init.d/vesper-dns runs it.
 APK_ARGS+=(--file "${ROOT_DIR}/build/shim/vesper-dns:/usr/bin/vesper-dns:0755")
 # The patched unfsd it runs (D-044; built by scripts/systemvm/build-unfs3.sh, which CI repeats on arm64). Checked

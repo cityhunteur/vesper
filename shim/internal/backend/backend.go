@@ -53,6 +53,9 @@ type Backend interface {
 	Release(ctx context.Context, id string, port uint32) error
 	Resize(ctx context.Context, id string, port, rows, cols uint32) error
 	Signal(ctx context.Context, id string, port, signal uint32, all bool) error
+	// RelayDockerAPI carries the guest's connections for Docker's API to the read-only view (D-127), for a task
+	// that bound dockerd's socket. It is called after Launch; closing it ends every connection.
+	RelayDockerAPI(id string) (io.Closer, error)
 	// StopShares stops the microVM's share server once its task has stopped (GH #160 M5); Cleanup does it again.
 	StopShares(ctx context.Context, id string) error
 	// SetPaused freezes or thaws the task's workload with the guest's cgroup freezer (runc pause and resume in the

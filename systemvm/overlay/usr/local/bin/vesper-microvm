@@ -26,10 +26,15 @@
 #                                             the System VM has CPUs (and Firecracker's 32); --cpu-quota is the
 #                                             task's CFS quota in µs for each period, and the microVM's own cgroup
 #                                             gets cpu.max of that quota plus a quarter of a CPU for Firecracker
+#                                             --docker-api (with --guest-exec) makes the guest listen on
+#                                             /run/vesper/docker-api.sock and dial the host's vsock port 1040 for
+#                                             each client: the read-only view of Docker's API for a container that
+#                                             bound dockerd's socket (D-127); the shim serves that port
 #                                             --reserve-memory books the whole ceiling in the memory budget, for a
 #                                             task that asked for memory (the shim passes it for a memory limit);
-#                                             without it a launch books IDLE_MIB plus the guest memory above the
-#                                             default, and the guest runs under the shared cap (D-107)
+#                                             without it a launch books IDLE_MIB and 1 MiB for each 64 MiB of
+#                                             guest memory above the default (D-125), and the guest runs under the
+#                                             shared cap (D-107). An odd N is rounded up to an even number (TD-116)
 #                                             --snapshot-room adds the guest's memory size to the ceiling and to
 #                                             what is admitted, for one full snapshot's memory file in the jail
 #                                             (TD-085): the jail is on tmpfs, and the file's pages are charged to
@@ -100,7 +105,11 @@ ceiling_of() { echo $(( ($1 + 96 + ($1 - MEM_MIB) / 128) * 1048576 )); }
 # Bounded overcommit (D-107): what a launch without --reserve-memory books, for a default guest. An idle
 # `alpine sleep` container held 113 MiB of Firecracker memory and about 3 MiB of kernel memory in its cgroup
 # (2026-11-24, D-106). The guest can still grow to its ceiling; the parent cgroup's cap is what then holds.
+# A larger guest books 1 MiB more for each 64 MiB above the default and not its size (D-125): its kernel keeps a
+# page array of 1/64 of its memory. Four idle guests of 494 MiB held 6 MiB each more than guests of 256 MiB, and
+# guests of 986 MiB about 20 MiB more (2026-12-04).
 IDLE_MIB=128
+idle_of() { echo $(( (IDLE_MIB + ($1 - MEM_MIB) / 64) * 1048576 )); }
 # Every microVM cgroup is under vesper-memadmit's capped parent (D-107); the jailer makes $FC_CG/ID.
 FC_PARENT=vesper-vms/firecracker
 FC_CG=/sys/fs/cgroup/$FC_PARENT
@@ -961,7 +970,7 @@ launch() {
   # must stay the kernel's choice when the guests reach their shared cap, so this launch and all it starts go back
   # to the default score (D-107).
   echo 0 > /proc/$$/oom_score_adj 2>/dev/null
-  mode=""; rootfs=""; cmd64=""; vsock=0; runc_smoke=0; guestexec=0; sharenet=0; probe=""
+  mode=""; rootfs=""; cmd64=""; vsock=0; runc_smoke=0; guestexec=0; sharenet=0; probe=""; dockerapi=0
   volumes=""; nvol=0
   unfs_spec=""; unfs_srcs=""; unfs_mounts=""; unfs_squash=0; mem=$MEM_MIB; vcpus=$VCPUS; cpumax=""; snaproom=0; ctrns=0; extra_crash=0; reserve=0
   while [ $# -gt 0 ]; do
@@ -982,6 +991,7 @@ launch() {
       --unfs-squash) unfs_squash=1 ;;
       --snapshot-room) snaproom=1 ;;
       --reserve-memory) reserve=1 ;;
+      --docker-api) dockerapi=1 ;;   # the guest listens for the read-only view of the Docker API (D-127)
       --ctrns) ctrns=1 ;;   # a Docker task: its namespace at $CTRNS/ID, its jail on the data disk (ADR 0011)
       --volume)   # repeatable: IMAGE or IMAGE:ro, the image of a named volume, a further drive in the order given (D-120)
         vl_path=${2:-}; vl_ro=false
@@ -996,7 +1006,7 @@ launch() {
       --cmd) cmd64=$2; shift ;;
       --mem-mib)   # at most 7 digits keeps the byte arithmetic in range; the memory budget decides what fits
         number "${2:-}" && [ "${#2}" -le 7 ] && [ "$2" -ge "$MEM_MIB" ] || { echo "ERR bad --mem-mib (a whole number of MiB, at least $MEM_MIB)"; return 2; }
-        mem=$2; shift ;;
+        mem=$(($2 + $2 % 2)); shift ;;   # an odd number of MiB starts 4 s slower (TD-116)
       --vcpus)
         number "${2:-}" && [ "${#2}" -le 2 ] && [ "$2" -ge 1 ] && [ "$2" -le "$VCPUS_MAX" ] || { echo "ERR bad --vcpus (1 to $VCPUS_MAX)"; return 2; }
         vcpus=$2; shift ;;
@@ -1070,7 +1080,7 @@ launch() {
     old=$(cleanup "$id") || { unlock; echo "ERR $id: leftovers of an earlier run: $old"; return 1; }
   fi
   # The whole ceiling for a task that asked for memory or a snapshot's room; otherwise the idle allowance (D-107).
-  if [ "$reserve" = 1 ] || [ "$snaproom" = 1 ]; then book=$ceiling; else book=$(( (IDLE_MIB + mem - MEM_MIB) * 1048576 )); fi
+  if [ "$reserve" = 1 ] || [ "$snaproom" = 1 ]; then book=$ceiling; else book=$(idle_of "$mem"); fi
   # The tmpfs copies and the share server use memory outside the capped parent: they are booked, and the parent's
   # cap goes down by them while this microVM lives (council D-108 review).
   outside=$copies; [ -n "$unfs_srcs" ] && outside=$((outside + UNFS_MEM))
@@ -1122,6 +1132,8 @@ launch() {
   fi
   if [ "$guestexec" = 1 ]; then
     extra="$extra vesper_guest_exec=1"
+    # The shim listens at <jail root>/v.sock_1040 after the launch and passes the guest's dials to vesper-docker-ro.
+    [ "$dockerapi" = 1 ] && extra="$extra vesper_dockerapi=1"
   fi
   drives="[]"
   if [ -n "$cmd64" ]; then
@@ -1368,7 +1380,7 @@ case "$cmd" in
   status) status "$@" ;;
   isolation) isolation "$@" ;;
   machine) machine "$@" ;;
-  limits) have=$(nproc 2>/dev/null); digits "$have" || have=1; echo "LIMITS cpus=$have vcpus_max=$VCPUS_MAX mem_mib_min=$MEM_MIB" ;;
+  limits) have=$(nproc 2>/dev/null); digits "$have" || have=1; echo "LIMITS cpus=$have vcpus_max=$VCPUS_MAX mem_mib_min=$MEM_MIB system_mem_mib=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo)" ;;
   stop) stop "$@" ;;
   crash) crash "$@" ;;
   cleanup) cleanup "$@" ;;

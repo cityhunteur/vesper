@@ -24,6 +24,7 @@ import (
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 
+	"github.com/cityhunteur/vesper/shim/internal/dockersock"
 	"github.com/cityhunteur/vesper/shim/internal/runcwrap"
 )
 
@@ -42,6 +43,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "vesper-runc:", err)
 		os.Exit(127)
 	}
+	swapDockerSocket(call.Bundle)
 	code := create(args, call.PreserveFDs)
 	if code == 0 {
 		refresh(call.Bundle)
@@ -81,6 +83,59 @@ func create(args []string, preserve int) int {
 	}
 	fmt.Fprintln(os.Stderr, "vesper-runc:", err)
 	return 1
+}
+
+// swapDockerSocket gives a container that binds dockerd's socket the read-only view of Docker's API in its place
+// (D-127), by changing the bind's source in the bundle's config before runc reads it. It never fails a create: when
+// the view's service does not run or the config cannot be rewritten, the container gets dockerd's socket as before,
+// which a remapped container cannot open.
+func swapDockerSocket(bundle string) {
+	if bundle == "" {
+		bundle = "."
+	}
+	file := filepath.Join(bundle, "config.json")
+	fi, err := os.Lstat(file)
+	if err != nil || !fi.Mode().IsRegular() {
+		return
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return
+	}
+	out, n, err := runcwrap.SwapDockerSocket(raw)
+	if err != nil || n == 0 {
+		return
+	}
+	// Only a container with the bind asks the view, so a view that is busy cannot slow any other create (council
+	// SEC-01).
+	if !answers(dockersock.ROSocket) {
+		return
+	}
+	tmp := fmt.Sprintf("%s.vesper.%d", file, os.Getpid())
+	if err := os.WriteFile(tmp, out, fi.Mode().Perm()); err != nil {
+		_ = os.Remove(tmp)
+		return
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		_ = os.Chown(tmp, int(st.Uid), int(st.Gid))
+	}
+	if err := os.Rename(tmp, file); err != nil {
+		_ = os.Remove(tmp)
+	}
+}
+
+// answers reports whether a server accepts a connection at the Unix socket path; a socket file whose server has
+// gone does not. It uses the system calls directly, so this program, which runs for every runc command, stays small.
+func answers(path string) bool {
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	defer syscall.Close(fd)
+	// A listener whose queue is full makes a connect wait: two seconds bound it.
+	tv := syscall.Timeval{Sec: 2}
+	_ = syscall.SetsockoptTimeval(fd, syscall.SOL_SOCKET, syscall.SO_SNDTIMEO, &tv)
+	return syscall.Connect(fd, &syscall.SockaddrUnix{Name: path}) == nil
 }
 
 func refresh(bundle string) {

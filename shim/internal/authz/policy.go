@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cityhunteur/vesper/shim/internal/dockersock"
 	"github.com/cityhunteur/vesper/shim/internal/volumes"
 )
 
@@ -180,17 +181,6 @@ type hostConfig struct {
 	}
 }
 
-// dockerSocketHint says what a container that binds dockerd's socket (Portainer, Traefik's Docker provider,
-// Watchtower) can expect: no socket of the System VM reaches a microVM, and with vesper-runc the bind mounts but the
-// remapped container cannot open it, because Docker's API is root on the System VM (ADR 0010, TD-110).
-func dockerSocketHint(src string) string {
-	switch path.Clean(src) {
-	case "/var/run/docker.sock", "/run/docker.sock":
-		return "; no container drives Docker here: with --runtime vesper-runc the socket mounts but cannot be opened (ADR 0010)"
-	}
-	return ""
-}
-
 // vesperNetworksMax is the most networks of a vesper container: each is a tap and a device of its microVM
 // (CTR_NETS_MAX in vesper-microvm, TD-111).
 const vesperNetworksMax = 4
@@ -201,7 +191,8 @@ func denyVesper(format string, a ...any) Decision {
 
 // checkVesperCreate refuses what a vesper container cannot honour (ADR 0011 §1). A bind reaches a vesper container
 // only from a shared macOS directory, through its microVM's share server (slice 4); a named volume reaches it as a
-// drive of its own (D-120); tmpfs mounts and binds of the System VM's own files stay refused. The shim decides again
+// drive of its own (D-120); a bind of dockerd's socket gives the read-only view of Docker's API (D-127); tmpfs mounts
+// and binds of the System VM's other files stay refused. The shim decides again
 // after resolving links (CheckDocker).
 func checkVesperCreate(c *createBody) Decision {
 	h := c.HostConfig
@@ -226,8 +217,9 @@ func checkVesperCreate(c *createBody) Decision {
 			named++
 			continue
 		}
-		if !OnShare(src) {
-			return denyVesper("-v %s is refused for the vesper runtime: only binds from a shared macOS directory reach its microVM%s", src, dockerSocketHint(src))
+		// dockerd's socket: the container gets the read-only view of Docker's API in its place (D-127).
+		if !OnShare(src) && !dockersock.IsDockerd(src) {
+			return denyVesper("-v %s is refused for the vesper runtime: only binds from a shared macOS directory reach its microVM", src)
 		}
 	}
 	for _, m := range h.Mounts {
@@ -253,8 +245,8 @@ func checkVesperCreate(c *createBody) Decision {
 		if !strings.EqualFold(m.Type, "bind") {
 			return denyVesper("--mount type=%s is refused for the vesper runtime: only named volumes and binds from a shared macOS directory reach its microVM", m.Type)
 		}
-		if !OnShare(m.Source) {
-			return denyVesper("--mount source=%s is refused for the vesper runtime: only binds from a shared macOS directory reach its microVM%s", m.Source, dockerSocketHint(m.Source))
+		if !OnShare(m.Source) && !dockersock.IsDockerd(m.Source) {
+			return denyVesper("--mount source=%s is refused for the vesper runtime: only binds from a shared macOS directory reach its microVM", m.Source)
 		}
 	}
 	if named > volumes.Max {
@@ -532,6 +524,9 @@ func bindProblem(src string) string {
 	}
 	if path.Clean(src) != src {
 		return fmt.Sprintf("bind source %q is not a canonical path", src)
+	}
+	if dockersock.IsDockerd(src) {
+		return "" // dockerd's own socket: the runtime gives the container the read-only view in its place (D-127)
 	}
 	exists, creatable := MissingSourceOK(src)
 	if exists || creatable {

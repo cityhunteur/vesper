@@ -531,7 +531,8 @@ or parity documents.
 - Handlers open caller-supplied host files synchronously on the async runtime with no `spawn_blocking`; a slow or
   hung path (network volume, FIFO) stalls the worker thread and the shutdown future (TD-024).
 - The proxy relay has no size or idle limits (TD-021); it drops per-client errors silently (TD-007); it has no
-  entitlement check (TD-017). Published ports are TCP and loopback only (TD-037). Details in
+  entitlement check (TD-017). Published ports (TCP and UDP) serve loopback peers only; a port below 1024 listens on all addresses, because macOS
+  refuses it on a loopback address without privilege, and closes every other peer (D-126). Details in
   [src/README.md](src/README.md) and [src/bin/README.md](src/bin/README.md).
 - `make dev-up` has no idempotency guard and does not wait for `vesperd`'s socket before starting the proxy
   ([scripts/macos/README.md](scripts/macos/README.md)).

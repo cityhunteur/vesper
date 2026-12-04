@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # TD-048 / D-051: a containerd task on the Vesper shim gets a microVM sized by its own limits.
 #
-# Through `ctr run --runtime io.containerd.vesper.v2` (vesper-ctr run-binds): a task with no limit keeps the default
-# machine (1 vCPU, 256 MiB, a 352 MiB ceiling) and no limit in its cgroup; a memory limit gives a guest in which the
+# Through `ctr run --runtime io.containerd.vesper.v2` (vesper-ctr run-binds): a task with no limit gets 1 vCPU, a quarter of
+# the System VM's memory as an even number of MiB (256 to 1024, D-125) and no limit in its cgroup; a memory limit gives a guest in which the
 # workload has at least that much memory, the limit in the workload's cgroup, an allocation under it that succeeds
 # and one over it that is killed; a CPU quota gives that many vCPUs and the quota in the cgroup; a CPU set gives its
 # count; a workload that lifts its own quota inside the guest is still held by the microVM's cgroup in the System VM;
@@ -53,15 +53,20 @@ if ! between "${CPUS}" 2 31 || [ "${room}" -lt 1500 ]; then
   exit 2
 fi
 
-# --- 1. No limit: the machine and the cgroup are as before ---------------------------------------------------------
+# --- 1. No limit: one vCPU, a quarter of the System VM's memory (D-125), no limit in the cgroup --------------------------
+# OPEN is that guest's size and ceiling_mib what vesper-microvm gives a guest of a size (ceiling_of).
+SYS_MIB="$("${CTL[@]}" microvm -- limits 2>/dev/null | head -1 | sed -n 's/.* system_mem_mib=\([0-9]*\).*/\1/p')"
+open_mib() { local m=$(( ${SYS_MIB:-0} / 4 + $1 )); [ "${m}" -gt 1024 ] && m=1024; [ "${m}" -lt $((256 + $1)) ] && m=$((256 + $1)); echo $(( m + m % 2 )); }
+ceiling_mib() { echo $(( $1 + 96 + ($1 - 256) / 128 )); }
+OPEN="$(open_mib 0)"; OPEN2="$(open_mib 8)"
 # No CPU limit on the microVM's cgroup reads "none" until some launch has set one, and "max" after: the jailer
 # turns the cpu controller on for the first launch with a quota, and it stays on.
 g="$(runb size-a "${VIEW}")"; m="$(machine size-b)"
-if [ "$(field "${g}" cpus)" = 1 ] && between "$(field "${g}" mem)" 200 256 && [ "$(field "${g}" max)" = max ] && [ "$(field "${g}" cpu)" = max/100000 ] \
-  && case "${m}" in *NOT-REMOVED*) false ;; *"MACHINE size-b vcpus=1 mem_max=$((352 * MIB)) "*" cpu_max=none "*|*"MACHINE size-b vcpus=1 mem_max=$((352 * MIB)) "*" cpu_max=max/100000 "*) true ;; *) false ;; esac; then
-  record default_machine_unchanged true "guest: ${g}; System VM: ${m}"
+if [ "$(field "${g}" cpus)" = 1 ] && between "$(field "${g}" mem)" $((OPEN - 64)) "${OPEN}" && [ "$(field "${g}" max)" = max ] && [ "$(field "${g}" cpu)" = max/100000 ] \
+  && case "${m}" in *NOT-REMOVED*) false ;; *"MACHINE size-b vcpus=1 mem_max=$(( $(ceiling_mib "${OPEN}") * MIB )) "*" cpu_max=none "*|*"MACHINE size-b vcpus=1 mem_max=$(( $(ceiling_mib "${OPEN}") * MIB )) "*" cpu_max=max/100000 "*) true ;; *) false ;; esac; then
+  record default_machine true "guest (${OPEN} MiB wanted): ${g}; System VM: ${m}"
 else
-  record default_machine_unchanged false "guest: ${g}; System VM: ${m}"
+  record default_machine false "guest (${OPEN} MiB wanted): ${g}; System VM: ${m}"
 fi
 
 # --- 2. A memory limit: the workload has that much memory, and the cgroup enforces it -----------------------------
@@ -80,7 +85,7 @@ else
   record memory_limit_sizes_the_guest_and_is_enforced false "guest: ${g}; System VM: ${m}"
 fi
 
-# --- 2b. A limit smaller than the default guest's room keeps the default machine and is still enforced ----------
+# --- 2b. A small limit gets the least machine (256 MiB), not the size of a task without one, and is still enforced ----------
 S=$((64 * MIB))
 g="$(runb --memory="${S}" size-e "${VIEW}; dd if=/dev/zero of=/dev/null bs=40M count=1 2>/dev/null && echo under-ok; dd if=/dev/zero of=/dev/null bs=100M count=1 2>/dev/null; echo over-rc=\$?")"
 if between "$(field "${g}" mem)" 200 256 && between "$(field "${g}" avail)" 64 256 && [ "$(field "${g}" max)" = "${S}" ] && case "${g}" in *"OUT under-ok"*"OUT over-rc=137"*) true ;; *) false ;; esac; then
@@ -101,12 +106,12 @@ else
 fi
 
 # --- 3. A CPU quota gives vCPUs and the quota; a CPU set gives its count -------------------------------------------
-# Two vCPUs make the guest 264 MiB, under a 360 MiB ceiling. The microVM's own cgroup gets the quota plus a quarter
+# Two vCPUs make the guest 8 MiB larger. The microVM's own cgroup gets the quota plus a quarter
 # of a CPU; a CPU set alone sets no quota anywhere.
 g="$(runb --cpus=1.5 size-f "${VIEW}")"; m="$(machine size-g --cpus=1.5)"
 gs="$(runb --cpuset=0-1 size-h "${VIEW}")"
 if [ "$(field "${g}" cpus)" = 2 ] && [ "$(field "${g}" cpu)" = 150000/100000 ] && [ "$(field "${gs}" cpus)" = 2 ] && [ "$(field "${gs}" cpu)" = max/100000 ] \
-  && case "${m}" in *NOT-REMOVED*) false ;; *"MACHINE size-g vcpus=2 mem_max=$((360 * MIB)) "*" cpu_max=175000/100000 "*) true ;; *) false ;; esac; then
+  && case "${m}" in *NOT-REMOVED*) false ;; *"MACHINE size-g vcpus=2 mem_max=$(( $(ceiling_mib "${OPEN2}") * MIB )) "*" cpu_max=175000/100000 "*) true ;; *) false ;; esac; then
   record cpu_limits_give_vcpus_and_a_quota true "--cpus=1.5: ${g}; System VM: ${m}; --cpuset=0-1: ${gs}"
 else
   record cpu_limits_give_vcpus_and_a_quota false "--cpus=1.5: ${g}; System VM: ${m}; --cpuset=0-1: ${gs}"

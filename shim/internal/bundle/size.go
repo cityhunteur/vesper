@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -28,9 +29,20 @@ type Size struct {
 }
 
 const (
-	// DefaultMemMiB and DefaultVCPUs are the machine of a task whose spec sets no limit.
+	// DefaultMemMiB and DefaultVCPUs are vesper-microvm's machine without --mem-mib and --vcpus, and the least
+	// machine of a task.
 	DefaultMemMiB = 256
 	DefaultVCPUs  = 1
+	// OpenMaxMiB is the most memory the guest of a task without a memory limit gets, and openShare the part of the
+	// System VM's memory it gets below that (D-125): a quarter, at least DefaultMemMiB. A container without a limit can
+	// use the memory of the machine it runs on, and a 256 MiB guest killed a development server at its start (the
+	// Compose corpus, 2026-12-04). The size is not booked, and the shared cap of D-107 holds what the guests use
+	// together. It is not free: the guest's kernel keeps a page array for all of its memory, so an idle guest of
+	// 986 MiB held about 20 MiB more than one of 256 MiB, and ten of them filled the default System VM's cap. That
+	// is why the share is a quarter and not a half. The bound is 1024 MiB because a larger guest starts slower: with
+	// guests of 1984 MiB the corpus measured `docker run --rm alpine true` at p50 1703 ms, against 1463 ms before.
+	OpenMaxMiB = 1024
+	openShare  = 4
 	// MaxVCPUs is Firecracker's limit; vesper-microvm also refuses more than the System VM has.
 	MaxVCPUs = 32
 	// What the guest needs beside the workload, fitted to MemAvailable as the workload read it in guests for limits
@@ -56,13 +68,17 @@ const (
 	minCPUPeriod, maxCPUPeriod, minCPUQuota = 1000, 1000000, 1000
 )
 
-// SizeOf reads the machine from a spec. systemCPUs is how many CPUs the System VM has (zero when unknown).
+// SizeOf reads the machine from a spec. systemCPUs is how many CPUs the System VM has and systemMemMiB how much
+// memory (each zero when unknown).
+//
+// The guest's memory is always an even number of MiB: a guest of 779 or 985 MiB started in 5.5 s and one of 780 or
+// 988 MiB in 1.4 s, in every run (2026-12-04, TD-116).
 //
 // A memory limit and a CPU set are refused when they cannot be honoured: the workload could not reach the limit in
 // a smaller guest, and a set names CPUs that must exist. A CPU quota is only an upper bound, so a quota of more
 // CPUs than there are gets as many vCPUs as there are, as a container with that quota would (council COR-1).
-func SizeOf(spec *specs.Spec, systemCPUs int) (Size, error) {
-	s := Size{MemMiB: DefaultMemMiB, VCPUs: DefaultVCPUs}
+func SizeOf(spec *specs.Spec, systemCPUs, systemMemMiB int) (Size, error) {
+	s := Size{MemMiB: openMemMiB(systemMemMiB, 0), VCPUs: DefaultVCPUs}
 	if spec == nil || spec.Linux == nil || spec.Linux.Resources == nil {
 		return s, nil
 	}
@@ -74,8 +90,9 @@ func SizeOf(spec *specs.Spec, systemCPUs int) (Size, error) {
 		s.CPUQuota = most
 	}
 	perVCPU := int64(s.VCPUs-1) * guestPerVCPUMiB
-	s.MemMiB = DefaultMemMiB + int(perVCPU)
+	s.MemMiB = openMemMiB(systemMemMiB, int(perVCPU))
 	if l := memoryLimit(r); l > 0 {
+		s.MemMiB = DefaultMemMiB + int(perVCPU)
 		s.Reserved = true
 		if l > maxLimitMiB*mib { // before any sum, so no limit can wrap into a small machine
 			return Size{}, fmt.Errorf("memory limit %d bytes is too large (at most %d MiB)", l, maxLimitMiB)
@@ -89,7 +106,21 @@ func SizeOf(spec *specs.Spec, systemCPUs int) (Size, error) {
 			s.MemMiB = int(m)
 		}
 	}
+	s.MemMiB += s.MemMiB % 2
 	return s, nil
+}
+
+// openMemMiB is the guest memory of a task without a memory limit: a quarter of the System VM's memory and what the
+// vCPUs after the first need, at least the default machine and at most OpenMaxMiB.
+func openMemMiB(systemMemMiB, perVCPU int) int {
+	m := systemMemMiB/openShare + perVCPU
+	if m > OpenMaxMiB {
+		m = OpenMaxMiB
+	}
+	if least := DefaultMemMiB + perVCPU; m < least {
+		m = least
+	}
+	return m + m%2
 }
 
 // readCPUs sets the vCPUs and the quota from the spec's CPU resources.
@@ -128,6 +159,24 @@ func (s *Size) readCPUs(r *specs.LinuxResources, systemCPUs int) error {
 // SystemCPUs is how many CPUs this process may run on. The shim runs in the System VM, so it is the System VM's
 // count, the most vCPUs vesper-microvm gives a microVM.
 func SystemCPUs() int { return runtime.NumCPU() }
+
+// SystemMemMiB is the System VM's memory (MemTotal of /proc/meminfo), or zero when it cannot be read.
+func SystemMemMiB() int {
+	b, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "MemTotal:" {
+			kb, err := strconv.Atoi(f[1])
+			if err != nil || kb < 0 {
+				return 0
+			}
+			return kb / 1024
+		}
+	}
+	return 0
+}
 
 func memoryLimit(r *specs.LinuxResources) int64 {
 	if r.Memory == nil || r.Memory.Limit == nil {
@@ -173,7 +222,7 @@ func countCPUs(list string) (int, error) {
 	return len(seen), nil
 }
 
-// LaunchArgs are the vesper-microvm launch arguments for a size: none for the default machine without a memory limit.
+// LaunchArgs are the vesper-microvm launch arguments for a size: none for vesper-microvm's default machine.
 func (s Size) LaunchArgs() []string {
 	var a []string
 	if s.MemMiB != DefaultMemMiB {

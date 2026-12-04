@@ -13,7 +13,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, UnixStream};
 use tokio::task::JoinHandle;
 
+pub mod listen;
 pub mod udp;
+
+pub use listen::{bind_with_fallback, is_loopback_peer};
 
 /// Publisher settings.
 #[derive(Debug, Clone)]
@@ -66,7 +69,13 @@ pub struct Mapping {
     pub state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Set when the listener is on all addresses (a port below 1024, D-126): `loopback` is the only kind of peer served.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peers: Option<String>,
 }
+
+/// `Mapping::peers` of a listener on all addresses.
+const LOOPBACK_PEERS: &str = "loopback";
 
 /// The status file: ownership path, gateway and every mapping.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -435,6 +444,7 @@ impl Publisher {
                 target: target.clone(),
                 state: "listening".to_string(),
                 error: None,
+                peers: None,
             };
             let task = match plan_binding(self.config.bind_ip, &b) {
                 Err(reason) => {
@@ -444,8 +454,10 @@ impl Publisher {
                 }
                 Ok(addr) if b.proto == "udp" => {
                     mapping.host = addr.to_string();
-                    match udp::bind(addr) {
-                        Ok(socket) => {
+                    match bind_with_fallback(addr, udp::bind) {
+                        Ok((socket, addr, all)) => {
+                            mapping.host = addr.to_string();
+                            mapping.peers = all.then(|| LOOPBACK_PEERS.to_string());
                             eprintln!(
                                 "ports: {name} {addr} -> {target} ({}/udp)",
                                 b.container_port
@@ -471,8 +483,10 @@ impl Publisher {
                 }
                 Ok(addr) => {
                     mapping.host = addr.to_string();
-                    match TcpListener::bind(addr).await {
-                        Ok(listener) => {
+                    match bind_with_fallback(addr, listen::bind_tcp) {
+                        Ok((listener, addr, all)) => {
+                            mapping.host = addr.to_string();
+                            mapping.peers = all.then(|| LOOPBACK_PEERS.to_string());
                             eprintln!(
                                 "ports: {name} {addr} -> {target} ({}/{})",
                                 b.container_port, b.proto
@@ -591,11 +605,17 @@ async fn forward_capped(
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(cap));
     let mut refused_logged = false;
     loop {
-        let Ok((mut client, _)) = listener.accept().await else {
+        let Ok((mut client, peer)) = listener.accept().await else {
             // An accept error (out of descriptors) must not spin.
             tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
         };
+        // A listener on all addresses (a port below 1024, D-126) serves loopback peers only; one on a loopback
+        // address has no other kind of peer.
+        if !is_loopback_peer(&peer) {
+            drop(client);
+            continue;
+        }
         let Ok(slot) = slots.clone().try_acquire_owned() else {
             if !refused_logged {
                 eprintln!(
@@ -786,6 +806,7 @@ mod tests {
             target: "t".into(),
             state: "listening".into(),
             error: None,
+            peers: None,
         };
         match TcpListener::bind(addr).await {
             Ok(_) => panic!("port should be taken"),

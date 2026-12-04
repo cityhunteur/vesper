@@ -63,6 +63,14 @@ Virtualization.framework (macOS, Apple silicon). `make systemvm-prepare` runs al
 then exposes the guest's Docker on `run/vesper/docker.sock` for the host Docker CLI
 (see [process/systemvm-bringup.md](process/systemvm-bringup.md)).
 
+A published port (`-p 8080:80`) listens on `127.0.0.1`. A host port below 1024 (`-p 80:80`) listens on all addresses,
+because macOS refuses it on `127.0.0.1` without privilege, and serves only clients on `127.0.0.1` (D-126); macOS's
+firewall may ask once about `vesper-proxy`, and either answer works. `run/vesper/ports.json` lists every mapping.
+
+A container without `--memory` gets a microVM with a quarter of the System VM's memory, from 256 to 1024 MiB (D-125):
+494 MiB on the default 2 GiB System VM. It uses only what it touches. Give a container that needs more a limit
+(`--memory 1g`), which also reserves that memory, or start the System VM with more (`VESPER_SYSTEMVM_MEMORY_MIB`).
+
 ### Disk space on the Mac
 
 The System VM's data disk `run/systemvm/data.img` is a sparse 64 GiB file. Files deleted in the System VM keep their
@@ -87,7 +95,7 @@ authorisation plugin, so some `docker` commands that work on other hosts fail he
 | `docker build` with dockerd's own BuildKit | refused; run `make docker-builder-up` and `export BUILDX_BUILDER=vesper` (below), or use `DOCKER_BUILDKIT=0` |
 | `docker swarm`, `docker service`, `docker plugin` | refused |
 | a container create whose request is 1 MiB or more | refused |
-| `-v /var/run/docker.sock:…` | mounts, but the container cannot open the socket |
+| `-v /var/run/docker.sock:…` | the container gets a read-only view of Docker's API (ADR 0010, D-127): lists, inspects and events answer; `create`, `start`, `exec`, `logs` and every other request get `403`. With `--runtime runc` the socket mounts and cannot be opened |
 | `-v /some/new/path:…` where the path does not exist and is not inside a shared macOS directory | refused; Docker would create it on the System VM |
 | `docker run --runtime runc` with a bind mount from a share | for its first second the bind can appear owned by `nobody`; `chmod` and `git` can fail (TD-062: the default runtime refreshes the owner, runc does not) |
 | `chmod` or `touch` of a share's root directory, bound as a whole | fails for every uid (TD-038); bind a directory inside the share |

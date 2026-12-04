@@ -242,6 +242,11 @@ pub async fn session(
         tokio::select! {
             got = socket.recv_from(&mut buf) => {
                 let Ok((n, addr)) = got else { continue };
+                // A socket on all addresses (a port below 1024, D-126) serves loopback peers only.
+                if !super::is_loopback_peer(&addr) {
+                    counters.drops.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
                 if n > MAX_PAYLOAD {
                     counters.drops.fetch_add(1, Ordering::Relaxed);
                     continue;

@@ -159,12 +159,13 @@ naming it. Until TD-111 (D-121) the limit was one interface; a Compose service o
 | binds under `/var/lib/docker/<remap>/volumes/` of an anonymous volume (an image's `VOLUME`, `-v /path`, or Compose's `- /app/node_modules`; dockerd names it with 64 hexadecimal digits) | the image's own directory in the container's drive (data not shared, deleted with the container, and not carried to the container that replaces it at `docker compose up`). When the destination lies in a share (`.:/app` with `/app/node_modules`), the guest opens the drive's directory before it mounts the shares and binds it over that place in the share afterwards (`io.vesper.covers`), so the share does not show through and the volume's writes stay off the Mac. A read-only anonymous volume is refused (by dockerd itself, and by the shim should one arrive): nothing is mounted for it that could be read-only |
 | binds under `/var/lib/docker/<remap>/volumes/` of a named volume | a drive of its own, mounted by the guest's runc (D-120, "Named volumes" below) |
 | `--init` (a bind of `docker-init`) | the guest's `tini` |
+| a bind of `/var/run/docker.sock` | the guest's listener for the read-only view of Docker's API (ADR 0010, D-127); refused inside a share |
 | any other bind, `linux.devices` entries | refused |
 | `linux.namespaces` | `network` is the shim's; the others are made in the guest; any entry with a `path` is refused |
 | `linux.uidMappings`, `gidMappings` | used to shift ownership (section 5); the guest runs no user namespace |
 | `linux.maskedPaths`, `readonlyPaths` | honoured in the guest |
 | `linux.sysctl` (dockerd always sets `net.ipv4.ip_unprivileged_port_start`) | honoured in the guest, whose kernel is its own |
-| `linux.resources`: memory, CPU | honoured (TD-048) |
+| `linux.resources`: memory, CPU | honoured (TD-048). Without a memory limit the guest has a quarter of the System VM's memory, from 256 to 1024 MiB, not reserved (D-125) |
 | `linux.resources`: `blockIO`, `devices` rules, `pids` | ignored |
 | `linux.cgroupsPath`, `annotations` | ignored, except the shim's own annotation |
 | `hooks` | refused if any |

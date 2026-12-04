@@ -5,6 +5,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"io"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 
@@ -23,4 +24,8 @@ func (m *MicroVM) PrepareDocker(context.Context, string, string, []specs.LinuxID
 
 func (m *MicroVM) PrepareVolume(context.Context, string, string, []specs.LinuxIDMapping, []specs.LinuxIDMapping) (string, error) {
 	return "", errLinuxOnly
+}
+
+func (m *MicroVM) RelayDockerAPI(string) (io.Closer, error) {
+	return nil, errors.New("the Docker API relay needs Linux")
 }
