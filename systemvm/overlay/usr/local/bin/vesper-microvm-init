@@ -113,7 +113,7 @@ fi
 # One line after every data link and the DNS link: the launcher of a Docker task waits for it, so a container does
 # not start with a missing address, route, MTU or resolver (TD-113).
 if [ -n "$net" ]; then
-  if [ "$netfail" = 0 ]; then echo "VESPER-NET-READY"; else echo "VESPER-NET-NOT-READY"; fi
+  if [ "$netfail" = 0 ]; then echo "VESPER-NET-READY up=$(cut -d" " -f1 /proc/uptime)"; else echo "VESPER-NET-NOT-READY"; fi
 fi
 if [ -n "$net" ] || [ -n "$sharenet" ]; then
   # vesper_probe_delay=N waits first, so a test can start its listeners after the launch returns.

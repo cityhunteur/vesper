@@ -26,7 +26,7 @@ cd "${ROOT_DIR}"; mkdir -p "$(dirname "${REPORT}")"
 steps=()
 record() { local d; d="$(printf '%s' "$3" | tr '\n' ' ' | cut -c1-600 | sed 's/\\/\\\\/g; s/"/\\"/g')"; steps+=("{\"name\":\"$1\",\"ok\":$2,\"detail\":\"${d}\"}"); if [ "$2" = true ]; then echo "ok   $1"; else echo "FAIL $1: ${d:0:300}"; fi; }
 ctl() { "${CTL[@]}" "$@" 2>&1; }
-NAMES="vm-w peer-w1 peer-w2 vm-a vm-b vm-p vm-n vm-s vm-h vm-z vm-t vm-t-runc vm-l vm-m vm-c vm-v vm-v2 vm-v-runc vm-db peer-a peer-n joiner"
+NAMES="vm-o vm-w peer-w1 peer-w2 vm-a vm-b vm-p vm-n vm-s vm-h vm-z vm-t vm-t-runc vm-l vm-m vm-c vm-v vm-v2 vm-v-runc vm-db peer-a peer-n joiner"
 VOLS="vesper-suite-vol vesper-suite-runc vesper-suite-late vesper-suite-db vesper-suite-own vesper-suite-two"
 NET="${DOCKER_MICROVM_NET:-vesper-microvm-net}"; NET2="${NET}-back"
 cleanup() { docker rm -f ${NAMES} >/dev/null 2>&1; docker network rm "${NET}" "${NET2}" >/dev/null 2>&1; docker volume rm ${VOLS} >/dev/null 2>&1; ctl microvm -- test-net-fail off >/dev/null 2>&1; }
@@ -441,6 +441,20 @@ case "${nf_on}|${nf_off}|${nf_ok}" in "NETFAIL on|NETFAIL off|net-ok")
     if [ "${nf_rc}" -ne 0 ] && printf '%s' "${nf_out}" | grep -q "VESPER-NET-FAILED"; then record link_failure_fails_the_start true "exit ${nf_rc}; the error names VESPER-NET-FAILED; the next start works"
     else record link_failure_fails_the_start false "exit ${nf_rc}: $(printf '%s' "${nf_out}" | tail -c 300 | tr '\n"' ' .')"; fi ;;
   *) record link_failure_fails_the_start false "${nf_on}; ${nf_off}; next start: ${nf_ok}" ;; esac
+
+# --- 17. A kill for memory in the guest is reported, and the limits of a process are runc's (TD-117, TD-120) -------
+# The guest's kernel kills `tail`, which reads /dev/zero without end; `docker inspect` must then say OOMKilled, as
+# it does for a runc container. A container that ends on its own must not say so.
+docker rm -f vm-o >/dev/null 2>&1
+docker run --name vm-o --runtime vesper -m 64m "${IMAGE}" sh -c 'tail /dev/zero' >/dev/null 2>&1 </dev/null; oo_rc=$?
+oo="$(docker inspect -f '{{.State.OOMKilled}}' vm-o 2>/dev/null)"; docker rm -f vm-o >/dev/null 2>&1
+docker run --name vm-o --runtime vesper "${IMAGE}" true >/dev/null 2>&1 </dev/null
+on="$(docker inspect -f '{{.State.OOMKilled}}' vm-o 2>/dev/null)"; docker rm -f vm-o >/dev/null 2>&1
+if [ "${oo}" = true ] && [ "${on}" = false ] && [ "${oo_rc}" -ne 0 ]; then record oom_kill_is_reported true "killed for memory: exit ${oo_rc}, OOMKilled=${oo}; a clean exit: OOMKilled=${on}"
+else record oom_kill_is_reported false "killed for memory: exit ${oo_rc}, OOMKilled=${oo:-none}; a clean exit: OOMKilled=${on:-none}"; fi
+LIM='echo "files=$(ulimit -n) processes=$(ulimit -u)"'
+lv="$(docker run --rm --runtime vesper "${IMAGE}" sh -c "${LIM}" 2>&1 </dev/null | tr -d '\r' | tail -1)"; lr="$(docker run --rm --runtime vesper-runc "${IMAGE}" sh -c "${LIM}" 2>&1 </dev/null | tr -d '\r' | tail -1)"
+if [ -n "${lv}" ] && [ "${lv}" = "${lr}" ]; then record process_limits_match_runc true "${lv}"; else record process_limits_match_runc false "vesper: ${lv}; vesper-runc: ${lr}"; fi
 
 # --- 9. Nothing is left, and the sweep removes the drives ---------------------------------------------------------
 pid_vm_p="$(docker inspect -f '{{.Id}}' vm-p 2>/dev/null)"

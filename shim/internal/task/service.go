@@ -449,6 +449,7 @@ func (s *Service) Start(ctx context.Context, r *taskAPI.StartRequest) (*taskAPI.
 func (s *Service) watch(ctx context.Context, containerID string, t *Task) {
 	defer close(t.watchDone)
 	status, err := t.Session.Wait()
+	oom := t.Session.OOMKilled()
 	t.Session.Close()
 	if err != nil {
 		log.G(ctx).WithError(err).WithFields(log.Fields{"task": containerID, "session": t.ID, "port": t.Port}).Error("guest session failed")
@@ -491,6 +492,11 @@ func (s *Service) watch(ctx context.Context, containerID string, t *Task) {
 					}
 				}()
 			}
+		}
+		if oom && containerID == t.ID {
+			// The guest's kernel killed a process of the container for memory: dockerd sets OOMKilled from this
+			// event, as it does for a runc container whose control group had such a kill (TD-117).
+			s.publish(ctx, runtime.TaskOOMEventTopic, &eventstypes.TaskOOM{ContainerID: containerID})
 		}
 		exit := &eventstypes.TaskExit{ContainerID: containerID, ID: t.ID, Pid: uint32(t.Pid()), ExitStatus: status, ExitedAt: protobuf.ToTimestamp(at)}
 		s.publish(ctx, runtime.TaskExitEventTopic, exit)

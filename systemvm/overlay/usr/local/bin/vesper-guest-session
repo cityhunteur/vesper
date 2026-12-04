@@ -119,6 +119,11 @@ echo "READY $port"
   set +e
   [ ! -f "$dir/abort" ] || { echo 137 > "$dir/status"; exit 0; }
   echo "VESPER-RUNC-INVOKE p$port $op" > /dev/ttyS0
+  # A process without a limit of its own in the config gets the limit of what starts it. Under dockerd's runc that
+  # is 1048576 open files and no limit of processes; the guest's defaults are 1024 files, which made MySQL lower
+  # its table cache, and a count of processes for each user that follows the guest's memory (TD-120).
+  ulimit -n 1048576 2>/dev/ttyS0 || true
+  ulimit -u unlimited 2>/dev/ttyS0 || true
   if [ "$tty" = 1 ]; then
     /usr/bin/vesper-console "$op" "$dir"
   elif [ "$op" = RUN ]; then
@@ -157,4 +162,10 @@ wait "$2" || true
 wait "$3" || true
 # Unmount before EXIT, so the writes the guest still buffers reach the server first (ADR 0009, Lifecycle).
 [ "$op" = RUN ] && { /usr/bin/vesper-console shares unmount "$dir" > /dev/ttyS0 2>&1 || true; }
+# A container's first process: say first whether the guest's kernel killed a process for memory, so that
+# `docker inspect` shows OOMKilled as it does for a runc container (TD-117). The guest holds one container.
+if [ "$op" = RUN ] && [ "$port" = 1028 ]; then
+  oomn=$(sed -n 's/^oom_kill //p' /proc/vmstat 2>/dev/null) || oomn=""
+  case "$oomn" in ''|*[!0-9]*|0) ;; *) echo "VESPER-OOM $oomn" > /dev/ttyS0; echo "OOM $oomn" ;; esac
+fi
 echo "EXIT $(cat "$dir/status")"
