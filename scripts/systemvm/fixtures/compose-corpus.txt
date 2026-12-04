@@ -14,4 +14,4 @@ gitea-postgres|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576
 portainer|https://github.com/docker/awesome-compose.git|2fee7d3e736cd8a6576bdbc8ac8b85508b5f5959|portainer||http://127.0.0.1:9000/|200
 example-voting-app|https://github.com/dockersamples/example-voting-app.git|63e9150ca17af4ed05880d4245e486481f73fcb4|.||http://127.0.0.1:8080/|200
 miniflux|https://github.com/miniflux/v2.git|0fa6c919d0c3337c07ae2b44eeaf70aaabf66e0e|contrib/docker-compose|basic.yml|http://127.0.0.1:80/|200
-todo-app|https://github.com/docker/getting-started-todo-app.git|55680777bc46c59d3fe0ab9ff7e79ee947d0c757|.||http://127.0.0.1:80/|200
+todo-app|https://github.com/docker/getting-started-todo-app.git|55680777bc46c59d3fe0ab9ff7e79ee947d0c757|.||http://localhost:80/|200
