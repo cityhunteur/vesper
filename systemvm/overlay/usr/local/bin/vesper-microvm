@@ -1215,15 +1215,17 @@ launch() {
   ready() { grep -q "$MARKER" "$lf" && { [ "$sharenet" = 0 ] || grep -q "VESPER-SHARE-NET-OK" "$lf"; } && { [ "$netwait" = 0 ] || grep -q "VESPER-NET-READY" "$lf"; }; }
   # Every 50 ms for up to 30 s: polling every 0.25 s added about 0.12 s to each start on average (TD-100). After
   # the marker, the links of a Docker task are a few tens of milliseconds away, so the wait for them polls every
-  # 10 ms (TD-113). The count is in units of 10 ms.
-  waited=0
-  while [ "$waited" -lt 3000 ]; do
+  # 10 ms (TD-113). The bound is by the clock, not by a count of sleeps: the checks themselves take time on a busy
+  # System VM (council COR-05).
+  deadline=$((start + 30000)); timedout=0
+  while :; do
     ready && break
     grep -q "VESPER-SHARE-NET-FAILED" "$lf" && break
     [ "$netwait" = 1 ] && grep -q "VESPER-NET-NOT-READY" "$lf" && break
     # The jailer, or the Firecracker it became, is gone: no marker can come (TD-060).
-    proc_running "$JAILER_PID" || { sleep 0.25; ready; break; }
-    if [ "$netwait" = 1 ] && grep -q "$MARKER" "$lf"; then sleep 0.01; waited=$((waited + 1)); else sleep 0.05; waited=$((waited + 5)); fi
+    proc_running "$JAILER_PID" || { sleep 0.25; break; }
+    [ "$(now_ms)" -lt "$deadline" ] || { timedout=1; break; }
+    if [ "$netwait" = 1 ] && grep -q "$MARKER" "$lf"; then sleep 0.01; else sleep 0.05; fi
   done
   if ready; then
     end=$(now_ms)
@@ -1231,7 +1233,9 @@ launch() {
     echo "LAUNCHED $id pid=$(fcpid "$id") boot_ms=$((end - start)) prep_ms=$((start - launch_at))"
   else
     # A guest that could not set up a link says which: the reason is on the first line, which the shim reports.
-    nfwhy=""; [ "$netwait" = 1 ] && nfwhy=$(grep -m1 -e "VESPER-NET-FAILED" -e "VESPER-DNS-FAILED" "$lf" | tr -d '\r' | tr -c 'A-Za-z0-9 ./,:_\n-' '?')
+    # A share link that failed is named the same way (council COR-06), and so is a wait that ran out.
+    nfwhy=$(grep -m1 -e "VESPER-NET-FAILED" -e "VESPER-DNS-FAILED" -e "VESPER-SHARE-NET-FAILED" "$lf" | tr -d '\r' | tr -c 'A-Za-z0-9 ./,:_\n-' '?')
+    [ -z "$nfwhy" ] && [ "$timedout" = 1 ] && nfwhy="the guest was not ready in 30 s"
     echo "FAILED $id${nfwhy:+ network: $nfwhy}"
     tail -n 8 "$lf"
     # A launch that never became ready gives back what it took: the process, the jail and the memory admission.

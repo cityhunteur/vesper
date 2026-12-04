@@ -37,6 +37,9 @@ type Session struct {
 	oom atomic.Bool
 }
 
+// ExitAfterOOM is how long the guest has to send EXIT after its OOM line; it writes one right after the other.
+const ExitAfterOOM = 30 * time.Second
+
 // OOMKilled reports whether the guest said, before the task's exit, that its kernel killed a process for memory.
 func (s *Session) OOMKilled() bool { return s.oom.Load() }
 
@@ -203,6 +206,11 @@ func (s *Session) Wait() (uint32, error) {
 	}
 	if strings.HasPrefix(line, "OOM ") {
 		s.oom.Store(true)
+		// EXIT is the guest's next line. A guest that sends OOM and then nothing must not hold the task without an
+		// exit, so the wait for that line is bounded (council COR-02).
+		if s.control != nil {
+			_ = s.control.SetReadDeadline(time.Now().Add(ExitAfterOOM))
+		}
 		if line, err = s.line(); err != nil {
 			return 137, err
 		}

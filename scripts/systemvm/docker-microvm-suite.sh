@@ -424,9 +424,10 @@ case "${wm}|${ks}|${thp}" in "VM watermark_scale_factor=1000|VM scan_sleep_milli
 # Reads of a 160 MiB file in memory, twelve times. A guest on huge pages takes about twice the time of a runc
 # container; a guest on 4 KiB pages took seven times and more. The best of three runs of each is compared, so a
 # busy Mac does not fail the step, and the bound is four times.
-MEM_T='u(){ awk "{print int(\$1*1000)}" /proc/uptime; }; dd if=/dev/zero of=/dev/shm/x bs=1M count=160 2>/dev/null; s=$(u); i=0; while [ $i -lt 12 ]; do dd if=/dev/shm/x of=/dev/null bs=1M 2>/dev/null; i=$((i+1)); done; e=$(u); echo $((e-s))'
-mem_best() { local b="" i t; for i in 1 2 3; do t="$(docker run --rm --runtime "$1" -m 512m --shm-size 256m "${IMAGE}" sh -c "${MEM_T}" 2>/dev/null </dev/null | tr -dc '0-9')"
-    [ -n "${t}" ] && { [ -z "${b}" ] || [ "${t}" -lt "${b}" ]; } && b="${t}"; done; echo "${b}"; }
+# The script prints a time only when the file is whole and every read worked (council COR-07).
+MEM_T='u(){ awk "{print int(\$1*1000)}" /proc/uptime; }; dd if=/dev/zero of=/dev/shm/x bs=1M count=160 2>/dev/null || exit 1; [ "$(wc -c < /dev/shm/x)" = 167772160 ] || exit 1; s=$(u); i=0; while [ $i -lt 12 ]; do dd if=/dev/shm/x of=/dev/null bs=1M 2>/dev/null || exit 1; i=$((i+1)); done; e=$(u); echo "ms=$((e-s))"'
+mem_best() { local b="" i t; for i in 1 2 3; do t="$(docker run --rm --runtime "$1" -m 512m --shm-size 256m "${IMAGE}" sh -c "${MEM_T}" 2>/dev/null </dev/null | tr -d '\r' | sed -n 's/^ms=\([0-9][0-9]*\)$/\1/p' | tail -1)"
+    [ -n "${t}" ] && [ "${t}" -gt 0 ] && { [ -z "${b}" ] || [ "${t}" -lt "${b}" ]; } && b="${t}"; done; echo "${b}"; }
 mg="$(mem_best vesper)"; mr="$(mem_best vesper-runc)"
 if [ -n "${mg}" ] && [ -n "${mr}" ] && [ "${mr}" -gt 0 ] && [ "${mg}" -le $((mr * 4)) ]; then record guest_memory_speed true "vesper ${mg} ms, vesper-runc ${mr} ms (bound: 4 times)"
 else record guest_memory_speed false "vesper ${mg:-none} ms, vesper-runc ${mr:-none} ms (bound: 4 times); $(ctl microvm -- test-thp show | head -1)"; fi
@@ -434,12 +435,13 @@ else record guest_memory_speed false "vesper ${mg:-none} ms, vesper-runc ${mr:-n
 # --- 16. A guest that could not set up a link fails the start (TD-113) --------------------------------------------
 # The launcher waits for the guest's VESPER-NET-READY. test-net-fail makes the guest report a failed link.
 nf_on="$(ctl microvm -- test-net-fail on | head -1)"
-nf_out="$(docker run --rm --runtime vesper "${IMAGE}" true 2>&1 </dev/null)"; nf_rc=$?
+nf_t0=$(date +%s); nf_out="$(docker run --rm --runtime vesper "${IMAGE}" true 2>&1 </dev/null)"; nf_rc=$?; nf_s=$(( $(date +%s) - nf_t0 ))
 nf_off="$(ctl microvm -- test-net-fail off | head -1)"
 nf_ok="$(docker run --rm --runtime vesper "${IMAGE}" echo net-ok 2>&1 </dev/null | tr -d '\r' | tail -1)"
 case "${nf_on}|${nf_off}|${nf_ok}" in "NETFAIL on|NETFAIL off|net-ok")
-    if [ "${nf_rc}" -ne 0 ] && printf '%s' "${nf_out}" | grep -q "VESPER-NET-FAILED"; then record link_failure_fails_the_start true "exit ${nf_rc}; the error names VESPER-NET-FAILED; the next start works"
-    else record link_failure_fails_the_start false "exit ${nf_rc}: $(printf '%s' "${nf_out}" | tail -c 300 | tr '\n"' ' .')"; fi ;;
+    # Well under the launcher's 30 s bound: the refusal must come from the guest's line, not from the wait running out.
+    if [ "${nf_rc}" -ne 0 ] && [ "${nf_s}" -lt 15 ] && printf '%s' "${nf_out}" | grep -q "VESPER-NET-FAILED"; then record link_failure_fails_the_start true "exit ${nf_rc} after ${nf_s} s; the error names VESPER-NET-FAILED; the next start works"
+    else record link_failure_fails_the_start false "exit ${nf_rc} after ${nf_s} s: $(printf '%s' "${nf_out}" | tail -c 300 | tr '\n"' ' .')"; fi ;;
   *) record link_failure_fails_the_start false "${nf_on}; ${nf_off}; next start: ${nf_ok}" ;; esac
 
 # --- 17. A kill for memory in the guest is reported, and the limits of a process are runc's (TD-117, TD-120) -------
@@ -448,13 +450,13 @@ case "${nf_on}|${nf_off}|${nf_ok}" in "NETFAIL on|NETFAIL off|net-ok")
 docker rm -f vm-o >/dev/null 2>&1
 docker run --name vm-o --runtime vesper -m 64m "${IMAGE}" sh -c 'tail /dev/zero' >/dev/null 2>&1 </dev/null; oo_rc=$?
 oo="$(docker inspect -f '{{.State.OOMKilled}}' vm-o 2>/dev/null)"; docker rm -f vm-o >/dev/null 2>&1
-docker run --name vm-o --runtime vesper "${IMAGE}" true >/dev/null 2>&1 </dev/null
-on="$(docker inspect -f '{{.State.OOMKilled}}' vm-o 2>/dev/null)"; docker rm -f vm-o >/dev/null 2>&1
-if [ "${oo}" = true ] && [ "${on}" = false ] && [ "${oo_rc}" -ne 0 ]; then record oom_kill_is_reported true "killed for memory: exit ${oo_rc}, OOMKilled=${oo}; a clean exit: OOMKilled=${on}"
+docker run --name vm-o --runtime vesper "${IMAGE}" true >/dev/null 2>&1 </dev/null; on_rc=$?
+on="$(docker inspect -f '{{.State.OOMKilled}} {{.State.Status}} {{.State.ExitCode}}' vm-o 2>/dev/null)"; docker rm -f vm-o >/dev/null 2>&1
+if [ "${oo}" = true ] && [ "${on}" = "false exited 0" ] && [ "${on_rc}" = 0 ] && [ "${oo_rc}" = 137 ]; then record oom_kill_is_reported true "killed for memory: exit ${oo_rc}, OOMKilled=${oo}; a clean exit: OOMKilled=${on}"
 else record oom_kill_is_reported false "killed for memory: exit ${oo_rc}, OOMKilled=${oo:-none}; a clean exit: OOMKilled=${on:-none}"; fi
 LIM='echo "files=$(ulimit -n) processes=$(ulimit -u)"'
 lv="$(docker run --rm --runtime vesper "${IMAGE}" sh -c "${LIM}" 2>&1 </dev/null | tr -d '\r' | tail -1)"; lr="$(docker run --rm --runtime vesper-runc "${IMAGE}" sh -c "${LIM}" 2>&1 </dev/null | tr -d '\r' | tail -1)"
-if [ -n "${lv}" ] && [ "${lv}" = "${lr}" ]; then record process_limits_match_runc true "${lv}"; else record process_limits_match_runc false "vesper: ${lv}; vesper-runc: ${lr}"; fi
+if [ "${lv}" = "files=1048576 processes=unlimited" ] && [ "${lv}" = "${lr}" ]; then record process_limits_match_runc true "${lv}"; else record process_limits_match_runc false "vesper: ${lv}; vesper-runc: ${lr}"; fi
 
 # --- 9. Nothing is left, and the sweep removes the drives ---------------------------------------------------------
 pid_vm_p="$(docker inspect -f '{{.Id}}' vm-p 2>/dev/null)"

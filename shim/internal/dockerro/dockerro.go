@@ -40,8 +40,8 @@ const MaxStreams = 48
 
 // MaxPerClient is how many of those connections one client holds at once (TD-118). A client is a container (the
 // control group of the process that connected) or, for a process in no container, that process: the relay of one
-// microVM. A connection over the cap is answered with 503 and closed, so one container cannot keep the view from the
-// others; four containers that work together still can.
+// microVM. A connection over the cap, or from a process that ended at once, is answered with 503 and closed, so one
+// container cannot keep the view from the others; four containers that work together still can.
 const MaxPerClient = 16
 
 // isStream reports whether a checked path is the events stream.
@@ -243,7 +243,7 @@ func serveWith(l net.Listener, h *Handler, peer func(net.Conn) string) error {
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
-	return s.Serve(&limited{Listener: l, slots: make(chan struct{}, MaxConnections), peer: peer, held: map[string]int{}})
+	return s.Serve(&limited{Listener: l, slots: make(chan struct{}, MaxConnections), peer: peer, held: map[string]int{}, rejecting: make(chan struct{}, MaxPerClient)})
 }
 
 // limited is a listener that hands out at most cap(slots) connections that are open at once, and at most
@@ -255,9 +255,11 @@ type limited struct {
 	peer func(net.Conn) string
 	mu   sync.Mutex
 	held map[string]int
+	// rejecting bounds the answers to connections over a cap that are in work at once.
+	rejecting chan struct{}
 }
 
-// busy is the answer to a connection over the client's cap. It is sent before any request is read.
+// busy is the answer to a connection over the client's cap.
 const busy = `{"message":"vesper: this container has too many connections open on the read-only view of Docker's API; close one and try again"}` + "\n"
 
 func (l *limited) Accept() (net.Conn, error) {
@@ -276,19 +278,13 @@ func (l *limited) Accept() (net.Conn, error) {
 			return &slotConn{Conn: c, free: func() { <-l.slots }}, nil
 		}
 		l.mu.Lock()
-		over := l.held[key] >= MaxPerClient
+		over := key == gone || l.held[key] >= MaxPerClient
 		if !over {
 			l.held[key]++
 		}
 		l.mu.Unlock()
 		if over {
-			// The slot is kept for the next client; this one gets its answer from a goroutine, so a client that
-			// does not read cannot hold the listener.
-			go func() {
-				_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-				_, _ = io.WriteString(c, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: "+strconv.Itoa(len(busy))+"\r\n\r\n"+busy)
-				_ = c.Close()
-			}()
+			l.reject(c)
 			continue
 		}
 		return &slotConn{Conn: c, free: func() {
@@ -300,6 +296,44 @@ func (l *limited) Accept() (net.Conn, error) {
 			<-l.slots
 		}}, nil
 	}
+}
+
+// reject answers a connection over its client's cap with 503 and closes it. The global slot stays with the
+// listener for the next client. The answer comes from a goroutine, so a client that sends or reads nothing cannot
+// hold the listener; it first reads the request's head, because a close before the client has written makes the
+// client's write fail and the answer is then lost (council COR-04). At most cap(rejecting) answers are in work, and a
+// connection beyond that is closed with no answer (REL-02).
+func (l *limited) reject(c net.Conn) {
+	select {
+	case l.rejecting <- struct{}{}:
+	default:
+		_ = c.Close()
+		return
+	}
+	go func() {
+		defer func() { <-l.rejecting }()
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+		// Up to the end of the head or 16 KiB, whichever comes first; what was read is not looked at.
+		buf, seen := make([]byte, 1024), 0
+		tail := ""
+		for seen < 16<<10 {
+			n, err := c.Read(buf)
+			seen += n
+			tail = (tail + string(buf[:n]))
+			if len(tail) > 4 {
+				if strings.Contains(tail, "\r\n\r\n") {
+					break
+				}
+				tail = tail[len(tail)-3:]
+			}
+			if err != nil {
+				break
+			}
+		}
+		_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+		_, _ = io.WriteString(c, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: "+strconv.Itoa(len(busy))+"\r\n\r\n"+busy)
+	}()
 }
 
 type slotConn struct {
@@ -316,8 +350,12 @@ func (c *slotConn) Close() error {
 
 var _ io.Closer = (*slotConn)(nil)
 
-// gone is the client of every connection whose process had ended when the view looked.
-const gone = "gone"
+// gone is the name of a connection whose process had ended when the view looked: it is refused. unnamed is the one
+// client of every Unix peer the kernel gave no process for.
+const (
+	gone    = "gone"
+	unnamed = "unnamed"
+)
 
 var containerID = regexp.MustCompile(`[0-9a-f]{64}`)
 

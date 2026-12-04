@@ -122,7 +122,8 @@ func serve(t *testing.T, up string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = Serve(l, up) }()
+	// One test process is one client: these tests open more than MaxPerClient connections, so they name no client.
+	go func() { _ = serveWith(l, &Handler{Upstream: up}, nil) }()
 	t.Cleanup(func() { _ = l.Close() })
 	return sock
 }
@@ -274,7 +275,7 @@ func TestAQuietStreamEndsAfterItsClientIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	go func() { _ = ServeHandler(l, &Handler{Upstream: up, Grace: 300 * time.Millisecond}) }()
+	go func() { _ = serveWith(l, &Handler{Upstream: up, Grace: 300 * time.Millisecond}, nil) }()
 	c, err := net.Dial("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -434,6 +435,21 @@ func TestOneClientDoesNotTakeEveryConnection(t *testing.T) {
 	}
 	if status, body := raw(t, sock, "GET /_ping HTTP/1.1\r\nHost: d\r\n\r\n"); !strings.Contains(status, "503") || !strings.Contains(body, "too many connections") {
 		t.Fatalf("over the cap: %q %q", status, body)
+	}
+	// A connection whose process has ended is refused, whatever else is open.
+	who.Store(gone)
+	if status, _ := raw(t, sock, "GET /_ping HTTP/1.1\r\nHost: d\r\n\r\n"); !strings.Contains(status, "503") {
+		t.Fatalf("an ended process: %q", status)
+	}
+	// A client over its cap that sends nothing does not stop the next one from getting its answer (REL-02).
+	who.Store("a")
+	silent, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	if status, _ := raw(t, sock, "GET /_ping HTTP/1.1\r\nHost: d\r\n\r\n"); !strings.Contains(status, "503") {
+		t.Fatalf("over the cap beside a silent client: %q", status)
 	}
 	who.Store("b")
 	if status, _ := raw(t, sock, "GET /_ping HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n"); !strings.Contains(status, "200") {

@@ -869,8 +869,8 @@ A container that binds `/var/run/docker.sock` gets a read-only view of Docker's 
   for the view are open at once, 48 of them events streams at most. One client holds at most 16 of the 64 (the
   next gets `503`, D-129). Containers under `vesper-runc` share one remapped uid range, so the view names a client
   by the control group of the process that connected (`SO_PEERCRED`, then `/proc/PID/cgroup`, which a container
-  cannot change); a process outside a container, such as a microVM's relay, is a client of its own, and all
-  connections whose process had ended when the view looked share one cap. So one container cannot take the view
+  cannot change); a process outside a container, such as a microVM's relay, is a client of its own, a connection whose process had ended
+  when the view looked is refused, and peers the kernel names no process for share one cap. So one container cannot take the view
   from the others; four that work together still can (TD-118). `vesper-runc` gives a container with the bind the
   view's socket whenever that socket exists, with no probe, and writes the result of the last such create to
   `/run/vesper/runc-docker-ro` (`vesper-containers docker-ro-view` prints it).

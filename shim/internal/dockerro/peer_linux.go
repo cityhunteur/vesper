@@ -16,9 +16,11 @@ func peerOf(c net.Conn) string {
 	if !ok {
 		return ""
 	}
+	// A Unix peer that cannot be named shares one cap with all such peers: the cap does not fail open (council
+	// SEC-02).
 	raw, err := uc.SyscallConn()
 	if err != nil {
-		return ""
+		return unnamed
 	}
 	pid := 0
 	if raw.Control(func(fd uintptr) {
@@ -26,12 +28,13 @@ func peerOf(c net.Conn) string {
 			pid = int(cred.Pid)
 		}
 	}) != nil || pid <= 0 {
-		return ""
+		return unnamed
 	}
 	cg, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cgroup")
 	if err != nil {
-		// The process ended between its connect and this read. Such connections share one cap, so a container
-		// cannot get a cap for each connection by connecting from a process that ends at once.
+		// The process ended between its connect and this read. A client of Docker's API does not do that, and a
+		// container could use it to hold connections outside its own cap, so the connection is refused (council
+		// SEC-01).
 		return gone
 	}
 	return clientOf(pid, string(cg))
