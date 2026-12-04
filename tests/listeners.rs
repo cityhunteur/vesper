@@ -39,16 +39,16 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         "vesper-proxy's listen socket (the Docker socket on the Mac)",
     ),
     (
-        "src/ports.rs",
-        "TcpListener::bind",
+        "src/ports/listen.rs",
+        "sock.bind(",
         1,
-        "published container ports, loopback only (ADR 0005)",
+        "published TCP container ports: loopback, or all addresses with loopback peers only for a port below 1024 (ADR 0005, D-126)",
     ),
     (
         "src/ports/udp.rs",
         "sock.bind(",
         1,
-        "published UDP container ports, loopback only (ADR 0005 amendment, D-077)",
+        "published UDP container ports, with the same rule (ADR 0005 amendments, D-077, D-126)",
     ),
     (
         "src/sandbox.rs",

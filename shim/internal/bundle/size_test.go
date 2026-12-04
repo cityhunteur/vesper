@@ -52,7 +52,9 @@ func TestSizeOf(t *testing.T) {
 		{"a limit that is not whole MiB rounds up", resources(512*m+1, 0, 0, "", 0), Size{690, 1, 0, 0, true}, "--mem-mib 690 --reserve-memory"},
 		// A guest over 2048 MiB gets 112 MiB more, for the bounce buffer the kernel keeps then.
 		{"the largest limit under the step", resources(1830*m, 0, 0, "", 0), Size{2048, 1, 0, 0, true}, "--mem-mib 2048 --reserve-memory"},
-		{"the first limit over the step", resources(1831*m, 0, 0, "", 0), Size{2161, 1, 0, 0, true}, "--mem-mib 2161 --reserve-memory"},
+		{"the first limit over the step", resources(1831*m, 0, 0, "", 0), Size{2162, 1, 0, 0, true}, "--mem-mib 2162 --reserve-memory"},
+		// 600 MiB gives 779 MiB, and an odd number of MiB starts 4 s slower (TD-116).
+		{"an odd size rounds up", resources(600*m, 0, 0, "", 0), Size{780, 1, 0, 0, true}, "--mem-mib 780 --reserve-memory"},
 		{"4 GiB", resources(4096*m, 0, 0, "", 0), Size{4496, 1, 0, 0, true}, "--mem-mib 4496 --reserve-memory"},
 		{"half a CPU", resources(0, 50000, 100000, "", 0), Size{256, 1, 50000, 100000, false}, "--cpu-quota 50000:100000"},
 		{"one and a half CPUs", resources(0, 150000, 100000, "", 0), Size{264, 2, 150000, 100000, false}, "--mem-mib 264 --vcpus 2 --cpu-quota 150000:100000"},
@@ -66,7 +68,7 @@ func TestSizeOf(t *testing.T) {
 		{"a set at the largest numbers", resources(0, 0, 0, "9223372036854775800-9223372036854775807", 0), Size{312, 8, 0, 0, false}, "--mem-mib 312 --vcpus 8"},
 		{"the largest limit", resources(maxLimitMiB*m, 0, 0, "", 0), Size{1048576 + 160 + 32768 + 112, 1, 0, 0, true}, "--mem-mib 1081616 --reserve-memory"},
 	} {
-		got, err := SizeOf(c.spec, 0)
+		got, err := SizeOf(c.spec, 0, 0)
 		if err != nil || got != c.want {
 			t.Errorf("%s: %+v, %v; want %+v", c.name, got, err, c.want)
 		}
@@ -93,7 +95,7 @@ func TestSizeOfClampsAQuota(t *testing.T) {
 		// A quota too long for the launcher's argument is clamped like any other (council JDG-7).
 		{10000000000, 4, Size{280, 4, 400000, 100000, false}},
 	} {
-		if got, err := SizeOf(resources(0, c.quota, 100000, "", 0), c.system); err != nil || got != c.want {
+		if got, err := SizeOf(resources(0, c.quota, 100000, "", 0), c.system, 0); err != nil || got != c.want {
 			t.Errorf("quota %d on %d CPUs: %+v, %v; want %+v", c.quota, c.system, got, err, c.want)
 		}
 	}
@@ -101,7 +103,7 @@ func TestSizeOfClampsAQuota(t *testing.T) {
 	if r := GuestResources(resources(0, 10000000000, 100000, "", 0)); r == nil || *r.CPU.Quota != 10000000000 {
 		t.Errorf("guest quota: %+v", r)
 	}
-	if got, err := SizeOf(resources(0, 0, 0, "0-3", 0), 2); err != nil || got.VCPUs != 4 {
+	if got, err := SizeOf(resources(0, 0, 0, "0-3", 0), 2, 0); err != nil || got.VCPUs != 4 {
 		t.Errorf("a CPU set of 4 on 2 CPUs: %+v, %v; the launcher refuses it, not the shim", got, err)
 	}
 }
@@ -123,7 +125,7 @@ func TestSizeOfRefuses(t *testing.T) {
 		"a period over 1 s":   resources(0, 100000, 1000001, "", 0),
 		"a quota under 1 ms":  resources(0, 999, 100000, "", 0),
 	} {
-		if got, err := SizeOf(spec, 0); err == nil {
+		if got, err := SizeOf(spec, 0, 0); err == nil {
 			t.Errorf("%s: accepted as %+v", name, got)
 		}
 	}
@@ -177,5 +179,35 @@ func TestCountCPUsIsBounded(t *testing.T) {
 	}
 	if n, err := countCPUs("0-31"); err != nil || n != MaxVCPUs {
 		t.Fatalf("0-31: %d, %v", n, err)
+	}
+}
+
+// A task without a memory limit gets a quarter of the System VM's memory, within bounds, and never an odd number of MiB.
+func TestSizeOfWithoutLimit(t *testing.T) {
+	const m = 1 << 20
+	for _, c := range []struct {
+		name      string
+		spec      *specs.Spec
+		systemMiB int
+		want      int
+	}{
+		{"unknown System VM memory", nil, 0, 256},
+		{"a small System VM keeps the least machine", nil, 1000, 256},
+		{"the default System VM", nil, 1973, 494},
+		{"a quarter is odd", nil, 1980, 496},
+		{"a 3 GiB System VM", nil, 3000, 750},
+		{"an 8 GiB System VM", nil, 7937, 1024},
+		{"a large System VM stops at the bound", nil, 16000, 1024},
+		{"vCPUs add their part", resources(0, 200000, 0, "", 0), 1973, 502},
+		{"vCPUs do not pass the bound", resources(0, 0, 0, "0-3", 0), 16000, 1024},
+		{"a limit decides, not the System VM", resources(64*m, 0, 0, "", 0), 7937, 256},
+	} {
+		got, err := SizeOf(c.spec, 0, c.systemMiB)
+		if err != nil || got.MemMiB != c.want {
+			t.Errorf("%s: %d MiB, %v; want %d", c.name, got.MemMiB, err, c.want)
+		}
+		if c.name != "a limit decides, not the System VM" && got.Reserved {
+			t.Errorf("%s: reserved without a limit", c.name)
+		}
 	}
 }

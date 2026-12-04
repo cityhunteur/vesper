@@ -21,6 +21,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/cityhunteur/vesper/shim/internal/bundle"
+	"github.com/cityhunteur/vesper/shim/internal/dockersock"
+	"github.com/cityhunteur/vesper/shim/internal/dockersock/relay"
 	"github.com/cityhunteur/vesper/shim/internal/volumes"
 )
 
@@ -36,6 +38,47 @@ const (
 	// the image is made (sparse and not reserved; the size is fixed from then on, D-120).
 	VolumeAllowanceKiB = 8 << 20
 )
+
+// JailDir is where vesper-microvm keeps a Docker task's jail (DISK_JAIL there), and JailUID and JailGID the user
+// Firecracker runs as in it (JUID and JGID there).
+const (
+	JailDir = StateDir + "/microvm/jailer"
+	JailUID = 10000
+	JailGID = 10000
+)
+
+// RelayDockerAPI listens where Firecracker passes the guest's dials of the Docker API port, in the task's jail, and
+// connects each one to the read-only view of Docker's API (D-127).
+func (m *MicroVM) RelayDockerAPI(id string) (io.Closer, error) {
+	if !relay.Answers(dockersock.ROSocket) {
+		return nil, fmt.Errorf("the service vesper-docker-ro does not answer at %s; a container that binds Docker's socket cannot start without it", dockersock.ROSocket)
+	}
+	// The jail root's path is longer than a Unix socket address holds (108 bytes), so the socket is named through
+	// a descriptor of the directory, which stays open as long as the relay does.
+	dir, err := os.OpenFile(filepath.Join(JailDir, "firecracker", id, "root"), unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	r, err := relay.Listen(dockersock.HostSocket(fmt.Sprintf("/proc/self/fd/%d", dir.Fd())), dockersock.ROSocket, JailUID, JailGID)
+	if err != nil {
+		dir.Close()
+		return nil, err
+	}
+	return closers{r, dir}, nil
+}
+
+// closers closes each in turn and returns the first error.
+type closers []io.Closer
+
+func (c closers) Close() error {
+	var first error
+	for _, x := range c {
+		if err := x.Close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
 
 // DataDiskInUse reports whether StateDir is the data disk's ext4 mount, as vesper-vesperd's data_ok checks.
 func DataDiskInUse() bool {

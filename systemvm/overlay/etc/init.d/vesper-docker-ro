@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+# The read-only view of Docker's API for containers (D-127, TD-110): a container that binds dockerd's socket gets
+# /run/vesper/docker-ro.sock in its place, and this service passes a short list of GET requests from it to dockerd
+# and answers every other request itself. vesper-services starts it after dockerd in a mapped boot; it is not in a
+# runlevel. It makes its socket as root and then runs as a user of its own (10040) with dockerd's group only.
+description="Vesper read-only Docker API for containers"
+supervisor=supervise-daemon
+command=/usr/bin/vesper-docker-ro
+command_args="/run/vesper/docker-ro.sock /var/run/docker.sock"
+error_logger="/usr/local/bin/vesper-boundlog /var/log/vesper-docker-ro.log"
+respawn_delay=1
+respawn_max=0
+
+depend() {
+  need localmount
+  after docker
+}
+
+# Protected from the OOM killer like dockerd (D-107).
+start_pre() {
+  mkdir -p /run/vesper
+  echo -900 > /proc/self/oom_score_adj
+}

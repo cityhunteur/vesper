@@ -145,7 +145,12 @@ Public symbols by file:
   `Publisher::new(config).run()` (reconcile `/containers/json`, then follow `/events?filters={type:[container]}`;
   `start`/`unpause` publish, `die`/`stop`/`kill`/`destroy`/`pause` release; reconnects after 2 s);
   `Publisher::status() -> Status { path, gateway, updated_at, mappings[] }` with `Mapping { container, name,
-  proto, host, host_port, container_port, target, state (listening|conflict|unsupported), error }`.
+  proto, host, host_port, container_port, target, state (listening|conflict|unsupported), error, peers }`
+  (`peers` is `loopback` for a listener on all addresses).
+- `ports/listen.rs` (D-126): `bind_with_fallback(addr, bind) -> (listener, bound address, on_all_addresses)` (a
+  port below 1024 that a loopback address refuses with a permission error is bound on all addresses of the same
+  family; nothing else is moved); `is_loopback_peer(&SocketAddr)` (the only peers the TCP and UDP forwarders
+  serve); `bind_tcp(addr)`.
 - `control.rs` (client), `control/suites.rs` (checklists, re-exported) and `control/suites/{bundle,restart,exec,launchapi,vesperd,snapshot}.rs`
   (the GH #24, #25 and #23 checklists, `super::` helpers only):
   `ControlEndpoint { bridge_path, port, io_timeout }` with

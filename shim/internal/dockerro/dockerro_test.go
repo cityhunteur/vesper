@@ -1,0 +1,399 @@
+package dockerro
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestAllowed(t *testing.T) {
+	for _, c := range []struct {
+		method, path string
+		want         bool
+	}{
+		{"GET", "/_ping", true},
+		{"HEAD", "/_ping", true},
+		{"GET", "/version", true},
+		{"GET", "/v1.47/version", true},
+		{"GET", "/info", true},
+		{"GET", "/v1.24/events", true},
+		{"GET", "/containers/json", true},
+		{"GET", "/v1.51/containers/json", true},
+		{"GET", "/containers/0123abcd/json", true},
+		{"GET", "/containers/my_app.web-1/json", true},
+		{"GET", "/networks", true},
+		{"GET", "/networks/bridge", true},
+		{"GET", "/images/json", true},
+		{"GET", "/volumes", true},
+		{"GET", "/volumes/data", true},
+		// Anything that changes state.
+		{"POST", "/containers/create", false},
+		{"POST", "/v1.47/containers/abc/start", false},
+		{"DELETE", "/containers/abc", false},
+		{"PUT", "/containers/abc/archive", false},
+		{"POST", "/_ping", false},
+		{"HEAD", "/containers/json", false},
+		// A read of what a container holds or prints, or a way into it.
+		{"GET", "/containers/abc/logs", false},
+		{"GET", "/containers/abc/archive", false},
+		{"GET", "/containers/abc/export", false},
+		{"GET", "/containers/abc/attach/ws", false},
+		{"GET", "/containers/abc/top", false},
+		{"GET", "/containers/abc/stats", false},
+		{"GET", "/containers/abc/changes", false},
+		{"GET", "/exec/abc/json", false},
+		{"GET", "/images/get", false},
+		{"GET", "/images/alpine/get", false},
+		{"GET", "/images/alpine/json", false},
+		{"GET", "/session", false},
+		{"GET", "/grpc", false},
+		{"GET", "/swarm", false},
+		{"GET", "/secrets", false},
+		{"GET", "/configs", false},
+		{"GET", "/plugins", false},
+		// A path that dockerd could read in another way than the check does.
+		{"GET", "", false},
+		{"GET", "/", false},
+		{"GET", "/containers/json/", false},
+		{"GET", "//containers/json", false},
+		{"GET", "/containers/../containers/json", false},
+		{"GET", "/containers/./json", false},
+		{"GET", "/containers/abc%2Fattach/json", false},
+		{"GET", "/containers/abc%2f..%2fdef/json", false},
+		{"GET", "/%63ontainers/json", false},
+		{"GET", "/containers/a\\b/json", false},
+		{"GET", "/containers/-abc/json", false},
+		{"GET", "/containers/a b/json", false},
+		{"GET", "/v1.47", false},
+		{"GET", "/v1.47/", false},
+		{"GET", "/v1.47/v1.47/version", false},
+		{"GET", "/vX/version", false},
+		{"GET", "/version/extra", false},
+		{"GET", "/networks/a/b", false},
+		{"get", "/version", false},
+		{"CONNECT", "/version", false},
+		{"GET /version HTTP/1.1\r\nGET", "/version", false},
+	} {
+		if got := Allowed(c.method, c.path); got != c.want {
+			t.Errorf("Allowed(%q, %q) = %v, want %v", c.method, c.path, got, c.want)
+		}
+	}
+}
+
+// upstream is a stand-in for dockerd that counts what reaches it.
+func upstream(t *testing.T, h http.HandlerFunc) (string, *atomic.Int64) {
+	t.Helper()
+	sock := filepath.Join(shortTemp(t), "d.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen atomic.Int64
+	s := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen.Add(1); h(w, r) })}
+	go func() { _ = s.Serve(l) }()
+	t.Cleanup(func() { _ = s.Close() })
+	return sock, &seen
+}
+
+// shortTemp is a directory whose socket paths fit in a socket address (104 bytes on macOS).
+func shortTemp(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("/tmp", "ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(d) })
+	return d
+}
+
+func serve(t *testing.T, up string) string {
+	t.Helper()
+	sock := filepath.Join(shortTemp(t), "ro.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = Serve(l, up) }()
+	t.Cleanup(func() { _ = l.Close() })
+	return sock
+}
+
+// raw sends bytes as they are and returns the reply's status line and the rest.
+func raw(t *testing.T, sock, request string) (string, string) {
+	t.Helper()
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.WriteString(c, request); err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(c)
+	status, _ := br.ReadString('\n')
+	rest, _ := io.ReadAll(br)
+	return strings.TrimSpace(status), string(rest)
+}
+
+func TestReadsPassAndTheRestStopsHere(t *testing.T) {
+	up, seen := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Api-Version", "1.47")
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Private", "not passed")
+		fmt.Fprintf(w, `{"path":%q,"query":%q,"auth":%q,"agent":%q}`, r.URL.Path, r.URL.RawQuery, r.Header.Get("X-Registry-Auth"), r.Header.Get("User-Agent"))
+	})
+	ro := serve(t, up)
+
+	status, rest := raw(t, ro, "GET /v1.47/containers/json?all=1 HTTP/1.1\r\nHost: d\r\nX-Registry-Auth: secret\r\nConnection: close\r\n\r\n")
+	if !strings.Contains(status, " 200 ") || !strings.Contains(rest, `"path":"/v1.47/containers/json","query":"all=1","auth":"","agent":"vesper-docker-ro"`) {
+		t.Fatalf("a list: %s / %s", status, rest)
+	}
+	if !strings.Contains(rest, "Api-Version: 1.47") || strings.Contains(rest, "X-Private") {
+		t.Fatalf("headers of the reply: %s", rest)
+	}
+	before := seen.Load()
+	for name, req := range map[string]string{
+		"create":          "POST /containers/create HTTP/1.1\r\nHost: d\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+		"delete":          "DELETE /containers/abc HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n",
+		"logs":            "GET /containers/abc/logs?stdout=1 HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n",
+		"attach":          "POST /containers/abc/attach?stream=1 HTTP/1.1\r\nHost: d\r\nUpgrade: tcp\r\nConnection: Upgrade\r\n\r\n",
+		"escaped path":    "GET /containers/abc%2F..%2F..%2Fexec/json HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n",
+		"dot segments":    "GET /containers/json/../../exec/x/json HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n",
+		"absolute target": "GET http://d/containers/abc/logs HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n",
+		"a body on a GET": "GET /containers/json HTTP/1.1\r\nHost: d\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+		"a chunked GET":   "GET /containers/json HTTP/1.1\r\nHost: d\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n",
+		"an upgrade":      "GET /events HTTP/1.1\r\nHost: d\r\nUpgrade: h2c\r\nConnection: Upgrade\r\n\r\n",
+	} {
+		status, rest := raw(t, ro, req)
+		if !strings.Contains(status, " 403 ") && !strings.Contains(status, " 400 ") {
+			t.Errorf("%s: %s / %s", name, status, rest)
+		}
+	}
+	// A second request hidden in the first one's body never reaches dockerd either.
+	status, _ = raw(t, ro, "GET /version HTTP/1.1\r\nHost: d\r\nContent-Length: 44\r\n\r\nPOST /containers/create HTTP/1.1\r\nHost: d\r\n\r\n")
+	if !strings.Contains(status, " 400 ") {
+		t.Errorf("a request in a body: %s", status)
+	}
+	if got := seen.Load(); got != before {
+		t.Fatalf("%d refused requests reached dockerd", got-before)
+	}
+}
+
+func TestAnEventsStreamArrivesAsItIsSent(t *testing.T) {
+	release := make(chan struct{})
+	up, _ := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, `{"status":"start"}`)
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	defer close(release)
+	ro := serve(t, up)
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", ro)
+	}}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", "http://d/events", nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	line, err := bufio.NewReader(resp.Body).ReadString('\n')
+	if err != nil || !strings.Contains(line, "start") {
+		t.Fatalf("the first event while the stream is open: %q, %v", line, err)
+	}
+}
+
+// A client that closes its sending side after the request still gets the reply (socat and nc do this).
+func TestAHalfClosedClientGetsItsReply(t *testing.T) {
+	up, _ := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(200 * time.Millisecond) // the end of the client's input is seen before the reply is ready
+		fmt.Fprint(w, "late")
+	})
+	ro := serve(t, up)
+	c, err := net.Dial("unix", ro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.WriteString(c, "GET /version HTTP/1.0\r\n\r\n")
+	_ = c.(*net.UnixConn).CloseWrite()
+	all, _ := io.ReadAll(c)
+	if !strings.HasPrefix(string(all), "HTTP/1.0 200 ") || !strings.HasSuffix(string(all), "late") {
+		t.Fatalf("the reply to a half-closed client: %q", all)
+	}
+}
+
+// An events stream with no event yet still gives its status at once (council COR-02).
+func TestAQuietStreamGivesItsStatus(t *testing.T) {
+	up, _ := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	ro := serve(t, up)
+	c, err := net.Dial("unix", ro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.WriteString(c, "GET /events HTTP/1.1\r\nHost: d\r\n\r\n")
+	if status, err := bufio.NewReader(c).ReadString('\n'); err != nil || !strings.Contains(status, " 200 ") {
+		t.Fatalf("the status of a quiet stream: %q, %v", status, err)
+	}
+}
+
+// A quiet stream whose client has gone gives its connection back after the grace, with no event (council COR-03).
+func TestAQuietStreamEndsAfterItsClientIsGone(t *testing.T) {
+	ended := make(chan struct{})
+	up, _ := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		close(ended)
+	})
+	sock := filepath.Join(shortTemp(t), "ro.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() { _ = ServeHandler(l, &Handler{Upstream: up, Grace: 300 * time.Millisecond}) }()
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.WriteString(c, "GET /events HTTP/1.1\r\nHost: d\r\n\r\n")
+	if _, err := bufio.NewReader(c).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a quiet stream outlived its client")
+	}
+}
+
+// A stream whose client has gone ends when the next piece cannot be written, and dockerd's request ends with it.
+func TestAStreamEndsWhenItsClientIsGone(t *testing.T) {
+	ended := make(chan struct{})
+	next := make(chan struct{})
+	up, _ := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, "one")
+		w.(http.Flusher).Flush()
+		<-next
+		for i := 0; i < 50; i++ { // more than the socket buffers hold, so a write fails
+			if _, err := fmt.Fprintln(w, strings.Repeat("x", 64<<10)); err != nil {
+				break
+			}
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				close(ended)
+				return
+			default:
+			}
+		}
+		<-r.Context().Done()
+		close(ended)
+	})
+	ro := serve(t, up)
+	c, err := net.Dial("unix", ro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.WriteString(c, "GET /events HTTP/1.1\r\nHost: d\r\n\r\n")
+	br := bufio.NewReader(c)
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(line) == "one" {
+			break
+		}
+	}
+	c.Close()
+	close(next)
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("dockerd's request outlived the client")
+	}
+}
+
+// A redirect from dockerd is passed on and not followed, and the events streams leave room for other requests.
+func TestRedirectsAndTheStreamShare(t *testing.T) {
+	release := make(chan struct{})
+	up, seen := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/version":
+			http.Redirect(w, r, "/containers/abc/logs", http.StatusMovedPermanently)
+		case "/events", "/v1.47/events":
+			w.WriteHeader(200)
+			w.(http.Flusher).Flush()
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		default:
+			fmt.Fprint(w, "ok")
+		}
+	})
+	defer close(release)
+	ro := serve(t, up)
+	if status, _ := raw(t, ro, "GET /version HTTP/1.0\r\n\r\n"); !strings.Contains(status, " 301 ") {
+		t.Fatalf("a redirect: %s", status)
+	}
+	if got := seen.Load(); got != 1 {
+		t.Fatalf("dockerd saw %d requests for one redirect", got)
+	}
+	var held []net.Conn
+	defer func() {
+		for _, c := range held {
+			c.Close()
+		}
+	}()
+	for i := 0; i < MaxStreams; i++ {
+		c, err := net.Dial("unix", ro)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, c)
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		_, _ = io.WriteString(c, "GET /v1.47/events HTTP/1.1\r\nHost: d\r\n\r\n")
+		if status, err := bufio.NewReader(c).ReadString('\n'); err != nil || !strings.Contains(status, " 200 ") {
+			t.Fatalf("stream %d: %q, %v", i, status, err)
+		}
+	}
+	if status, _ := raw(t, ro, "GET /events HTTP/1.0\r\n\r\n"); !strings.Contains(status, " 503 ") {
+		t.Fatalf("one stream too many: %s", status)
+	}
+	if status, _ := raw(t, ro, "GET /_ping HTTP/1.0\r\n\r\n"); !strings.Contains(status, " 200 ") {
+		t.Fatalf("a ping beside the streams: %s", status)
+	}
+}
+
+func TestNoUpstream(t *testing.T) {
+	ro := serve(t, filepath.Join(shortTemp(t), "absent.sock"))
+	if status, _ := raw(t, ro, "GET /version HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n"); !strings.Contains(status, " 502 ") {
+		t.Fatalf("without dockerd: %s", status)
+	}
+}

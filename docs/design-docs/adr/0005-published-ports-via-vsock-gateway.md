@@ -58,6 +58,17 @@ clean conflict handling and teardown (GH #28).
 - **A static vsock port per published port.** Would need a relay per port in the guest; the single gateway with a
   `PORT` preface is one supervised process.
 
+### Amendment, 2026-12-04: a host port below 1024 (TD-109, D-126; the owner's decision)
+
+- macOS refuses a bind of a port below 1024 on a loopback address without privilege and allows it on all addresses.
+  When `127.0.0.1:<port>` is refused with a permission error and the port is below 1024, the publisher binds
+  `0.0.0.0:<port>` (TCP and UDP) and the mapping is `listening` with `"peers": "loopback"`.
+- Every forwarder serves loopback peers only: a TCP connection whose peer address is not loopback is closed at
+  accept, and a UDP datagram from such an address is dropped, before any byte goes to the bridge. A client that uses
+  another address of the Mac, from the Mac or from the network, gets nothing.
+- Nothing else moves: a port from 1024 up, a non-loopback host ip (`unsupported`) and a taken port (`conflict`) are
+  as before. No privilege, helper or entitlement is added.
+
 ## Rationale and consequences
 
 - Published ports are the first host-visible TCP listeners Vesper opens; they are loopback-only and exist only
@@ -65,7 +76,7 @@ clean conflict handling and teardown (GH #28).
 - Conflicts are visible at two levels: dockerd rejects a host port already published by another container, and
   the publisher records `conflict` when the macOS port is taken by anything else, leaving the container running
   inside the guest.
-- Limits (TD-037): loopback only; TCP sets up one bridge connection per client connection; UDP counters are in the
+- Limits (TD-037): loopback peers only (a port below 1024 listens on all addresses to serve them, amendment above); TCP sets up one bridge connection per client connection; UDP counters are in the
   log, not in the status file.
 
 ## Implementation and migration impact

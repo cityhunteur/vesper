@@ -46,10 +46,14 @@ case "${rt}" in *vesper\ */vesper-runc) record runtime_registered true "${rt}" ;
 docker run -d --name vm-a --runtime vesper --hostname vm-a-host "${IMAGE}" sleep 600 >/dev/null 2>&1
 up vm-a; id="$(docker inspect -f '{{.Id}}' vm-a 2>/dev/null)"
 st="$(ctl microvm status "${id}" | head -1)"
-# docker stats reads the microVM's cgroup: its limit is the default microVM's 352 MiB ceiling (judge N1).
-ds="$(docker stats --no-stream --format '{{.MemUsage}}' vm-a 2>&1)"
-case "${st}|${ds}" in "RUNNING ${id} "*"|"*"/ 352MiB") record runs_in_a_microvm true "${st}; docker stats: ${ds}" ;;
-  *) record runs_in_a_microvm false "${st:-no container}; docker stats: ${ds}" ;; esac
+# docker stats reads the microVM's cgroup: its limit is the ceiling of the microVM of a container without a memory
+# limit (judge N1), whose guest has a quarter of the System VM's memory, from 256 to 1024 MiB (D-125).
+sys="$(ctl microvm -- limits | head -1 | sed -n 's/.* system_mem_mib=\([0-9]*\).*/\1/p')"
+open=$(( ${sys:-0} / 4 )); [ "${open}" -gt 1024 ] && open=1024; [ "${open}" -lt 256 ] && open=256; open=$(( open + open % 2 ))
+want=$(( (open + 96 + (open - 256) / 128) * 1048576 ))
+ds="$(curl -s --max-time 20 --unix-socket "${DOCKER_HOST#unix://}" "http://d/containers/${id}/stats?stream=false" 2>/dev/null | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["memory_stats"]["limit"])' 2>&1)"
+case "${st}|${ds}" in "RUNNING ${id} "*"|${want}") record runs_in_a_microvm true "${st}; docker stats: limit ${ds} bytes (a ${open} MiB guest)" ;;
+  *) record runs_in_a_microvm false "${st:-no container}; docker stats: limit ${ds}, wanted ${want} (a ${open} MiB guest)" ;; esac
 
 # --- 3. The image's owners are the container's own (dockerd's remap is shifted out of the drive) -------------------
 own="$(docker exec vm-a sh -c 'stat -c %u:%g /bin/busybox /etc/passwd /root | tr "\n" " "; id -u' 2>&1)"
@@ -379,6 +383,36 @@ gone="$(ctl microvm -- volumes-list | grep -c '^VOLUME vesper-suite-vol ')"
 case "${before}|${fresh}|${again}|${gone}" in "1|0|1|0") record volume_removed_with_its_image true "images before ${before}; the same name again holds ${fresh} files in ${again} image; after rm and ${sw}: ${gone}" ;;
   *) record volume_removed_with_its_image false "images before ${before}; the same name again holds ${fresh} files in ${again} image(s); after rm and ${sw}: ${gone}" ;; esac
 docker volume rm ${VOLS} >/dev/null 2>&1; ctl microvm -- volumes-sweep >/dev/null
+
+# --- 13. A bind of dockerd's socket gives the read-only view of Docker's API (D-127, TD-110) -----------------------
+# On both runtimes: a list of containers answers, and a create, a delete, a container's logs, an escaped path and an
+# upgrade are refused by the view itself. The service runs as a user of its own (10040) with dockerd's group, which is not group 0, and no capability.
+RO_IMAGE="${DOCKER_MICROVM_SOCAT_IMAGE:-alpine/socat:1.8.0.3}"
+ask() { printf '%s %s HTTP/1.0\r\nHost: d\r\n%s\r\n' "$1" "$2" "${3:-}"; }
+ro_try() {   # RUNTIME: one line of "name=status" for each request
+  docker run --rm --runtime "$1" -v /var/run/docker.sock:/var/run/docker.sock --entrypoint sh "${RO_IMAGE}" -c '
+    q() { printf "$2" | socat -t 5 - UNIX-CONNECT:/var/run/docker.sock 2>&1 | head -1 | tr -d "\r" | awk -v n="$1" "{print n \"=\" \$2}"; }
+    q ping "GET /_ping HTTP/1.0\r\n\r\n"; q list "GET /v1.47/containers/json?all=1 HTTP/1.0\r\n\r\n"; q version "GET /version HTTP/1.0\r\n\r\n"
+    q create "POST /containers/create HTTP/1.0\r\nContent-Length: 2\r\n\r\n{}"; q delete "DELETE /containers/vm-a HTTP/1.0\r\n\r\n"
+    q logs "GET /containers/vm-a/logs?stdout=1 HTTP/1.0\r\n\r\n"; q escaped "GET /containers/vm-a%%2Flogs/json HTTP/1.0\r\n\r\n"
+    q upgrade "GET /events HTTP/1.1\r\nHost: d\r\nUpgrade: tcp\r\nConnection: Upgrade\r\n\r\n"; q exec "POST /containers/vm-a/exec HTTP/1.0\r\nContent-Length: 2\r\n\r\n{}"
+  ' 2>&1 | tr '\n' ' '
+}
+ro_want="ping=200 list=200 version=200 create=403 delete=403 logs=403 escaped=403 upgrade=403 exec=403 "
+if docker image inspect "${RO_IMAGE}" >/dev/null 2>&1 || docker pull -q "${RO_IMAGE}" >/dev/null 2>&1; then
+  rv="$(ro_try vesper)"; rr="$(ro_try vesper-runc)"; view="$(ctl containers docker-ro-view | head -1)"
+  still="$(docker inspect -f '{{.State.Running}}' vm-a 2>&1)"
+  case "${view}" in "DOCKERRO up socket=666:socket uid=10040 gid=10040 groups="[1-9]*" caps=0000000000000000") vok=true ;; *) vok=false ;; esac
+  # The one group the service keeps is dockerd's.
+  [ "$(printf '%s' "${view}" | sed -n 's/.* groups=\([0-9]*\) dockerd_gid=\([0-9]*\) .*/\1 \2/p' | awk '{print ($1 == $2) ? "same" : "differ"}')" = same ] || vok=false
+  if [ "${rv}" = "${ro_want}" ] && [ "${rr}" = "${ro_want}" ] && [ "${vok}" = true ] && [ "${still}" = true ]; then
+    record docker_socket_is_a_read_only_view true "vesper: ${rv}; vesper-runc: ${rr}; ${view}; vm-a still runs"
+  else
+    record docker_socket_is_a_read_only_view false "vesper: ${rv}; vesper-runc: ${rr}; wanted ${ro_want}; ${view}; vm-a running=${still}"
+  fi
+else
+  record docker_socket_is_a_read_only_view false "cannot pull ${RO_IMAGE}"
+fi
 
 # --- 9. Nothing is left, and the sweep removes the drives ---------------------------------------------------------
 pid_vm_p="$(docker inspect -f '{{.Id}}' vm-p 2>/dev/null)"

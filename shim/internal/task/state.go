@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/cityhunteur/vesper/shim/internal/bundle"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"io"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -61,9 +62,11 @@ type Task struct {
 	dockerFiles  []bundle.DockerFile
 	// dockerAnnotations carries the share list to the guest config built at Start (ADR 0011 slice 4).
 	dockerAnnotations map[string]string
-	Port              uint32
-	Session           *backend.Session
-	stdinClosed       bool
+	// dockerAPI is the relay of a task that bound dockerd's socket (D-127); closed when the task's microVM ends.
+	dockerAPI   io.Closer
+	Port        uint32
+	Session     *backend.Session
+	stdinClosed bool
 	// guestKnows is set once the guest may hold a session directory for Port (Start asked for one); its port is
 	// then reused only after the guest released it (TD-041).
 	guestKnows bool
@@ -82,6 +85,23 @@ type Task struct {
 
 func newTask(id, bundle string) *Task {
 	return &Task{ID: id, Bundle: bundle, phase: PhaseCreated, exited: make(chan struct{}), watchDone: make(chan struct{})}
+}
+
+// setDockerAPI keeps the task's Docker API relay, and closeDockerAPI ends it; a second close does nothing.
+func (t *Task) setDockerAPI(c io.Closer) {
+	t.mu.Lock()
+	t.dockerAPI = c
+	t.mu.Unlock()
+}
+
+func (t *Task) closeDockerAPI() {
+	t.mu.Lock()
+	c := t.dockerAPI
+	t.dockerAPI = nil
+	t.mu.Unlock()
+	if c != nil {
+		_ = c.Close()
+	}
 }
 
 func (t *Task) Phase() Phase {

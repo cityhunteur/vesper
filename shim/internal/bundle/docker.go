@@ -11,6 +11,7 @@ import (
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 
+	"github.com/cityhunteur/vesper/shim/internal/dockersock"
 	"github.com/cityhunteur/vesper/shim/internal/volumes"
 )
 
@@ -163,6 +164,19 @@ func checkDocker(spec *specs.Spec, id string, shareDests map[string]bool) ([]Doc
 			}
 			vols = append(vols, DockerVolume{Name: name, Dest: dest, Source: m.Source, ReadOnly: hasOpt(m.Options, "ro")})
 		case m.Destination == "/sbin/docker-init":
+		case dockersock.IsDockerd(m.Source):
+			// dockerd's socket: the guest's runc binds the guest's listener for the read-only view of Docker's
+			// API there (D-127). It is made after the shares are mounted, so one in a share would make its mount
+			// point on the Mac.
+			dest := path.Clean(m.Destination)
+			if under := hiddenBy(spec, dest); under != "" {
+				return nil, nil, fmt.Errorf("bind %s:%s is refused for the vesper runtime: the guest mounts %s over it (ADR 0011)", m.Source, m.Destination, under)
+			}
+			for d := range shareDests {
+				if dest == d || strings.HasPrefix(dest, strings.TrimSuffix(d, "/")+"/") {
+					return nil, nil, fmt.Errorf("bind %s:%s is refused for the vesper runtime: it lies in the shared directory at %s (ADR 0011)", m.Source, m.Destination, d)
+				}
+			}
 		case shareDests[path.Clean(m.Destination)]:
 			if under := hiddenBy(spec, path.Clean(m.Destination)); under != "" {
 				return nil, nil, fmt.Errorf("bind %s:%s is refused for the vesper runtime: the guest mounts %s over it (ADR 0011)", m.Source, m.Destination, under)
@@ -172,6 +186,20 @@ func checkDocker(spec *specs.Spec, id string, shareDests map[string]bool) ([]Doc
 		}
 	}
 	return files, vols, nil
+}
+
+// WantsDockerAPI reports whether the task binds dockerd's socket, and so gets the read-only view of Docker's API
+// (D-127): its microVM is launched with --docker-api.
+func WantsDockerAPI(spec *specs.Spec) bool {
+	if spec == nil {
+		return false
+	}
+	for _, m := range spec.Mounts {
+		if (m.Type == "bind" || hasOpt(m.Options, "bind") || hasOpt(m.Options, "rbind")) && dockersock.IsDockerd(m.Source) {
+			return true
+		}
+	}
+	return false
 }
 
 // Covers lists the destinations of the anonymous volumes that lie in a share (Compose's `.:/app` with
@@ -265,6 +293,10 @@ func GuestDockerConfig(spec *specs.Spec, files map[string][]byte, resources *spe
 				out.Mounts = append(out.Mounts, specs.Mount{Destination: m.Destination, Type: "bind", Source: filepath.Join(sessionDir, "files", base), Options: opts})
 			} else if m.Destination == "/sbin/docker-init" {
 				out.Mounts = append(out.Mounts, specs.Mount{Destination: m.Destination, Type: "bind", Source: GuestInit, Options: []string{"rbind", "ro"}})
+			} else if dockersock.IsDockerd(m.Source) {
+				// The read-only view of Docker's API (D-127): the guest's own listener, wherever the container asked
+				// for dockerd's socket. "ro" on a socket's bind does not stop a connect, and nothing here needs it to.
+				out.Mounts = append(out.Mounts, specs.Mount{Destination: m.Destination, Type: "bind", Source: dockersock.GuestSocket, Options: []string{"bind", "rprivate"}})
 			}
 		case m.Type == "sysfs":
 			// sysfs belongs to a network namespace, and the task shares the guest's, where a second, read-only

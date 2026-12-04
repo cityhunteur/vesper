@@ -92,6 +92,15 @@ start() {
     for p in $(pidof containerd dockerd) $(pgrep -f "^supervise-daemon containerd ") $(pgrep -f "^supervise-daemon docker "); do
       echo -900 > "/proc/$p/oom_score_adj" 2>/dev/null || echo "vesper: OOM protection FAILED for pid $p" > /dev/console
     done
+    # The read-only view of the Docker API (D-127) for a container that binds the socket of dockerd: after dockerd,
+    # in a mapped boot. Without it a vesper container with the bind is refused at start, and a vesper-runc one
+    # gets the socket of dockerd, which it cannot open.
+    if [ "$conf" = "CONTAINERS mapped" ]; then
+      rc-service vesper-docker-ro start > /dev/null 2>&1
+      i=0; until [ -S /run/vesper/docker-ro.sock ] || [ "$i" -ge 50 ]; do sleep 0.2; i=$((i+1)); done
+      [ -S /run/vesper/docker-ro.sock ] && echo "vesper: service vesper-docker-ro started" > /dev/console \
+        || echo "vesper: service vesper-docker-ro failed to start; a container that binds docker.sock gets no API" > /dev/console
+    fi
     # The start scripts of the two packages set their logs back to 0644; close them again.
     chmod 0600 /var/log/containerd.log /var/log/docker.log 2>/dev/null
     touch /run/vesper/services-ready
@@ -101,6 +110,7 @@ start() {
 
 stop() {
   ebegin "Stopping Vesper runtime services"
+  env -i PATH=/sbin:/usr/sbin:/bin:/usr/bin rc-service vesper-docker-ro stop >/dev/null 2>&1 || true
   env -i PATH=/sbin:/usr/sbin:/bin:/usr/bin rc-service docker stop >/dev/null 2>&1 || true
   env -i PATH=/sbin:/usr/sbin:/bin:/usr/bin rc-service containerd stop >/dev/null 2>&1 || true
   env -i PATH=/sbin:/usr/sbin:/bin:/usr/bin rc-service vesper-authz stop >/dev/null 2>&1 || true

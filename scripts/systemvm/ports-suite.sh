@@ -17,7 +17,7 @@ cd "${ROOT_DIR}"; mkdir -p "$(dirname "${REPORT}")"
 steps=()
 record() { local d; d="$(printf '%s' "$3" | tr '\n' ' ' | cut -c1-300 | sed 's/\\/\\\\/g; s/"/\\"/g')"; steps+=("{\"name\":\"$1\",\"ok\":$2,\"detail\":\"${d}\"}"); if [ "$2" = true ]; then echo "ok   $1: ${d:0:140}"; else echo "FAIL $1: ${d:0:200}"; fi; }
 SERVE='serve() { while true; do printf "HTTP/1.1 200 OK\r\nContent-Length: %s\r\nConnection: close\r\n\r\nport-%s\r\n" "$(( ${#1} + 7 ))" "$1" | nc -l -p "$1" >/dev/null; done; }; for p in "$@"; do serve "$p" & done; wait'
-http() { curl -s --max-time 3 "http://127.0.0.1:$1/" 2>/dev/null | tr -d '\r'; }
+http() { curl -s --noproxy '*' --max-time 3 "http://127.0.0.1:$1/" 2>/dev/null | tr -d '\r'; }
 wait_http() { for _ in $(seq 1 40); do out="$(http "$1")"; [ -n "${out}" ] && { echo "${out}"; return 0; }; sleep 0.25; done; return 1; }
 wait_closed() { for _ in $(seq 1 40); do http "$1" >/dev/null || return 0; sleep 0.25; done; return 1; }
 mappings() {
@@ -25,10 +25,10 @@ mappings() {
 import json, sys
 s = json.load(open(sys.argv[1]))
 for m in s["mappings"]:
-    print(m["name"], m["host"], m["state"], m.get("error", ""))
+    print(m["name"], m["host"], m["state"], m.get("error", ""), "peers=" + m["peers"] if m.get("peers") else "")
 PY
 }
-cleanup() { "${DOCKER}" rm -f pp1 pp2 pp3 pp4 pp6 pp7 pp8 >/dev/null 2>&1; [ -n "${NCPID:-}" ] && kill "${NCPID}" 2>/dev/null; }
+cleanup() { "${DOCKER}" rm -f pp1 pp2 pp3 pp4 pp6 pp7 pp8 pp9 >/dev/null 2>&1; [ -n "${NCPID:-}" ] && kill "${NCPID}" 2>/dev/null; }
 cleanup
 [ -S "${SOCKET}" ] || { echo "ports-suite: ${SOCKET} missing; run 'make docker-up'" >&2; exit 2; }
 "${DOCKER}" image inspect "${IMAGE}" >/dev/null 2>&1 || "${DOCKER}" pull -q "${IMAGE}" >/dev/null 2>&1 || { echo "ports-suite: cannot pull ${IMAGE}" >&2; exit 2; }
@@ -57,6 +57,24 @@ wait_closed 18080 && wait_closed 18081 && record cleanup_on_stop true "18080 and
 for _ in $(seq 1 40); do mappings | grep -q '^pp1' || break; sleep 0.25; done
 mappings | grep -q '^pp1' && record status_cleared_on_stop false "$(mappings | tr '\n' ';')" || record status_cleared_on_stop true "no pp1 mappings in ${STATUS}"
 "${DOCKER}" rm -f pp1 >/dev/null 2>&1
+
+# D-126 (TD-109): macOS refuses 127.0.0.1:818 without privilege, so the publisher listens on all addresses and serves
+# loopback peers only. A client that uses another address of the Mac is closed, as one on the network would be.
+"${DOCKER}" run -d --name pp9 -p 818:80 "${IMAGE}" sh -c "${SERVE}" sh 80 >/dev/null 2>&1
+out="$(wait_http 818)"; listed="$(mappings | grep '^pp9' | tr '\n' ';')"
+# The mapping must say that the fallback was taken: a Mac that lets 127.0.0.1:818 be bound would not test it.
+case "${out}|${listed}" in "port-80|pp9 0.0.0.0:818 listening "*"peers=loopback;") record low_port_published true "127.0.0.1:818 -> ${out}; ${listed}" ;;
+  *) record low_port_published false "127.0.0.1:818 -> ${out:-no answer}; ${listed} (wanted 0.0.0.0:818 listening peers=loopback)" ;; esac
+far=""; for i in en0 en1 en2; do far="$(ipconfig getifaddr "$i" 2>/dev/null)" && [ -n "${far}" ] && break; done
+if [ -z "${far}" ]; then echo "skip low_port_loopback_only: this Mac has no address beside loopback on en0 to en2"
+else
+  # The connection must be made and then closed by the proxy: curl's code 52 (empty reply) or 56 (reset). A code
+  # for "cannot connect" would mean something else stopped the client, and would prove nothing.
+  got="$(curl -s --noproxy '*' --max-time 3 -o /dev/null -w '%{http_code}' "http://${far}:818/" 2>/dev/null)"; rc=$?
+  case "${rc}:${got}" in 52:000|56:000) record low_port_loopback_only true "http://${far}:818/ was closed with no reply (curl ${rc}); ${listed}" ;;
+    *) record low_port_loopback_only false "http://${far}:818/: curl ${rc}, status ${got} (wanted a closed connection, curl 52 or 56)" ;; esac
+fi
+"${DOCKER}" rm -f pp9 >/dev/null 2>&1
 
 "${DOCKER}" run -d --name pp4 -p 18091:80 "${IMAGE}" sh -c "${SERVE}" sh 80 >/dev/null 2>&1
 out="$(wait_http 18091)"; [ "${out}" = "port-80" ] || record restart_precondition false "18091 not reachable before restart"
