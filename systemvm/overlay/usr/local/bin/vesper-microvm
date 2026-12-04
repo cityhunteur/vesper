@@ -1189,6 +1189,7 @@ launch() {
   # initramfs after it is unpacked, among others) and Firecracker releases them, so they stop counting against the
   # System VM (TD-100 G2). deflate_on_oom keeps a guest under pressure from being held by its own balloon.
   balloon=',"balloon":{"amount_mib":0,"deflate_on_oom":true,"free_page_reporting":true}'
+  [ -e "$STATE/test-no-balloon" ] && balloon=""   # test-balloon off: later launches get no balloon device
   printf '{"boot-source":{"kernel_image_path":"/Image","initrd_path":"/initrd.gz","boot_args":"console=ttyS0 loglevel=4 reboot=k panic=1 pci=off rdinit=/init%s"},"drives":%s,"machine-config":{"vcpu_count":%s,"mem_size_mib":%s}%s%s%s}\n' "$extra" "$drives" "$vcpus" "$mem" "$vsockcfg" "$netcfg" "$balloon" > "$root/vm.json"
   chown -R "$JUID:$JGID" "$jb/firecracker/$id"
   lf=$(logfile "$id"); pipe="/var/log/.vesper-microvm-$id.pipe"
@@ -1470,6 +1471,19 @@ case "$cmd" in
     (cd "$d" && printf 'CONNECT 1025\n%s 1028 0 0\n' "$op" | timeout 8 socat -t 6 - UNIX-CONNECT:v.sock) | tr '\n' ' '; echo ;;
   # Makes the kernel forget the files of the shares it does not hold open, so that a test can tell whether an
   # object keeps its inode number when it is looked up again (TD-073).
+  test-balloon)   # off|on: later launches without or with the balloon device (free page reporting), to measure it
+    case "${1:-}" in off) mkdir -p "$STATE" && : > "$STATE/test-no-balloon" && echo "BALLOON off" ;; on) rm -f "$STATE/test-no-balloon"; echo "BALLOON on" ;; *) echo "ERR usage: test-balloon off|on"; exit 2 ;; esac ;;
+  test-thp)   # always|never|show: transparent huge pages in the System VM, to measure guests whose memory has none
+    case "${1:-show}" in always|never) echo "$1" > /sys/kernel/mm/transparent_hugepage/enabled ;; defrag=always|defrag=madvise|defrag=defer|defrag=defer+madvise) echo "${1#defrag=}" > /sys/kernel/mm/transparent_hugepage/defrag ;; show) ;; *) echo "ERR usage: test-thp always|never|defrag=MODE|show"; exit 2 ;; esac
+    echo "THP $(cat /sys/kernel/mm/transparent_hugepage/enabled) defrag=$(cat /sys/kernel/mm/transparent_hugepage/defrag)" ;;
+  test-vm)   # KEY [VALUE]: read or set one memory setting of the System VM, to measure its effect on guests
+    case "${1:-}" in
+      watermark_scale_factor|min_free_kbytes|compaction_proactiveness|watermark_boost_factor) tv_f=/proc/sys/vm/$1 ;;
+      scan_sleep_millisecs|alloc_sleep_millisecs|pages_to_scan|max_ptes_none) tv_f=/sys/kernel/mm/transparent_hugepage/khugepaged/$1 ;;
+      *) echo "ERR usage: test-vm KEY [VALUE]"; exit 2 ;;
+    esac
+    if [ -n "${2:-}" ]; then digits "$2" || { echo "ERR value"; exit 2; }; echo "$2" > "$tv_f" || { echo "ERR write"; exit 1; }; fi
+    echo "VM $1=$(cat "$tv_f")" ;;
   test-drop-caches) sync; echo 2 > /proc/sys/vm/drop_caches && echo "DROPPED" ;;
   test-unfs-probe) test_unfs_probe "$@" ;;
   test-share-rate)   # BYTES OPS for later launches, or "off"

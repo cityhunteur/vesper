@@ -144,6 +144,13 @@ with its own line naming the shared cap), the other 7 ran on holding their 60 MB
 pids, and the bookings were released. Memory outside the parent (runc containers above all) is bounded only by the reserve; there the daemons'
 score is what protects them. A `ctr` task run with runc inherits containerd's score, because its spec sets none.
 
+A microVM's memory must be on huge pages in the System VM (D-128, TD-119): under nested virtualization a guest on
+4 KiB pages is 6 to 15 times slower at memory work, and its start takes 9 to 10 s. The kernel gives a huge page at
+a guest's fault only when one is free, so `vesper-services` makes kswapd keep about a tenth of memory free
+(`vm.watermark_scale_factor=1000`) and khugepaged scan each second. To check a slow guest, read `thp_fault_fallback`
+in the System VM's `/proc/vmstat` before and after its work; `vesper-microvm test-thp show` and `test-vm KEY` print
+the settings. A guest's memory is an even number of MiB for the same reason (TD-116).
+
 A shim microVM's ceiling follows its task's memory limit (TD-048, D-051): with no limit the guest is a quarter of the System VM's memory (256 to 1024 MiB, D-125; 494 MiB under a 591 MiB ceiling on the default System VM), and it books 128 MiB and 1 MiB for each 64 MiB above 256 MiB (131 MiB there), not its size. Such a guest can now grow to its larger size before its own kernel stops it, so guests without a limit reach the shared cap sooner; the kernel then picks which guest to kill, and that can be one that reserved its memory with a limit (no `memory.min` protects it; TD-117). For a limit of
 L MiB the guest is L + 152 + L/32 MiB, 8 MiB more for each vCPU after the first and 112 MiB more above 2,048 MiB;
 the ceiling is the guest plus 96 MiB and 1 MiB for each 128 MiB of guest above 256. For a task with a limit the
