@@ -972,7 +972,7 @@ launch() {
   echo 0 > /proc/$$/oom_score_adj 2>/dev/null
   mode=""; rootfs=""; cmd64=""; vsock=0; runc_smoke=0; guestexec=0; sharenet=0; probe=""; dockerapi=0
   volumes=""; nvol=0
-  unfs_spec=""; unfs_srcs=""; unfs_mounts=""; unfs_squash=0; mem=$MEM_MIB; vcpus=$VCPUS; cpumax=""; snaproom=0; ctrns=0; extra_crash=0; reserve=0
+  unfs_spec=""; unfs_srcs=""; unfs_mounts=""; unfs_squash=0; mem=$MEM_MIB; vcpus=$VCPUS; cpumax=""; snaproom=0; ctrns=0; extra_crash=0; reserve=0; netwait=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --exit) mode=--exit ;;
@@ -1143,6 +1143,10 @@ launch() {
     links=$(ctrns_links "$id" "$sharenet") || { echo "ERR network: $links"; ctrns_links_down "$id"; cleanup "$id" > /dev/null; LAUNCHING=""; return 1; }
     netcfg=$(printf '%s\n' "$links" | sed -n 1p); extra="$extra$(printf '%s\n' "$links" | sed -n 2p)"
     nsarg="--netns $CTRNS/$id"
+    # A Docker task with a data link is ready when the guest has set up every link (TD-113).
+    case "$extra" in *" vesper_net="*) netwait=1 ;; esac
+    # test-net-fail on: the guest reports a link that failed, so a suite can see the start refused.
+    [ "$netwait" = 1 ] && [ -e "$STATE/test-net-fail" ] && extra="$extra vesper_net_fail=1"
   fi
   if [ -n "$rootfs" ]; then
     # The drive of a Docker task is on the same disk as its jail and is linked; anything else is copied.
@@ -1207,11 +1211,13 @@ launch() {
     > "$pipe" 2>&1 < /dev/null &
   JAILER_PID=$!
   # With a share network the guest must also report its interface up (it prints that after the marker).
-  ready() { grep -q "$MARKER" "$lf" && { [ "$sharenet" = 0 ] || grep -q "VESPER-SHARE-NET-OK" "$lf"; }; }
+  # A Docker task with a data link must report every link set up: VESPER-NET-READY comes after the last of them.
+  ready() { grep -q "$MARKER" "$lf" && { [ "$sharenet" = 0 ] || grep -q "VESPER-SHARE-NET-OK" "$lf"; } && { [ "$netwait" = 0 ] || grep -q "VESPER-NET-READY" "$lf"; }; }
   # Every 50 ms for up to 30 s: polling every 0.25 s added about 0.12 s to each start on average (TD-100).
   for _ in $(seq 1 600); do
     ready && break
     grep -q "VESPER-SHARE-NET-FAILED" "$lf" && break
+    [ "$netwait" = 1 ] && grep -q "VESPER-NET-NOT-READY" "$lf" && break
     # The jailer, or the Firecracker it became, is gone: no marker can come (TD-060).
     proc_running "$JAILER_PID" || { sleep 0.25; ready; break; }
     sleep 0.05
@@ -1221,7 +1227,9 @@ launch() {
     LAUNCHING=""; JAILER_PID=""
     echo "LAUNCHED $id pid=$(fcpid "$id") boot_ms=$((end - start)) prep_ms=$((start - launch_at))"
   else
-    echo "FAILED $id"
+    # A guest that could not set up a link says which: the reason is on the first line, which the shim reports.
+    nfwhy=""; [ "$netwait" = 1 ] && nfwhy=$(grep -m1 -e "VESPER-NET-FAILED" -e "VESPER-DNS-FAILED" "$lf" | tr -d '\r' | tr -c 'A-Za-z0-9 ./,:_\n-' '?')
+    echo "FAILED $id${nfwhy:+ network: $nfwhy}"
     tail -n 8 "$lf"
     # A launch that never became ready gives back what it took: the process, the jail and the memory admission.
     # The console log stays for diagnosis; cleanup --logs removes it.
@@ -1473,6 +1481,8 @@ case "$cmd" in
   # object keeps its inode number when it is looked up again (TD-073).
   test-balloon)   # off|on: later launches without or with the balloon device (free page reporting), to measure it
     case "${1:-}" in off) mkdir -p "$STATE" && : > "$STATE/test-no-balloon" && echo "BALLOON off" ;; on) rm -f "$STATE/test-no-balloon"; echo "BALLOON on" ;; *) echo "ERR usage: test-balloon off|on"; exit 2 ;; esac ;;
+  test-net-fail)   # on|off: the guest of the next Docker tasks reports a data link that failed (TD-113)
+    case "${1:-}" in on) mkdir -p "$STATE" && : > "$STATE/test-net-fail" && echo "NETFAIL on" ;; off) rm -f "$STATE/test-net-fail"; echo "NETFAIL off" ;; *) echo "ERR usage: test-net-fail on|off"; exit 2 ;; esac ;;
   test-thp)   # always|never|show: transparent huge pages in the System VM, to measure guests whose memory has none
     case "${1:-show}" in always|never) echo "$1" > /sys/kernel/mm/transparent_hugepage/enabled ;; defrag=always|defrag=madvise|defrag=defer|defrag=defer+madvise) echo "${1#defrag=}" > /sys/kernel/mm/transparent_hugepage/defrag ;; show) ;; *) echo "ERR usage: test-thp always|never|defrag=MODE|show"; exit 2 ;; esac
     echo "THP $(cat /sys/kernel/mm/transparent_hugepage/enabled) defrag=$(cat /sys/kernel/mm/transparent_hugepage/defrag)" ;;

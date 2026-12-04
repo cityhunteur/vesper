@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,12 @@ const MaxConnections = 64
 // MaxStreams is how many events streams are open at once. A stream holds its connection for as long as its reader
 // likes, so the rest of MaxConnections stays for requests that end (council SEC-01).
 const MaxStreams = 48
+
+// MaxPerClient is how many of those connections one client holds at once (TD-118). A client is a container (the
+// control group of the process that connected) or, for a process in no container, that process: the relay of one
+// microVM. A connection over the cap is answered with 503 and closed, so one container cannot keep the view from the
+// others; four containers that work together still can.
+const MaxPerClient = 16
 
 // isStream reports whether a checked path is the events stream.
 func isStream(p string) bool {
@@ -226,29 +233,73 @@ func Serve(l net.Listener, upstream string) error {
 
 // ServeHandler is Serve with a handler the caller made.
 func ServeHandler(l net.Listener, h *Handler) error {
+	return serveWith(l, h, peerOf)
+}
+
+func serveWith(l net.Listener, h *Handler, peer func(net.Conn) string) error {
 	s := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
-	return s.Serve(&limited{Listener: l, slots: make(chan struct{}, MaxConnections)})
+	return s.Serve(&limited{Listener: l, slots: make(chan struct{}, MaxConnections), peer: peer, held: map[string]int{}})
 }
 
-// limited is a listener that hands out at most cap(slots) connections that are open at once.
+// limited is a listener that hands out at most cap(slots) connections that are open at once, and at most
+// MaxPerClient of them to one client.
 type limited struct {
 	net.Listener
 	slots chan struct{}
+	// peer names the client of a connection; "" is a client that cannot be named, and has no cap of its own.
+	peer func(net.Conn) string
+	mu   sync.Mutex
+	held map[string]int
 }
+
+// busy is the answer to a connection over the client's cap. It is sent before any request is read.
+const busy = `{"message":"vesper: this container has too many connections open on the read-only view of Docker's API; close one and try again"}` + "\n"
 
 func (l *limited) Accept() (net.Conn, error) {
 	l.slots <- struct{}{}
-	c, err := l.Listener.Accept()
-	if err != nil {
-		<-l.slots
-		return nil, err
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			<-l.slots
+			return nil, err
+		}
+		key := ""
+		if l.peer != nil {
+			key = l.peer(c)
+		}
+		if key == "" {
+			return &slotConn{Conn: c, free: func() { <-l.slots }}, nil
+		}
+		l.mu.Lock()
+		over := l.held[key] >= MaxPerClient
+		if !over {
+			l.held[key]++
+		}
+		l.mu.Unlock()
+		if over {
+			// The slot is kept for the next client; this one gets its answer from a goroutine, so a client that
+			// does not read cannot hold the listener.
+			go func() {
+				_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+				_, _ = io.WriteString(c, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: "+strconv.Itoa(len(busy))+"\r\n\r\n"+busy)
+				_ = c.Close()
+			}()
+			continue
+		}
+		return &slotConn{Conn: c, free: func() {
+			l.mu.Lock()
+			if l.held[key]--; l.held[key] <= 0 {
+				delete(l.held, key)
+			}
+			l.mu.Unlock()
+			<-l.slots
+		}}, nil
 	}
-	return &slotConn{Conn: c, free: func() { <-l.slots }}, nil
 }
 
 type slotConn struct {
@@ -264,3 +315,14 @@ func (c *slotConn) Close() error {
 }
 
 var _ io.Closer = (*slotConn)(nil)
+
+var containerID = regexp.MustCompile(`[0-9a-f]{64}`)
+
+// clientOf names the client a process is, from the text of its /proc/PID/cgroup: the container's id when the
+// process is in a container's control group, and the process itself when it is not.
+func clientOf(pid int, cgroup string) string {
+	if id := containerID.FindString(cgroup); id != "" {
+		return id
+	}
+	return "pid:" + strconv.Itoa(pid)
+}
