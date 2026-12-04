@@ -10,7 +10,7 @@ import (
 )
 
 // peerOf names the client of a connection on the view's Unix socket, from the process the kernel recorded at the
-// connect. A process that has ended, or a socket that is not a Unix socket, has no name.
+// connect. A socket that is not a Unix socket has no name.
 func peerOf(c net.Conn) string {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {
@@ -28,6 +28,11 @@ func peerOf(c net.Conn) string {
 	}) != nil || pid <= 0 {
 		return ""
 	}
-	cg, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cgroup")
+	cg, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cgroup")
+	if err != nil {
+		// The process ended between its connect and this read. Such connections share one cap, so a container
+		// cannot get a cap for each connection by connecting from a process that ends at once.
+		return gone
+	}
 	return clientOf(pid, string(cg))
 }

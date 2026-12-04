@@ -641,7 +641,7 @@ from its own microVM's server. Docker containers do not use the shim and still g
   and `test-unfs-no-anchors-next none` takes the order back. `test-unfs-slow-next ID` makes the next server of task
   ID listen 1.5 s late, at each of its starts, and say so in its log (TD-082); it takes nothing away from the
   sandbox or the rules, and `test-unfs-slow-next none` takes the order back. Three act more widely: `test-unfs-stall-next` stops
-  the next server that starts, of any task, `test-share-rate` sets the rate limit of the share network for later launches, `test-thp`, `test-vm` and `test-balloon` change the System VM's huge page and memory settings and the balloon of later launches (root in the System VM already can; they take a fixed list of keys and numbers only), and `test-drop-caches` makes the
+  the next server that starts, of any task, `test-share-rate` sets the rate limit of the share network for later launches, `test-net-fail` makes the guests of later Docker tasks report a failed link (the start is then refused), `test-thp`, `test-vm` and `test-balloon` change the System VM's huge page and memory settings and the balloon of later launches (root in the System VM already can; they take a fixed list of keys and numbers only), and `test-drop-caches` makes the
   whole System VM forget the files it does not hold. They all need root in the System VM.
 - **Evidence:** `make systemvm-sharenet-suite` (12 steps, `run/GH-160/m2-sharenet-suite.json`).
 
@@ -866,10 +866,14 @@ A container that binds `/var/run/docker.sock` gets a read-only view of Docker's 
   `v.sock_1040` in its jail, owned by the jail's user with mode `0600`, served by the shim, which connects each
   connection to the view and passes bytes. A guest whose container has no bind has no listener for that port, so a
   workload that opens a vsock socket itself reaches nothing, as before. At most 8 connections for a microVM and 64
-  for the view are open at once, 48 of them events streams at most. Containers under `vesper-runc` share one
-  remapped uid range, so the view cannot tell them apart and gives them no share each: one of them can take the
-  view's connections from the others (TD-118). `vesper-runc` asks the view only for a container that has the
-  bind, with a 2 s limit, so a busy view does not slow other creates.
+  for the view are open at once, 48 of them events streams at most. One client holds at most 16 of the 64 (the
+  next gets `503`, D-129). Containers under `vesper-runc` share one remapped uid range, so the view names a client
+  by the control group of the process that connected (`SO_PEERCRED`, then `/proc/PID/cgroup`, which a container
+  cannot change); a process outside a container, such as a microVM's relay, is a client of its own, and all
+  connections whose process had ended when the view looked share one cap. So one container cannot take the view
+  from the others; four that work together still can (TD-118). `vesper-runc` gives a container with the bind the
+  view's socket whenever that socket exists, with no probe, and writes the result of the last such create to
+  `/run/vesper/runc-docker-ro` (`vesper-containers docker-ro-view` prints it).
 - `make systemvm-docker-microvm-suite` (step `docker_socket_is_a_read_only_view`) checks on both runtimes that a
   list, `/version` and `/_ping` answer and that a create, a delete, an exec, a container's logs, an escaped path and
   an upgrade get `403`, and that the service runs as its own user with dockerd's group and no capability.

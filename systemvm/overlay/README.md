@@ -59,7 +59,7 @@ the persistent data disk survive a reboot (GH #164).
 into the microVM initramfs. Package-lock and ISO verification cover their inputs.
 `runtime.sha256` records copied bytes; the guest verifies it before execution.
 A content stamp rebuilds an old initramfs when its scripts or runtime binaries change.
-`vesper-microvm-init` holds the guest init separately from the manager script. Two command-line words serve the
+`vesper-microvm-init` holds the guest init separately from the manager script. After the data links and the DNS link it prints `VESPER-NET-READY up=<s>`, or `VESPER-NET-NOT-READY` when one failed, and the launcher of a Docker task waits for that line (TD-113, D-129); `vesper-microvm test-net-fail on|off` makes the guests of later Docker tasks report a failed link, for the suite. Two command-line words serve the
 ADR 0007 slice 5 suite: `vesper_fill_mib=N` writes N MiB of random bytes into a tmpfs of its own (`VESPER-FILL-OK
 mib=N`), so the guest dirties that much memory, and `vesper_mark=1` keeps a random token in `/run/vesper-mark` and
 prints `VESPER-MARK token=<hex> tick=<n>` every second, which a restored snapshot goes on printing.
@@ -67,7 +67,7 @@ prints `VESPER-MARK token=<hex> tick=<n>` every second, which a restored snapsho
 `launch ID --rootfs PATH --runc-smoke` runs a fixed hello-world through runc and records kernel config
 and available memory on the serial console. `--guest-exec` instead enables the private session service,
 adds vsock and runs `tini-static` with socat on port 1025.
-`vesper-guest-session` writes OCI configs verbatim, opens three socat stream relays and invokes runc. For a `RUN`
+`vesper-guest-session` writes OCI configs verbatim, opens three socat stream relays and invokes runc, with 1048576 open files and no limit of processes as under dockerd's runc (D-129). For a container's first process it sends `OOM N` before `EXIT` when the guest's kernel killed N processes for memory (`oom_kill` in `/proc/vmstat`). For a `RUN`
 session it first runs `vesper-console shares mount` (GH #160 M4): the shares listed in the config's annotation
 `io.vesper.shares` are mounted over NFS under `/newroot` (failure: `ERROR {"stage":"shares",...}`), and they are
 unmounted before `EXIT` and on abort. It then runs `vesper-console volumes` (D-120): each named volume in the

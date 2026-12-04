@@ -316,6 +316,9 @@ func (c *slotConn) Close() error {
 
 var _ io.Closer = (*slotConn)(nil)
 
+// gone is the client of every connection whose process had ended when the view looked.
+const gone = "gone"
+
 var containerID = regexp.MustCompile(`[0-9a-f]{64}`)
 
 // clientOf names the client a process is, from the text of its /proc/PID/cgroup: the container's id when the
