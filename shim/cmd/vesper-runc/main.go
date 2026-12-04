@@ -31,6 +31,8 @@ import (
 const (
 	realRunc = "/usr/bin/runc"
 	status   = "/run/vesper/runc-refresh"
+	// The last create of a container that binds dockerd's socket: whether it got the read-only view.
+	roStatus = "/run/vesper/runc-docker-ro"
 	// The share answers in well under a millisecond; this bounds a share that has stopped answering.
 	timeout = 2 * time.Second
 )
@@ -87,8 +89,8 @@ func create(args []string, preserve int) int {
 
 // swapDockerSocket gives a container that binds dockerd's socket the read-only view of Docker's API in its place
 // (D-127), by changing the bind's source in the bundle's config before runc reads it. It never fails a create: when
-// the view's service does not run or the config cannot be rewritten, the container gets dockerd's socket as before,
-// which a remapped container cannot open.
+// the view's socket is not there or the config cannot be rewritten, the container gets dockerd's socket as before,
+// which a remapped container cannot open, and roStatus says why.
 func swapDockerSocket(bundle string) {
 	if bundle == "" {
 		bundle = "."
@@ -106,14 +108,24 @@ func swapDockerSocket(bundle string) {
 	if err != nil || n == 0 {
 		return
 	}
-	// Only a container with the bind asks the view, so a view that is busy cannot slow any other create (council
-	// SEC-01).
-	if !answers(dockersock.ROSocket) {
+	note := func(line string) {
+		// One line, replaced by every create with the bind; `vesper-containers docker-ro-view` prints it.
+		tmp := fmt.Sprintf("%s.%d", roStatus, os.Getpid())
+		if os.WriteFile(tmp, []byte(line+"\n"), 0o600) == nil {
+			_ = os.Rename(tmp, roStatus)
+		}
+	}
+	// The view's socket is given whenever it is there, also while the view is busy or its worker starts again: the
+	// container's client then waits for the view, where dockerd's socket would refuse it for good (TD-118). Only a
+	// container with the bind comes this far, so no other create pays for the check.
+	if si, err := os.Stat(dockersock.ROSocket); err != nil || si.Mode()&os.ModeSocket == 0 {
+		note("SWAP none reason=no-view-socket bundle=" + filepath.Base(bundle))
 		return
 	}
 	tmp := fmt.Sprintf("%s.vesper.%d", file, os.Getpid())
 	if err := os.WriteFile(tmp, out, fi.Mode().Perm()); err != nil {
 		_ = os.Remove(tmp)
+		note("SWAP none reason=write-failed bundle=" + filepath.Base(bundle))
 		return
 	}
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
@@ -121,21 +133,10 @@ func swapDockerSocket(bundle string) {
 	}
 	if err := os.Rename(tmp, file); err != nil {
 		_ = os.Remove(tmp)
+		note("SWAP none reason=rename-failed bundle=" + filepath.Base(bundle))
+		return
 	}
-}
-
-// answers reports whether a server accepts a connection at the Unix socket path; a socket file whose server has
-// gone does not. It uses the system calls directly, so this program, which runs for every runc command, stays small.
-func answers(path string) bool {
-	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
-	if err != nil {
-		return false
-	}
-	defer syscall.Close(fd)
-	// A listener whose queue is full makes a connect wait: two seconds bound it.
-	tv := syscall.Timeval{Sec: 2}
-	_ = syscall.SetsockoptTimeval(fd, syscall.SOL_SOCKET, syscall.SO_SNDTIMEO, &tv)
-	return syscall.Connect(fd, &syscall.SockaddrUnix{Name: path}) == nil
+	note(fmt.Sprintf("SWAP binds=%d bundle=%s", n, filepath.Base(bundle)))
 }
 
 func refresh(bundle string) {

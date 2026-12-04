@@ -449,6 +449,7 @@ func (s *Service) Start(ctx context.Context, r *taskAPI.StartRequest) (*taskAPI.
 func (s *Service) watch(ctx context.Context, containerID string, t *Task) {
 	defer close(t.watchDone)
 	status, err := t.Session.Wait()
+	oom := t.Session.OOMKilled()
 	t.Session.Close()
 	if err != nil {
 		log.G(ctx).WithError(err).WithFields(log.Fields{"task": containerID, "session": t.ID, "port": t.Port}).Error("guest session failed")
@@ -492,12 +493,17 @@ func (s *Service) watch(ctx context.Context, containerID string, t *Task) {
 				}()
 			}
 		}
+		if oom && containerID == t.ID {
+			// The guest's kernel killed a process of the container for memory: dockerd sets OOMKilled from this
+			// event, as it does for a runc container whose control group had such a kill (TD-117).
+			s.publish(ctx, runtime.TaskOOMEventTopic, &eventstypes.TaskOOM{ContainerID: containerID})
+		}
 		exit := &eventstypes.TaskExit{ContainerID: containerID, ID: t.ID, Pid: uint32(t.Pid()), ExitStatus: status, ExitedAt: protobuf.ToTimestamp(at)}
 		s.publish(ctx, runtime.TaskExitEventTopic, exit)
 		if containerID == t.ID {
 			// Detached from the request, but in its containerd namespace: an event without one is refused.
 			ns, _ := namespaces.Namespace(ctx)
-			go s.republishExit(namespaces.WithNamespace(context.Background(), ns), t, exit)
+			go s.republishExit(namespaces.WithNamespace(context.Background(), ns), t, exit, oom)
 		}
 	}
 }
@@ -511,13 +517,18 @@ var (
 	ExitRepublishTimes    = 6
 )
 
-func (s *Service) republishExit(ctx context.Context, t *Task, exit *eventstypes.TaskExit) {
+func (s *Service) republishExit(ctx context.Context, t *Task, exit *eventstypes.TaskExit, oom bool) {
 	for i := 0; i < ExitRepublishTimes; i++ {
 		time.Sleep(ExitRepublishInterval)
 		if t.Phase() == PhaseDeleted {
 			return
 		}
 		log.L.WithField("task", t.ID).Info("the exit is not yet acted on; publishing it again (TD-098)")
+		if oom {
+			// The OOM event goes before each exit: dockerd that missed the first pair must not record the exit
+			// without it (council COR-03). A second OOM event only sets the same flag again.
+			s.publish(ctx, runtime.TaskOOMEventTopic, &eventstypes.TaskOOM{ContainerID: exit.ContainerID})
+		}
 		s.publish(ctx, runtime.TaskExitEventTopic, exit)
 	}
 }

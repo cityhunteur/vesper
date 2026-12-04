@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -32,7 +33,15 @@ type Session struct {
 	outputs sync.WaitGroup
 	fifos   []io.ReadWriteCloser
 	cancel  context.CancelFunc
+	// oom is set when the guest reported that its kernel killed a process for memory (TD-117).
+	oom atomic.Bool
 }
+
+// ExitAfterOOM is how long the guest has to send EXIT after its OOM line; it writes one right after the other.
+const ExitAfterOOM = 30 * time.Second
+
+// OOMKilled reports whether the guest said, before the task's exit, that its kernel killed a process for memory.
+func (s *Session) OOMKilled() bool { return s.oom.Load() }
 
 func (m *MicroVM) socket(id string) string { return shares.JailSocket(id) }
 
@@ -188,11 +197,23 @@ func (s *Session) line() (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-// Wait returns runc's foreground status; stream EOF is never interpreted as success.
+// Wait returns runc's foreground status; stream EOF is never interpreted as success. The guest of a container's
+// first process sends "OOM N" before EXIT when its kernel killed N processes for memory; OOMKilled then says so.
 func (s *Session) Wait() (uint32, error) {
 	line, err := s.line()
 	if err != nil {
 		return 137, err
+	}
+	if strings.HasPrefix(line, "OOM ") {
+		s.oom.Store(true)
+		// EXIT is the guest's next line. A guest that sends OOM and then nothing must not hold the task without an
+		// exit, so the wait for that line is bounded (council COR-02).
+		if s.control != nil {
+			_ = s.control.SetReadDeadline(time.Now().Add(ExitAfterOOM))
+		}
+		if line, err = s.line(); err != nil {
+			return 137, err
+		}
 	}
 	if !strings.HasPrefix(line, "EXIT ") {
 		return 137, fmt.Errorf("guest process: %s", line)

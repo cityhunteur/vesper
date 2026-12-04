@@ -122,7 +122,8 @@ func serve(t *testing.T, up string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = Serve(l, up) }()
+	// One test process is one client: these tests open more than MaxPerClient connections, so they name no client.
+	go func() { _ = serveWith(l, &Handler{Upstream: up}, nil) }()
 	t.Cleanup(func() { _ = l.Close() })
 	return sock
 }
@@ -274,7 +275,7 @@ func TestAQuietStreamEndsAfterItsClientIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	go func() { _ = ServeHandler(l, &Handler{Upstream: up, Grace: 300 * time.Millisecond}) }()
+	go func() { _ = serveWith(l, &Handler{Upstream: up, Grace: 300 * time.Millisecond}, nil) }()
 	c, err := net.Dial("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -395,5 +396,91 @@ func TestNoUpstream(t *testing.T) {
 	ro := serve(t, filepath.Join(shortTemp(t), "absent.sock"))
 	if status, _ := raw(t, ro, "GET /version HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n"); !strings.Contains(status, " 502 ") {
 		t.Fatalf("without dockerd: %s", status)
+	}
+}
+
+// TD-118: one client holds at most MaxPerClient connections; the next is answered 503 and another client is served.
+func TestOneClientDoesNotTakeEveryConnection(t *testing.T) {
+	up, _ := upstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
+	sock := filepath.Join(shortTemp(t), "ro.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var who atomic.Value
+	who.Store("a")
+	go func() { _ = serveWith(l, &Handler{Upstream: up}, func(net.Conn) string { return who.Load().(string) }) }()
+	t.Cleanup(func() { _ = l.Close() })
+	// Client "a" opens its share of connections and sends nothing on them.
+	var held []net.Conn
+	for i := 0; i < MaxPerClient; i++ {
+		c, err := net.Dial("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, c)
+	}
+	defer func() {
+		for _, c := range held {
+			_ = c.Close()
+		}
+	}()
+	// A request on a held connection shows that the server took them all before the next connect is judged.
+	if _, err := io.WriteString(held[MaxPerClient-1], "GET /_ping HTTP/1.1\r\nHost: d\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = held[MaxPerClient-1].SetReadDeadline(time.Now().Add(5 * time.Second))
+	if line, _ := bufio.NewReader(held[MaxPerClient-1]).ReadString('\n'); !strings.Contains(line, "200") {
+		t.Fatalf("a held connection answered %q", line)
+	}
+	if status, body := raw(t, sock, "GET /_ping HTTP/1.1\r\nHost: d\r\n\r\n"); !strings.Contains(status, "503") || !strings.Contains(body, "too many connections") {
+		t.Fatalf("over the cap: %q %q", status, body)
+	}
+	// A connection whose process has ended is refused, whatever else is open.
+	who.Store(gone)
+	if status, _ := raw(t, sock, "GET /_ping HTTP/1.1\r\nHost: d\r\n\r\n"); !strings.Contains(status, "503") {
+		t.Fatalf("an ended process: %q", status)
+	}
+	// A client over its cap that sends nothing does not stop the next one from getting its answer (REL-02).
+	who.Store("a")
+	silent, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	if status, _ := raw(t, sock, "GET /_ping HTTP/1.1\r\nHost: d\r\n\r\n"); !strings.Contains(status, "503") {
+		t.Fatalf("over the cap beside a silent client: %q", status)
+	}
+	who.Store("b")
+	if status, _ := raw(t, sock, "GET /_ping HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n"); !strings.Contains(status, "200") {
+		t.Fatalf("another client: %q", status)
+	}
+	// A closed connection gives its place back.
+	who.Store("a")
+	_ = held[0].Close()
+	ok := false
+	for i := 0; i < 50 && !ok; i++ {
+		status, _ := raw(t, sock, "GET /_ping HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n")
+		ok = strings.Contains(status, "200")
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !ok {
+		t.Fatal("a closed connection did not give its place back")
+	}
+}
+
+func TestClientOf(t *testing.T) {
+	id := strings.Repeat("ab", 32)
+	for _, c := range []struct{ cgroup, want string }{
+		{"0::/docker/" + id + "\n", id},
+		{"12:pids:/docker/" + id + "\n11:cpu:/docker/" + id + "\n", id},
+		{"0::/system.slice/docker-" + id + ".scope\n", id},
+		{"0::/\n", "pid:7"},
+		{"", "pid:7"},
+		{"0::/docker/" + id[:63] + "\n", "pid:7"},
+	} {
+		if got := clientOf(7, c.cgroup); got != c.want {
+			t.Errorf("clientOf(%q) = %q, want %q", c.cgroup, got, c.want)
+		}
 	}
 }

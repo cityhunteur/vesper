@@ -30,7 +30,7 @@ The Go module pins containerd 2.1.5 and builds static Linux arm64 binaries with 
   dockerd's socket (ADR 0010, D-127). `dockerro.Allowed(method, path)` is the whole list of requests that pass;
   `Handler` builds a new request for dockerd from a checked path and answers every other one with `403`; `Serve`
   caps the connections at 64. The command makes `/run/vesper/docker-ro.sock` as root and then runs as a user of its own (uid 10040) with
-  dockerd's group only, as a holder of the socket and a worker that serves it; at most 48 of the 64 connections are events streams. `internal/dockersock` names the sockets and the vsock port (1040) and has `IsDockerd(src)`;
+  dockerd's group only, as a holder of the socket and a worker that serves it; at most 48 of the 64 connections are events streams and at most 16 belong to one client (`peer_linux.go` names the client by its control group). `internal/dockersock` names the sockets and the vsock port (1040) and has `IsDockerd(src)`;
   `internal/dockersock/relay.Listen` is the shim's byte relay from a microVM's jail (`v.sock_1040`) to the view.
   `runcwrap.SwapDockerSocket` changes the mount's source for `vesper-runc`. Cross-built by
   `scripts/systemvm/build-shim.sh`, installed as `/usr/bin/vesper-docker-ro`.

@@ -180,10 +180,20 @@ line begins `vesper-unfs test:`): warnings of a start that goes on (a source ser
 watcher not started) and the watcher's lines while the server runs. They do not fail a launch (TD-082). A server that neither listens nor writes a fatal line
 fails the launch after 10 s.
 
+A Docker task with a network starts only when its guest has set up every link (TD-113, D-129): the guest prints
+`VESPER-NET-READY` after the last data link and the DNS link, or `VESPER-NET-NOT-READY` when an address, a route, an
+MTU or the resolver's link failed, and `vesper-microvm launch` waits for the first and fails on the second, with
+the failed link's line in the error `docker run` shows. The wait is 30 to 40 ms that the guest spent before its
+workload could start in any case: 30 starts with it and 30 without had the same p50 (1513 and 1510 ms).
+
 A task that dies of memory exits 137 in five cases that look the same to its client: the workload's cgroup in the
 guest killed its first process; the System VM killed Firecracker at the microVM's ceiling; the guests together
 reached the shared cap and the kernel chose this one; the whole System VM ran out of memory and the kernel chose
-this one; someone sent `SIGKILL`. No OOM event is published. For the second to fourth cases `vesper-microvm cleanup`
+this one; someone sent `SIGKILL`. For the first case, and for every kill for memory by the guest's own kernel, the
+guest sends `OOM` before `EXIT` on the task's session and the shim publishes containerd's OOM event, so
+`docker inspect` shows `OOMKilled=true` as it does for a runc container (D-129; MySQL 9 needs about 480 MiB and
+fails so in the default 494 MiB guest of a 2 GiB System VM: give it `--memory 512m` or a larger System VM). For
+the other cases no OOM event is published. For the second to fourth cases `vesper-microvm cleanup`
 writes a `VESPER-MICROVM-OOM` line to the System VM's log and to the microVM's console log before it removes the
 cgroup. The line says which case it was: the microVM's own OOM count names its ceiling; otherwise a rise in the
 parent's OOM count since the launch names the shared cap, with `-m` as the way to reserve memory; otherwise it names

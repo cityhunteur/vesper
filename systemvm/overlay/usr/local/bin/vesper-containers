@@ -208,7 +208,8 @@ case "${1:-}" in
     echo "DNS $v gateway=$(ip -4 route show default 2>/dev/null | awk '$1=="default"{print $3; exit}') route6=$r6" ;;
   docker-ro-view)   # the read-only view of Docker's API (D-127): its socket and whom the service runs as
     p=$(pidof vesper-docker-ro | awk '{print $1}')
-    [ -n "$p" ] || { echo "DOCKERRO down"; exit 0; }
-    echo "DOCKERRO up socket=$(stat -c '%a:%F' /run/vesper/docker-ro.sock 2>/dev/null | tr ' ' '-') uid=$(awk '/^Uid:/{print $3}' "/proc/$p/status") gid=$(awk '/^Gid:/{print $3}' "/proc/$p/status") groups=$(awk '/^Groups:/{$1=""; gsub(/^ +| +$/,""); gsub(/ /,","); print}' "/proc/$p/status") dockerd_gid=$(stat -c %g /var/run/docker.sock 2>/dev/null) caps=$(awk '/^CapEff:/{print $2}' "/proc/$p/status")" ;;
+    [ -n "$p" ] || { echo "DOCKERRO down"; cat /run/vesper/runc-docker-ro 2>/dev/null; exit 0; }
+    echo "DOCKERRO up socket=$(stat -c '%a:%F' /run/vesper/docker-ro.sock 2>/dev/null | tr ' ' '-') uid=$(awk '/^Uid:/{print $3}' "/proc/$p/status") gid=$(awk '/^Gid:/{print $3}' "/proc/$p/status") groups=$(awk '/^Groups:/{$1=""; gsub(/^ +| +$/,""); gsub(/ /,","); print}' "/proc/$p/status") dockerd_gid=$(stat -c %g /var/run/docker.sock 2>/dev/null) caps=$(awk '/^CapEff:/{print $2}' "/proc/$p/status")"
+    cat /run/vesper/runc-docker-ro 2>/dev/null || true ;;
   *) echo "ERR usage: vesper-containers prepare|status|dns-view|docker-ro-view|test-authz stop|start|test-legacy plant|check"; exit 2 ;;
 esac

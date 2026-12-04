@@ -253,7 +253,7 @@ open it. The owner decided on 2026-12-04 (D-127) that such a container gets a re
   started again if it ends: a container under `vesper-runc` has the socket's file bound, and a new socket under the
   same name would be a file it cannot see. If the service itself is restarted, such a container must be restarted
   to get the view back; a `vesper` container need not be. That group opens dockerd's socket, so the filter is the boundary, as the plugin is for the Mac's
-  clients. dockerd still puts each passed request to the plugin. At most 64 connections are served at once, of which at most 48 are events streams (the next gets `503`); a reply
+  clients. dockerd still puts each passed request to the plugin. At most 64 connections are served at once, of which at most 48 are events streams (the next gets `503`), and at most 16 for one client (a container's control group, or a microVM's relay; D-129); a reply
   that is not a stream must be taken within 60 s. The service does not start when dockerd's socket belongs to
   group 0, and it never follows a redirect from dockerd.
 - **How a container gets it.** The plugin allows a bind whose source is `/var/run/docker.sock` or

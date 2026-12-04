@@ -42,10 +42,21 @@ func TestExitIsRepublishedUntilDelete(t *testing.T) {
 
 	stale := newTask("a", t.TempDir())
 	stale.MarkExited(7, time.Now())
-	s.republishExit(context.Background(), stale, exit)
+	s.republishExit(context.Background(), stale, exit, false)
 	if got := pub.count("/tasks/exit"); got != 3 {
 		t.Errorf("an undeleted task's exit was published %d more times, want 3", got)
 	}
+	if got := pub.count("/tasks/oom"); got != 0 {
+		t.Errorf("a task without a kill for memory published %d OOM events", got)
+	}
+	// D-129: a task whose guest reported a kill for memory gets its OOM event with each exit.
+	s.republishExit(context.Background(), stale, exit, true)
+	if got := pub.count("/tasks/oom"); got != 3 {
+		t.Errorf("the OOM event was published %d times with the exits, want 3", got)
+	}
+	pub.mu.Lock()
+	pub.n["/tasks/exit"] = 3
+	pub.mu.Unlock()
 
 	deleted := newTask("b", t.TempDir())
 	deleted.MarkExited(0, time.Now())
@@ -53,7 +64,7 @@ func TestExitIsRepublishedUntilDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := pub.count("/tasks/exit")
-	s.republishExit(context.Background(), deleted, exit)
+	s.republishExit(context.Background(), deleted, exit, true)
 	if got := pub.count("/tasks/exit") - before; got != 0 {
 		t.Errorf("a deleted task's exit was published %d more times", got)
 	}

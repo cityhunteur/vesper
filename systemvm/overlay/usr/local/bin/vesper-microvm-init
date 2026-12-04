@@ -64,12 +64,14 @@ if [ -n "$sharenet" ]; then
 fi
 # net_up DEV ADDR/PREFIX[,GATEWAY] [MTU]: one data link. With a gateway it is the default route and the guest's own
 # resolver; without one the link reaches only its subnet (council COR-7).
+# A link that could not be set up is counted in netfail, and the launcher fails the start (TD-113).
+netfail=0
 net_up() {
-  [ -n "$3" ] && ip link set dev "$1" mtu "$3"
+  if [ -n "$3" ] && ! ip link set dev "$1" mtu "$3"; then netfail=1; echo "VESPER-NET-FAILED $1 mtu $3"; fi
   case "$2" in
     *,*) ip link set dev "$1" up && ip addr add "${2%,*}" dev "$1" && ip route add default via "${2#*,}" \
-           && mkdir -p /etc && echo "nameserver ${2#*,}" > /etc/resolv.conf && echo "VESPER-NET-OK ${2}" || echo "VESPER-NET-FAILED $1" ;;
-    *) ip link set dev "$1" up && ip addr add "$2" dev "$1" && echo "VESPER-NET-OK ${2}" || echo "VESPER-NET-FAILED $1" ;;
+           && mkdir -p /etc && echo "nameserver ${2#*,}" > /etc/resolv.conf && echo "VESPER-NET-OK ${2}" || { netfail=1; echo "VESPER-NET-FAILED $1"; } ;;
+    *) ip link set dev "$1" up && ip addr add "$2" dev "$1" && echo "VESPER-NET-OK ${2}" || { netfail=1; echo "VESPER-NET-FAILED $1"; } ;;
   esac
   # Peers that knew another MAC for this address learn the guest's at once (council COR-5).
   arping -U -c 1 -I "$1" "${2%%/*}" >/dev/null 2>&1 &
@@ -95,7 +97,7 @@ dnsdev=$(/bin/busybox sed -n 's/.*vesper_dns_dev=\(eth[0-9]\).*/\1/p' /proc/cmdl
 if [ -n "$dns" ] && [ -n "$net" ]; then
   for i in $(seq 1 40); do [ -e "/sys/class/net/$dnsdev" ] && break; sleep 0.05; done
   if [ "$(cat "/sys/class/net/$dnsdev/address" 2>/dev/null)" != 06:00:a9:fe:4e:02 ]; then
-    echo "VESPER-DNS-FAILED $dnsdev is not the DNS link"
+    netfail=1; echo "VESPER-DNS-FAILED $dnsdev is not the DNS link"
   elif ip link set dev "$dnsdev" up && ip addr add "$dns" dev "$dnsdev" && ip addr add 127.0.0.11/32 dev lo; then
     # -t 5: an answer may take longer than socat's default half-close wait of 0.5 s (council COR-3).
     digest_ok
@@ -103,8 +105,15 @@ if [ -n "$dns" ] && [ -n "$net" ]; then
     socat TCP4-LISTEN:53,bind=127.0.0.11,fork,reuseaddr TCP4:169.254.78.1:53 </dev/null >/dev/null 2>&1 &
     echo "VESPER-DNS-OK ${dns}"
   else
-    echo "VESPER-DNS-FAILED"
+    netfail=1; echo "VESPER-DNS-FAILED"
   fi
+fi
+# vesper_net_fail=1 is the launcher's test of that failure (test-net-fail).
+[ -n "$net" ] && /bin/busybox grep -q ' vesper_net_fail=1' /proc/cmdline && { netfail=1; echo "VESPER-NET-FAILED test"; }
+# One line after every data link and the DNS link: the launcher of a Docker task waits for it, so a container does
+# not start with a missing address, route, MTU or resolver (TD-113).
+if [ -n "$net" ]; then
+  if [ "$netfail" = 0 ]; then echo "VESPER-NET-READY up=$(cut -d" " -f1 /proc/uptime)"; else echo "VESPER-NET-NOT-READY"; fi
 fi
 if [ -n "$net" ] || [ -n "$sharenet" ]; then
   # vesper_probe_delay=N waits first, so a test can start its listeners after the launch returns.

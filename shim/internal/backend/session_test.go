@@ -71,6 +71,22 @@ func TestSessionExit(t *testing.T) {
 			t.Errorf("%q: code=%d err=%v", tc.reply, got, err)
 		}
 	}
+	// TD-117: the guest says before EXIT that its kernel killed a process for memory.
+	for _, tc := range []struct {
+		reply string
+		code  uint32
+		oom   bool
+		bad   bool
+	}{
+		{"OOM 1\nEXIT 1\n", 1, true, false}, {"OOM 3\nEXIT 137\n", 137, true, false}, {"EXIT 137\n", 137, false, false},
+		{"OOM 1\n", 137, true, true}, {"OOM 1\nOOM 2\nEXIT 0\n", 137, true, true},
+	} {
+		s := &Session{reader: bufio.NewReader(strings.NewReader(tc.reply))}
+		got, err := s.Wait()
+		if got != tc.code || (err != nil) != tc.bad || s.OOMKilled() != tc.oom {
+			t.Errorf("%q: code=%d err=%v oom=%v", tc.reply, got, err, s.OOMKilled())
+		}
+	}
 }
 
 func TestCloseUnblocksOutputFIFO(t *testing.T) {
