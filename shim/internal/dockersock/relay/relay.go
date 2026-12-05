@@ -45,6 +45,11 @@ func Answers(path string) bool {
 	return true
 }
 
+// upstreamCloseGrace is how long a relayed connection waits for the guest client to close its sending side after
+// the upstream vesper-docker-ro worker closes, before tearing down the connection so dead workers never pin the
+// per-microVM connection cap (TD-118 / REL-03).
+var upstreamCloseGrace = time.Second
+
 type relay struct {
 	l      net.Listener
 	mu     sync.Mutex
@@ -98,19 +103,40 @@ func (r *relay) serve(upstream string) {
 				return
 			}
 			defer r.forget(u)
-			done := make(chan struct{}, 2)
-			pass := func(dst, src net.Conn) {
-				_, _ = io.Copy(dst, src)
-				// The reader of dst sees the end, and the other direction can still finish.
-				if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+			upDone := make(chan struct{}, 1)
+			clientDone := make(chan struct{}, 1)
+			go func() {
+				_, _ = io.Copy(c, u)
+				// The guest sees the upstream end at once.
+				if cw, ok := c.(interface{ CloseWrite() error }); ok {
 					_ = cw.CloseWrite()
 				}
-				done <- struct{}{}
+				upDone <- struct{}{}
+			}()
+			go func() {
+				_, _ = io.Copy(u, c)
+				// The upstream sees the client end, and any final response can still finish.
+				if cw, ok := u.(interface{ CloseWrite() error }); ok {
+					_ = cw.CloseWrite()
+				}
+				clientDone <- struct{}{}
+			}()
+			select {
+			case <-clientDone:
+				<-upDone
+			case <-upDone:
+				// Upstream ended: no further response bytes can arrive. Give a polite guest client a brief
+				// window to close, then tear down so stuck clients cannot hold slots after a worker restart.
+				t := time.NewTimer(upstreamCloseGrace)
+				select {
+				case <-clientDone:
+					t.Stop()
+				case <-t.C:
+					_ = c.Close()
+					_ = u.Close()
+					<-clientDone
+				}
 			}
-			go pass(u, c)
-			go pass(c, u)
-			<-done
-			<-done
 		}()
 	}
 }
