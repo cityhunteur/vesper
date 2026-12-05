@@ -849,8 +849,8 @@ ctrns_data_link() {
       tc filter add dev "$DEV" parent ffff: "$@" action skbmod set dmac "$MAC" pipe action mirred egress redirect dev "$TAP" 2>/dev/null \
         || tc filter add dev "$DEV" parent ffff: "$@" action pedit ex munge eth dst set "$MAC" pipe action mirred egress redirect dev "$TAP"
     }
-    tomac prio 1 protocol ip flower dst_ip "$IP"
-    tomac prio 2 protocol arp flower arp_tip "$IP"
+    tomac prio 4 protocol ip flower dst_ip "$IP"
+    tomac prio 5 protocol arp flower arp_tip "$IP"
     tc filter add dev "$DEV" parent ffff: prio 9 matchall action mirred egress redirect dev "$TAP"
     tc qdisc add dev "$TAP" ingress
     tc filter add dev "$TAP" parent ffff: prio 1 protocol ip flower src_mac "$MAC" src_ip "$IP" action mirred egress redirect dev "$DEV"
@@ -894,19 +894,39 @@ ctrns_dns_link() {
     cl_why=$(vnetns_tap "$cl_f" "$JUSER" vn0) || { echo "DNS link: $cl_why"; return 1; }
     nsenter --net="$cl_f" sh -c '
       set -e
+      # TD-105: isolate dockerd embedded DNS outbound queries to ports 61000-61999 (outside the guest default
+      # 32768-60999 range) and keep port-53 replies + netns ARP replies out of the ethK->vdK redirect.
+      echo "61000 61999" > /proc/sys/net/ipv4/ip_local_port_range
+      for d in eth0 eth1 eth2 eth3; do
+        ip link show dev "$d" >/dev/null 2>&1 || continue
+        ip4=$(ip -o -4 addr show dev "$d" | awk "{print \$4}" | head -1)
+        ip4=${ip4%/*}
+        emac=$(ip -o link show dev "$d" | sed -n "s/.* link\/ether \([0-9a-f:]*\).*/\1/p")
+        [ -n "$ip4" ] && [ -n "$emac" ] || continue
+        for proto in udp tcp; do
+          p=1; [ "$proto" = tcp ] && p=2
+          tc filter add dev "$d" parent ffff: prio "$p" protocol ip flower dst_ip "$ip4" ip_proto "$proto" src_port 53 dst_port 61000-61999 action skbmod set dmac "$emac" pipe action ok 2>/dev/null \
+            || tc filter add dev "$d" parent ffff: prio "$p" protocol ip flower dst_ip "$ip4" ip_proto "$proto" src_port 53 dst_port 61000-61999 action pedit ex munge eth dst set "$emac" pipe action ok
+        done
+        tc filter add dev "$d" parent ffff: prio 3 protocol arp flower arp_tip "$ip4" arp_op reply dst_mac "$emac" action ok
+      done
       ip addr add 169.254.78.1/30 dev vn0
       echo 1 > /proc/sys/net/ipv4/conf/vn0/route_localnet
       # Own chains, flushed when the links go down (council COR-4); every rule names the guest (SEC-3); TCP has a
       # connection cap (SEC-2).
       iptables -w -t nat -N VESPER_DNS 2>/dev/null || iptables -w -t nat -F VESPER_DNS
       iptables -w -N VESPER_DNS_IN 2>/dev/null || iptables -w -F VESPER_DNS_IN
+      iptables -w -N VESPER_DNS_REPLY 2>/dev/null || iptables -w -F VESPER_DNS_REPLY
       iptables -w -t nat -C PREROUTING -i vn0 -j VESPER_DNS 2>/dev/null || iptables -w -t nat -A PREROUTING -i vn0 -j VESPER_DNS
       iptables -w -C INPUT -i vn0 -j VESPER_DNS_IN 2>/dev/null || iptables -w -A INPUT -i vn0 -j VESPER_DNS_IN
+      iptables -w -C INPUT -i eth+ -j VESPER_DNS_REPLY 2>/dev/null || iptables -w -A INPUT -i eth+ -j VESPER_DNS_REPLY
       iptables -w -t nat -A VESPER_DNS -s 169.254.78.2 -d 169.254.78.1 -p udp --dport 53 -j DNAT --to-destination "127.0.0.11:$1"
       iptables -w -t nat -A VESPER_DNS -s 169.254.78.2 -d 169.254.78.1 -p tcp --dport 53 -j DNAT --to-destination "127.0.0.11:$2"
       iptables -w -A VESPER_DNS_IN -s 169.254.78.2 -p tcp --syn -m conntrack --ctstate DNAT -m connlimit --connlimit-above 16 -j DROP
       iptables -w -A VESPER_DNS_IN -s 169.254.78.2 -p udp -m conntrack --ctstate DNAT --ctorigdst 169.254.78.1 --ctorigdstport 53 -j ACCEPT
-      iptables -w -A VESPER_DNS_IN -s 169.254.78.2 -p tcp -m conntrack --ctstate DNAT --ctorigdst 169.254.78.1 --ctorigdstport 53 -j ACCEPT' \
+      iptables -w -A VESPER_DNS_IN -s 169.254.78.2 -p tcp -m conntrack --ctstate DNAT --ctorigdst 169.254.78.1 --ctorigdstport 53 -j ACCEPT
+      iptables -w -A VESPER_DNS_REPLY -p udp --sport 53 --dport 61000:61999 -m conntrack --ctstate ESTABLISHED -j ACCEPT
+      iptables -w -A VESPER_DNS_REPLY -p tcp --sport 53 --dport 61000:61999 -m conntrack --ctstate ESTABLISHED -j ACCEPT' \
       sh "$cl_udp" "$cl_tcp" 2>&1 || { echo "DNS link: rules failed"; return 1; }
     cl_rl='{"bandwidth":{"size":1048576,"refill_time":1000},"ops":{"size":200,"refill_time":1000}}'
     cl_nics="$cl_nics,{\"iface_id\":\"eth$2\",\"host_dev_name\":\"vn0\",\"guest_mac\":\"06:00:a9:fe:4e:02\",\"rx_rate_limiter\":$cl_rl,\"tx_rate_limiter\":$cl_rl}"
@@ -915,7 +935,7 @@ ctrns_dns_link() {
   fi
   return 0
 }
-ctrns_links_down() { [ -e "$CTRNS/$1" ] && nsenter --net="$CTRNS/$1" sh -c 'for k in 0 1 2 3; do tc qdisc del dev eth$k ingress 2>/dev/null; ip link del vd$k 2>/dev/null; done; ip link del vn0 2>/dev/null; ip link del vs0 2>/dev/null; ip link del vh1 2>/dev/null; iptables -w -t nat -F VESPER_DNS 2>/dev/null; iptables -w -F VESPER_DNS_IN 2>/dev/null' ; return 0; }
+ctrns_links_down() { [ -e "$CTRNS/$1" ] && nsenter --net="$CTRNS/$1" sh -c 'for k in 0 1 2 3; do tc qdisc del dev eth$k ingress 2>/dev/null; ip link del vd$k 2>/dev/null; done; ip link del vn0 2>/dev/null; ip link del vs0 2>/dev/null; ip link del vh1 2>/dev/null; iptables -w -t nat -F VESPER_DNS 2>/dev/null; iptables -w -F VESPER_DNS_IN 2>/dev/null; iptables -w -F VESPER_DNS_REPLY 2>/dev/null' ; return 0; }
 
 # ctrns-up ID HOLDER: make the bound namespace default-deny before dockerd wires it (ADR 0011 §2).
 ctrns_up() {

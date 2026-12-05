@@ -611,50 +611,71 @@ ADDR=$(ip -o -4 addr show dev eth0 | awk '{print $4}')
 [ -z "$(ip -o -6 addr show dev eth0 scope global 2>/dev/null)" ] || { echo "ERR IPv6 networks are refused for the vesper runtime (ADR 0011)"; exit 1; }
 MTU=$(ip -o link show dev eth0 | sed -n 's/.* mtu \([0-9]*\).*/\1/p')
 case "$MTU" in ""|*[!0-9]*) echo "ERR eth0 has no MTU"; exit 1 ;; esac
+ETH_MAC=$(ip -o link show dev eth0 | sed -n 's/.* link\/ether \([0-9a-f:]*\).*/\1/p')
 GW=$(ip route | awk '/^default/ {for (i=1;i<NF;i++) { if ($i=="via") g=$(i+1); if ($i=="dev") d=$(i+1) }; if (d=="eth0") { print g; exit } }')
 IP=${ADDR%/*}
-ip link set dev vd0 mtu "$MTU" up
-tc -batch - <<TC || {
-qdisc add dev eth0 ingress
-filter add dev eth0 parent ffff: prio 1 protocol ip flower dst_ip $IP action skbmod set dmac $MAC pipe action mirred egress redirect dev vd0
-filter add dev eth0 parent ffff: prio 2 protocol arp flower arp_tip $IP action skbmod set dmac $MAC pipe action mirred egress redirect dev vd0
-filter add dev eth0 parent ffff: prio 9 matchall action mirred egress redirect dev vd0
-qdisc add dev vd0 ingress
-filter add dev vd0 parent ffff: prio 1 protocol ip flower src_mac $MAC src_ip $IP action mirred egress redirect dev eth0
-filter add dev vd0 parent ffff: prio 2 protocol arp flower src_mac $MAC arp_sip $IP arp_sha $MAC action mirred egress redirect dev eth0
-filter add dev vd0 parent ffff: prio 9 matchall action drop
-TC
-  tc qdisc del dev eth0 ingress 2>/dev/null || true
-  tc qdisc del dev vd0 ingress 2>/dev/null || true
-  tc -batch - <<TC2
-qdisc add dev eth0 ingress
-filter add dev eth0 parent ffff: prio 1 protocol ip flower dst_ip $IP action pedit ex munge eth dst set $MAC pipe action mirred egress redirect dev vd0
-filter add dev eth0 parent ffff: prio 2 protocol arp flower arp_tip $IP action pedit ex munge eth dst set $MAC pipe action mirred egress redirect dev vd0
-filter add dev eth0 parent ffff: prio 9 matchall action mirred egress redirect dev vd0
-qdisc add dev vd0 ingress
-filter add dev vd0 parent ffff: prio 1 protocol ip flower src_mac $MAC src_ip $IP action mirred egress redirect dev eth0
-filter add dev vd0 parent ffff: prio 2 protocol arp flower src_mac $MAC arp_sip $IP arp_sha $MAC action mirred egress redirect dev eth0
-filter add dev vd0 parent ffff: prio 9 matchall action drop
-TC2
-}
 DNS=""
 RULES=$(iptables -w -t nat -S DOCKER_OUTPUT 2>/dev/null) && CHAIN=0 || CHAIN=1
 UDP=$(printf "%s\n" "$RULES" | sed -n '/-p udp/s/.*--to-destination 127\.0\.0\.11:\([0-9]*\).*/\1/p' | head -1)
 TCP=$(printf "%s\n" "$RULES" | sed -n '/-p tcp/s/.*--to-destination 127\.0\.0\.11:\([0-9]*\).*/\1/p' | head -1)
 if [ "$CHAIN" = 0 ]; then
   case "$UDP:$TCP" in *[!0-9:]*|:|*:|:*) echo "ERR DNS link: dockerd DOCKER_OUTPUT names no resolver ports"; exit 1 ;; esac
+  # TD-105: isolate dockerd embedded DNS outbound queries to ports 61000-61999 (outside the guest's
+  # default 32768-60999 range) so replies to explicit --dns servers reach the netns resolver without
+  # intercepting the guest's own DNS traffic.
+  echo "61000 61999" > /proc/sys/net/ipv4/ip_local_port_range
+fi
+ip link set dev vd0 mtu "$MTU" up
+install_tc() {
+  MODE=$1
+  {
+    echo "qdisc add dev eth0 ingress"
+    if [ "$CHAIN" = 0 ] && [ -n "$ETH_MAC" ]; then
+      if [ "$MODE" = skbmod ]; then
+        echo "filter add dev eth0 parent ffff: prio 1 protocol ip flower dst_ip $IP ip_proto udp src_port 53 dst_port 61000-61999 action skbmod set dmac $ETH_MAC pipe action ok"
+        echo "filter add dev eth0 parent ffff: prio 2 protocol ip flower dst_ip $IP ip_proto tcp src_port 53 dst_port 61000-61999 action skbmod set dmac $ETH_MAC pipe action ok"
+      else
+        echo "filter add dev eth0 parent ffff: prio 1 protocol ip flower dst_ip $IP ip_proto udp src_port 53 dst_port 61000-61999 action pedit ex munge eth dst set $ETH_MAC pipe action ok"
+        echo "filter add dev eth0 parent ffff: prio 2 protocol ip flower dst_ip $IP ip_proto tcp src_port 53 dst_port 61000-61999 action pedit ex munge eth dst set $ETH_MAC pipe action ok"
+      fi
+      echo "filter add dev eth0 parent ffff: prio 3 protocol arp flower arp_tip $IP arp_op reply dst_mac $ETH_MAC action ok"
+    fi
+    if [ "$MODE" = skbmod ]; then
+      echo "filter add dev eth0 parent ffff: prio 4 protocol ip flower dst_ip $IP action skbmod set dmac $MAC pipe action mirred egress redirect dev vd0"
+      echo "filter add dev eth0 parent ffff: prio 5 protocol arp flower arp_tip $IP action skbmod set dmac $MAC pipe action mirred egress redirect dev vd0"
+    else
+      echo "filter add dev eth0 parent ffff: prio 4 protocol ip flower dst_ip $IP action pedit ex munge eth dst set $MAC pipe action mirred egress redirect dev vd0"
+      echo "filter add dev eth0 parent ffff: prio 5 protocol arp flower arp_tip $IP action pedit ex munge eth dst set $MAC pipe action mirred egress redirect dev vd0"
+    fi
+    echo "filter add dev eth0 parent ffff: prio 9 matchall action mirred egress redirect dev vd0"
+    echo "qdisc add dev vd0 ingress"
+    echo "filter add dev vd0 parent ffff: prio 1 protocol ip flower src_mac $MAC src_ip $IP action mirred egress redirect dev eth0"
+    echo "filter add dev vd0 parent ffff: prio 2 protocol arp flower src_mac $MAC arp_sip $IP arp_sha $MAC action mirred egress redirect dev eth0"
+    echo "filter add dev vd0 parent ffff: prio 9 matchall action drop"
+  } | tc -batch -
+}
+install_tc skbmod 2>/dev/null || {
+  tc qdisc del dev eth0 ingress 2>/dev/null || true
+  tc qdisc del dev vd0 ingress 2>/dev/null || true
+  install_tc pedit
+}
+if [ "$CHAIN" = 0 ]; then
   ip addr add 169.254.78.1/30 dev vn0
   ip link set dev vn0 up
   echo 1 > /proc/sys/net/ipv4/conf/vn0/route_localnet
   iptables -w -t nat -N VESPER_DNS 2>/dev/null || iptables -w -t nat -F VESPER_DNS
   iptables -w -N VESPER_DNS_IN 2>/dev/null || iptables -w -F VESPER_DNS_IN
+  iptables -w -N VESPER_DNS_REPLY 2>/dev/null || iptables -w -F VESPER_DNS_REPLY
   iptables -w -t nat -C PREROUTING -i vn0 -j VESPER_DNS 2>/dev/null || iptables -w -t nat -A PREROUTING -i vn0 -j VESPER_DNS
   iptables -w -C INPUT -i vn0 -j VESPER_DNS_IN 2>/dev/null || iptables -w -A INPUT -i vn0 -j VESPER_DNS_IN
+  iptables -w -C INPUT -i eth+ -j VESPER_DNS_REPLY 2>/dev/null || iptables -w -A INPUT -i eth+ -j VESPER_DNS_REPLY
   iptables -w -t nat -A VESPER_DNS -s 169.254.78.2 -d 169.254.78.1 -p udp --dport 53 -j DNAT --to-destination "127.0.0.11:$UDP"
   iptables -w -t nat -A VESPER_DNS -s 169.254.78.2 -d 169.254.78.1 -p tcp --dport 53 -j DNAT --to-destination "127.0.0.11:$TCP"
   iptables -w -A VESPER_DNS_IN -s 169.254.78.2 -p tcp --syn -m conntrack --ctstate DNAT -m connlimit --connlimit-above 16 -j DROP
   iptables -w -A VESPER_DNS_IN -s 169.254.78.2 -p udp -m conntrack --ctstate DNAT --ctorigdst 169.254.78.1 --ctorigdstport 53 -j ACCEPT
   iptables -w -A VESPER_DNS_IN -s 169.254.78.2 -p tcp -m conntrack --ctstate DNAT --ctorigdst 169.254.78.1 --ctorigdstport 53 -j ACCEPT
+  iptables -w -A VESPER_DNS_REPLY -p udp --sport 53 --dport 61000:61999 -m conntrack --ctstate ESTABLISHED -j ACCEPT
+  iptables -w -A VESPER_DNS_REPLY -p tcp --sport 53 --dport 61000:61999 -m conntrack --ctstate ESTABLISHED -j ACCEPT
   DNS="169.254.78.2/30"
 else
   ip link set dev vn0 down 2>/dev/null || true
