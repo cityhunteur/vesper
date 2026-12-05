@@ -31,9 +31,11 @@ const (
 	StateDir = "/var/lib/vesper/state"
 	// DriveDir holds one drive per Docker container, kept across its starts and swept when the container is gone.
 	DriveDir = StateDir + "/microvm/drives"
-	// DriveAllowanceKiB is the writable room each drive gets beyond its image (sparse; a recorded residual).
+	// DriveAllowanceKiB is the writable room each drive gets beyond its image (sparse; thin-admitted via a shared growth pool, TD-115).
 	DriveAllowanceKiB = 4 << 20
-	maxDockerFile     = 64 << 10
+	// DriveGrowthPoolBytes caps the shared sparse growth reservation across all container drives on the data disk (TD-115).
+	DriveGrowthPoolBytes = DriveAllowanceKiB * 1024
+	maxDockerFile        = 64 << 10
 	// VolumeAllowanceKiB is the room a named volume's image gets beyond what dockerd copied into the volume when
 	// the image is made (sparse and not reserved; the size is fixed from then on, D-120).
 	VolumeAllowanceKiB = 8 << 20
@@ -162,8 +164,8 @@ func (m *MicroVM) PrepareDocker(ctx context.Context, id, root string, uids, gids
 		return "", false, diagnose("take the drive admission lock", err, "")
 	}
 	if cacheEligible {
-		if cachePath, cachedSizeKiB, hit := lookupDriveCache(cacheKey); hit {
-			if err := admitSwept(ctx, cachedSizeKiB); err != nil {
+		if cachePath, cachedAllocKiB, hit := lookupDriveCache(cacheKey); hit {
+			if err := admitSwept(ctx, cachedAllocKiB, DriveGrowthPoolBytes); err != nil {
 				return "", false, err
 			}
 			tmp, cerr := cloneFromDriveCache(cachePath)
@@ -181,8 +183,9 @@ func (m *MicroVM) PrepareDocker(ctx context.Context, id, root string, uids, gids
 	if err != nil {
 		return "", false, diagnose("size the rootfs", err, "")
 	}
-	size := used + used/5 + 4096 + DriveAllowanceKiB
-	if err := admitSwept(ctx, size); err != nil {
+	seed := used + used/5 + 4096
+	size := seed + DriveAllowanceKiB
+	if err := admitSwept(ctx, seed, DriveGrowthPoolBytes); err != nil {
 		return "", false, err
 	}
 	tmp, err := buildExt4(ctx, root, "vesper-task", "root_owner=0:0", false, size, uids, gids)
@@ -345,7 +348,7 @@ func (m *MicroVM) PrepareVolume(ctx context.Context, name, source string, uids, 
 	// data disk is then an I/O error in the guest, as it is a write error for a container of another runtime.
 	seed := used + used/5 + 4096
 	size := seed + VolumeAllowanceKiB
-	if err := admitSwept(ctx, seed); err != nil {
+	if err := admitSwept(ctx, seed, 0); err != nil {
 		return "", err
 	}
 	// The image's root directory is the volume's: the owner and mode dockerd gave the data directory (those of the
@@ -424,8 +427,8 @@ func mustVolumeDir(name string) string {
 // admitSwept is admitDrive, tried again after a sweep when it refuses: the drive of a removed container stays until
 // the reaper's next pass, and counted, it refused the containers of a stack started just after another was removed
 // (measured with the Compose corpus on 2026-12-03, D-120).
-func admitSwept(ctx context.Context, sizeKiB int64) error {
-	err := admitDrive(sizeKiB)
+func admitSwept(ctx context.Context, needKiB, extraRoomBytes int64) error {
+	err := admitDrive(needKiB, extraRoomBytes)
 	if err == nil {
 		return nil
 	}
@@ -433,18 +436,20 @@ func admitSwept(ctx context.Context, sizeKiB int64) error {
 		log.G(ctx).WithError(e).Warnf("drives-sweep before a second admission: %s", strings.TrimSpace(string(out)))
 		return err
 	}
-	return admitDrive(sizeKiB)
+	return admitDrive(needKiB, extraRoomBytes)
 }
 
-// admitDrive refuses a drive that would leave less than the reserve free on the data disk (the System VM's memory
-// size, as vesperd's store does), counting the room the existing sparse drives may still take (ADR 0011 §5).
-func admitDrive(sizeKiB int64) error {
+// admitDrive refuses a drive that would leave less than the reserve plus a bounded shared growth pool free on the
+// data disk (TD-115). Container drives are thin-admitted like named volumes (D-120): each drive's real allocated
+// blocks already reduce Statfs free space, and the unallocated sparse tails across all container drives share a
+// single growth pool capped at DriveGrowthPoolBytes (4 GiB) rather than reserving 4 GiB per container.
+func admitDrive(needKiB, extraRoomBytes int64) error {
 	var st unix.Statfs_t
 	if err := unix.Statfs(StateDir, &st); err != nil {
 		return diagnose("check the data disk's free space", err, "")
 	}
 	free := int64(st.Bavail) * int64(st.Bsize)
-	var owed int64
+	var existingRoom int64
 	entries, _ := os.ReadDir(DriveDir)
 	for _, e := range entries {
 		var fs unix.Stat_t
@@ -452,12 +457,37 @@ func admitDrive(sizeKiB int64) error {
 			continue
 		}
 		if room := fs.Size - fs.Blocks*512; room > 0 {
-			owed += room
+			existingRoom += room
+			if existingRoom >= DriveGrowthPoolBytes {
+				existingRoom = DriveGrowthPoolBytes
+				break
+			}
 		}
 	}
-	reserve := memTotalBytes()
-	if free-owed-sizeKiB*1024 < reserve {
-		return diagnose("admit the drive", fmt.Errorf("the data disk has %d MiB free, existing drives may still take %d MiB, and this drive needs %d MiB with a reserve of %d MiB", free>>20, owed>>20, sizeKiB>>10, reserve>>20),
+	return admitDriveCheck(free, needKiB, existingRoom, extraRoomBytes, memTotalBytes())
+}
+
+func admitDriveCheck(freeBytes, needKiB, existingRoomBytes, extraRoomBytes, reserveBytes int64) error {
+	if needKiB < 0 || existingRoomBytes < 0 || extraRoomBytes < 0 || reserveBytes < 0 {
+		return diagnose("admit the drive", fmt.Errorf("invalid negative disk space parameter"), "")
+	}
+	if needKiB > (1<<53)-1 {
+		return diagnose("admit the drive", fmt.Errorf("requested drive size %d KiB overflows byte budget", needKiB), "")
+	}
+	needBytes := needKiB * 1024
+	growthPool := existingRoomBytes
+	if extraRoomBytes > 0 {
+		if growthPool > DriveGrowthPoolBytes-extraRoomBytes {
+			growthPool = DriveGrowthPoolBytes
+		} else {
+			growthPool += extraRoomBytes
+		}
+	}
+	if growthPool > DriveGrowthPoolBytes {
+		growthPool = DriveGrowthPoolBytes
+	}
+	if freeBytes-growthPool-needBytes < reserveBytes {
+		return diagnose("admit the drive", fmt.Errorf("the data disk has %d MiB free, the shared growth pool holds %d MiB, and this drive needs %d MiB with a reserve of %d MiB", freeBytes>>20, growthPool>>20, needKiB>>10, reserveBytes>>20),
 			"remove unused containers (docker container prune) or enlarge the data disk")
 	}
 	return nil
