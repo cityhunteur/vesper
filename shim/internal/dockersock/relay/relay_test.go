@@ -92,3 +92,88 @@ func TestRelay(t *testing.T) {
 		t.Fatal("the relay still listens")
 	}
 }
+
+func TestRelayReclaimsSlotsWhenUpstreamCloses(t *testing.T) {
+	prev := upstreamCloseGrace
+	upstreamCloseGrace = 100 * time.Millisecond
+	t.Cleanup(func() { upstreamCloseGrace = prev })
+
+	dir, err := os.MkdirTemp("/tmp", "rlcap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	up := filepath.Join(dir, "up.sock")
+	ul, err := net.Listen("unix", up)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// First "worker" accepts MaxConnections and closes them immediately without reading EOF.
+	serverAccepted := make(chan net.Conn, dockersock.MaxConnections)
+	go func() {
+		for i := 0; i < dockersock.MaxConnections; i++ {
+			c, err := ul.Accept()
+			if err != nil {
+				return
+			}
+			serverAccepted <- c
+		}
+	}()
+
+	listen := dockersock.HostSocket(dir)
+	r, err := Listen(listen, up, os.Getuid(), os.Getgid())
+	if err != nil {
+		ul.Close()
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	// Fill every slot with guest clients that keep their sending side open.
+	var clients []net.Conn
+	for i := 0; i < dockersock.MaxConnections; i++ {
+		c, err := net.Dial("unix", listen)
+		if err != nil {
+			t.Fatalf("dial %d: %v", i, err)
+		}
+		clients = append(clients, c)
+		sc := <-serverAccepted
+		sc.Close() // upstream worker ends while guest client stays open
+	}
+	defer func() {
+		for _, c := range clients {
+			c.Close()
+		}
+	}()
+
+	// Simulate worker restart: accept a new connection on the same upstream socket and echo.
+	go func() {
+		c, err := ul.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		br := bufio.NewReader(c)
+		line, _ := br.ReadString('\n')
+		_, _ = io.WriteString(c, "new:"+line)
+	}()
+	defer ul.Close()
+
+	// Wait past upstreamCloseGrace; all 8 slots must be reclaimed so a fresh client succeeds.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		c, err := net.Dial("unix", listen)
+		if err == nil {
+			_ = c.SetDeadline(time.Now().Add(500 * time.Millisecond))
+			_, _ = io.WriteString(c, "ping\n")
+			line, rerr := bufio.NewReader(c).ReadString('\n')
+			c.Close()
+			if rerr == nil && line == "new:ping\n" {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("relay slots were not reclaimed after upstream closed with stuck guest clients")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
