@@ -29,11 +29,14 @@ fail() { echo "builder-up: $*" >&2; exit 1; }
 docker buildx version >/dev/null 2>&1 || { echo "builder-up: the docker buildx plugin is required" >&2; exit 2; }
 
 if [ "${1:-}" = "--status" ]; then
-  running="$(docker inspect -f '{{.State.Running}}' "${NAME}" 2>/dev/null </dev/null || echo absent)"
-  mem_b="$(docker inspect -f '{{.HostConfig.Memory}}' "${NAME}" 2>/dev/null </dev/null || echo 0)"
-  mem_m=$(( ${mem_b:-0} / 1048576 ))
-  bx="$(docker buildx inspect "${BUILDER}" 2>/dev/null </dev/null | awk '$1 == "Status:" {print $2; exit}' || echo absent)"
-  echo "builder=${BUILDER} container=${NAME} running=${running} memory_mib=${mem_m} buildx=${bx:-absent} volume=${VOLUME}"
+  running="$(docker inspect -f '{{.State.Running}}' "${NAME}" 2>/dev/null </dev/null | tr -d '\r\n' || true)"
+  [ -n "${running}" ] || running=absent
+  mem_b="$(docker inspect -f '{{.HostConfig.Memory}}' "${NAME}" 2>/dev/null </dev/null | tr -d '\r\n' || true)"
+  case "${mem_b}" in ''|*[!0-9]*) mem_b=0 ;; esac
+  mem_m=$(( mem_b / 1048576 ))
+  bx="$(docker buildx inspect "${BUILDER}" 2>/dev/null </dev/null | awk '$1 == "Status:" {print $2; exit}' || true)"
+  [ -n "${bx}" ] || bx=absent
+  echo "builder=${BUILDER} container=${NAME} running=${running} memory_mib=${mem_m} buildx=${bx} volume=${VOLUME}"
   [ "${running}" = true ] && exit 0 || exit 1
 fi
 

@@ -53,7 +53,29 @@ None of these are secrets.
 
 ## Local infrastructure
 
-None. There is no database, queue or container dependency. The System VM image is not checked in:
+None. There is no database, queue or container dependency.
+
+### Quick lifecycle CLI (`vesper`, TD-046)
+
+After `make build` and `make systemvm-prepare`, use the `vesper` binary to manage the System VM, Docker ingress,
+Docker CLI context, and diagnostics without manual `DOCKER_HOST` exports:
+
+```sh
+cargo run --bin vesper -- doctor                 # verify Apple silicon nested virt, image lock, entitlements, CLI tools
+cargo run --bin vesper -- start                  # start System VM + vesper-proxy + select `vesper` Docker context
+cargo run --bin vesper -- start --builder        # also start the BuildKit builder microVM (TD-112)
+cargo run --bin vesper -- status                 # show VM/proxy PIDs, context, ports, warm pool, guest health
+cargo run --bin vesper -- stop --restore-context # stop proxy + shut down System VM cleanly (keeps data.img)
+```
+
+Pre-release packaging templates live at [packaging/homebrew/vesper.rb](../packaging/homebrew/vesper.rb) (Homebrew
+HEAD formula with ad-hoc hardened-runtime signing; tagged release URL/SHA256 and Developer ID signing remain
+owner-gated) and [packaging/macos/com.vesper.systemvm.plist](../packaging/macos/com.vesper.systemvm.plist)
+(`launchd` user `LaunchAgent`).
+
+### Manual System VM steps
+
+The System VM image is not checked in:
 `make systemvm-fetch` downloads the Alpine virt ISO pinned in `docs/specs/systemvm-image.lock.yaml` (about 80 MB,
 cached under `build/systemvm/cache/`), verifies every digest and unpacks the kernel into `build/systemvm/`.
 `make systemvm-overlay` downloads the pinned guest packages (about 55 MB) and packs them with
