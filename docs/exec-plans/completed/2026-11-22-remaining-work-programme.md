@@ -38,7 +38,7 @@ harness (GH #87) and a design of the shim boundary (D-017), are not met.
   D-084), TD-033 narrowed by measurement (D-088, D-092); a dedicated microVM kernel waits on the owner
 - [x] G Deviations and compat exceptions recorded: CE-0011 and CE-0012, the Uffd answer measured (#257, D-078)
 - [x] H Tracker truth: #96 closed as not planned; #59's criterion corrected; #103 and #56 given their status (2026-11-22)
-- [ ] Outcomes & Retrospective written; plan moved to completed
+- [x] Outcomes & Retrospective written; plan moved to completed (2026-12-05)
 
 ## Surprises & Discoveries
 
@@ -94,7 +94,12 @@ harness (GH #87) and a design of the shim boundary (D-017), are not met.
 
 ## Outcomes & Retrospective
 
-Not yet written.
+All planned work streams (P0, A through H) are complete and merged on `main`.
+
+- **Foundation (A):** Rust toolchain pinned (`rust-toolchain.toml`, `tests/toolchain_pin.rs`), third-party notices checked in CI, oversized files split under line budgets, `make lint` (`rustfmt` + `clippy -D warnings`) enforced in CI, single docs checker (`harness/check_docs.py`), route parity and listener checks enforced.
+- **Docker containers in microVMs (B, ADR 0011, GH #53):** `docker run --runtime vesper` runs containers in jailed Firecracker microVMs with Docker bridge and user-defined networking, DNS, macOS shares over NFSv3, pause/resume, honesty refusals, and later named volumes (D-120), multi-network links (D-121), BuildKit builder microVM (D-122), low ports (D-126), read-only Docker API view (D-127), huge-page reserve (D-128), and OOM reporting (D-129). `make phase4-vesper` passes within recorded deviations. Flipping dockerd's default runtime remains gated on the owner's G1–G4 review (D-099) and roadmap test 3/4.
+- **API, proxy, runtime, sandbox and evidence (C–G):** Deterministic error envelopes and blocking-pool file opens (TD-019, TD-024), bounded `vesper-proxy` relays and UDP loopback publishing (TD-021, TD-037), structured logging (TD-007), in-process seatbelt sandboxes and ad-hoc hardened signing across `vesper-proxy`, `vesperd` and `vesper-vmlauncher` (ADR 0012, D-080 to D-082), `make nightly` evidence bundles (D-084), and compat exceptions CE-0011/CE-0012 (D-078).
+- **Lessons and follow-up:** Measuring real open-source Compose stacks (`make compose-corpus`, D-119) exposed parity and latency gaps (`TD-107` to `TD-120`) that synthetic suites missed. Cold-start latency under host load (`TD-100`, roadmap test 4), drive reservation accounting (`TD-115`), packaging (`TD-046`), and the owner-gated Linux reference run (`CE-0003`) continue as separate tracked items and ExecPlans.
 
 ## Context and Orientation
 
