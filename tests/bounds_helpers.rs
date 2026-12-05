@@ -317,6 +317,52 @@ fn the_ledger_caps_the_parent_cgroup_and_refuses_without_it() {
     assert_eq!(l.committed(), (0, 0));
 }
 
+/// Reserved bookings propagate hierarchical memory.min to vesper-vms and its owner cgroups, and release lowers it
+/// back to zero (TD-117).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_ledger_propagates_memory_min_for_reserved_bookings() {
+    if as_root() {
+        return;
+    }
+    let l = Ledger::new("memmin", 2 * 1024 * 1024);
+    let r1 = (352 * MIB).to_string();
+    let r2 = (256 * MIB).to_string();
+    let idle = (128 * MIB).to_string();
+    let (rc, out) = l.run(&["acquire", "shim", "res1", &r1, "0", &r1]);
+    assert_eq!(rc, 0, "{out}");
+    fs::create_dir_all(l.jail("res1")).unwrap();
+    let (rc, out) = l.run(&["acquire", "shim", "unres1", &idle, "0", "0"]);
+    assert_eq!(rc, 0, "{out}");
+    fs::create_dir_all(l.jail("unres1")).unwrap();
+    let (rc, out) = l.run(&["acquire", "vesperd", "v1", &r2, "0", &r2]);
+    assert_eq!(rc, 0, "{out}");
+    fs::create_dir_all(
+        l.root
+            .join("var/lib/vesper/state/vesperd/jailer/firecracker/v1"),
+    )
+    .unwrap();
+
+    let read_min = |rel: &str| {
+        fs::read_to_string(l.root.join("sys/fs/cgroup/vesper-vms").join(rel))
+            .unwrap()
+            .trim()
+            .to_string()
+    };
+    assert_eq!(read_min("memory.min"), ((352 + 256) * MIB).to_string());
+    assert_eq!(read_min("firecracker/memory.min"), (352 * MIB).to_string());
+    assert_eq!(read_min("vesperd/memory.min"), (256 * MIB).to_string());
+
+    l.run(&["release", "shim", "res1"]);
+    assert_eq!(read_min("memory.min"), (256 * MIB).to_string());
+    assert_eq!(read_min("firecracker/memory.min"), "0");
+    assert_eq!(read_min("vesperd/memory.min"), (256 * MIB).to_string());
+
+    l.run(&["release", "vesperd", "v1"]);
+    assert_eq!(read_min("memory.min"), "0");
+    assert_eq!(read_min("vesperd/memory.min"), "0");
+}
+
 /// The store's default quota is 25% of the data disk in 64-bit arithmetic: BusyBox awk's printf "%d" once clamped it
 /// to 2 GiB. A fake `df` reports a 64 GiB disk.
 #[test]

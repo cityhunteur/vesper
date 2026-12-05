@@ -10,12 +10,13 @@
 # jail directory or cgroup exists (the launcher makes the jail right after admission and removes it at teardown or
 # cleanup), or for PENDING_S after admission; otherwise it is stale and is dropped, so a launcher that crashed
 # cannot leak budget.
-# usage: vesper-memadmit acquire OWNER ID BYTES [OUTSIDE] -> ADMIT ... | ERR memory|parent|lock: ... (rc 1); OUTSIDE
-#                                          is the part of BYTES the launch uses outside the parent (tmpfs copies)
+# usage: vesper-memadmit acquire OWNER ID BYTES [OUTSIDE [RESERVED]] -> ADMIT ... | ERR memory|parent|lock: ... (rc 1);
+#                                          OUTSIDE is the part of BYTES used outside the parent (tmpfs copies);
+#                                          RESERVED is the memory.min protection (bytes inside the parent, TD-117)
 #        vesper-memadmit release OWNER ID
 #        vesper-memadmit transfer OWNER OLD_ID NEW_ID
 #        vesper-memadmit setup                   -> PARENT path=P max=N (makes the parent and both owners' cgroups)
-#        vesper-memadmit status                  -> MEMBUDGET total=N reserve=N budget=N committed=N entries=N outside=N cap=N
+#        vesper-memadmit status                  -> MEMBUDGET total=N reserve=N budget=N committed=N entries=N outside=N cap=N reserved=N
 #        vesper-memadmit test-reserve BYTES|clear test hook: override the reserve until reboot
 # OWNER is shim (cgroup $PARENT/firecracker/ID) or vesperd (cgroup $PARENT/vesperd/ID).
 set -u
@@ -53,7 +54,7 @@ budget() { echo $(( ( $(total) - $(reserve) ) / 65536 * 65536 )); }
 # read back: a guest outside the parent would be outside the cap. memory.oom.group stays 0 on the parent, so an OOM
 # there kills one guest, not all of them.
 # Its variables are its own (su_*): acquire calls it between reading the ledger and comparing with the budget.
-setup() { # OUTSIDE
+setup() { # OUTSIDE [RSHIM [RVESP]]
   # Rounded down to 64 KiB: the outside bytes are file sizes, and the kernel keeps memory.max only page-aligned.
   su_b=$(( ( $(budget) - ${1:-0} ) / 65536 * 65536 ))
   [ "$su_b" -gt 0 ] || return 1
@@ -72,17 +73,31 @@ setup() { # OUTSIDE
     grep -qw cpu "$PARENT/cgroup.subtree_control" 2>/dev/null && { echo +cpu > "$PARENT/$su_o/cgroup.subtree_control" || return 1; }
   done
   [ "$(cat "$PARENT/memory.max" 2>/dev/null)" = "$su_b" ] || echo "$su_b" > "$PARENT/memory.max" || return 1
-  [ "$(cat "$PARENT/memory.max" 2>/dev/null)" = "$su_b" ]
+  [ "$(cat "$PARENT/memory.max" 2>/dev/null)" = "$su_b" ] || return 1
+  # Hierarchical reclaim protection for reserved microVMs (TD-117): parent and owner cgroups must hold at least the
+  # sum of their protected children's memory.min so the kernel grants effective protection (cgroup v2 emin rule).
+  su_rs=$(( ${2:-0} / 65536 * 65536 ))
+  su_rv=$(( ${3:-0} / 65536 * 65536 ))
+  su_rt=$((su_rs + su_rv))
+  [ "$su_rt" -gt "$su_b" ] && su_rt=$su_b
+  [ "$su_rs" -gt "$su_rt" ] && su_rs=$su_rt
+  [ "$su_rv" -gt "$su_rt" ] && su_rv=$su_rt
+  echo "$su_rt" > "$PARENT/memory.min" 2>/dev/null || [ "$su_rt" = 0 ] || return 1
+  echo "$su_rs" > "$PARENT/firecracker/memory.min" 2>/dev/null || [ "$su_rs" = 0 ] || return 1
+  echo "$su_rv" > "$PARENT/vesperd/memory.min" 2>/dev/null || [ "$su_rv" = 0 ] || return 1
+  return 0
 }
 
-# Sums of live entries: "BOOKED ENTRIES OUTSIDE"; drops stale ones. Caller holds the lock. An entry is
-# "BYTES OUTSIDE", or "BYTES" (nothing outside) as earlier versions wrote it.
+# Sums of live entries: "BOOKED ENTRIES OUTSIDE RSHIM RVESP"; drops stale ones. Caller holds the lock. An entry is
+# "BYTES OUTSIDE RESERVED", or "BYTES OUTSIDE" / "BYTES" as earlier versions wrote it.
 committed() {
-  sum=0; n=0; out=0; t=$(now)
+  sum=0; n=0; out=0; rshim=0; rvesp=0; t=$(now)
   for e in "$DIR"/*; do
     [ -f "$e" ] || continue
     name=${e##*/}; owner=${name%%.*}; id=${name#*.}
-    read -r bytes eo < "$e" 2>/dev/null; digits "${eo:-}" || eo=0
+    read -r bytes eo er < "$e" 2>/dev/null
+    digits "${eo:-}" || eo=0
+    digits "${er:-}" || er=0
     age=$(( t - $(stat -c %Y "$e" 2>/dev/null || echo 0) ))
     cg_mapped=""
     if [ "$owner" = shim ] && [ -r "$R/run/vesper/microvm/cgroup.$id" ]; then
@@ -91,12 +106,13 @@ committed() {
     fi
     if digits "${bytes:-}" && { [ -d "$(cgroup_of "$owner" "$id")" ] || [ -n "$cg_mapped" ] || [ -d "$(jail_of "$owner" "$id")" ] || { [ "$owner" = shim ] && [ -d "$R/var/lib/vesper/state/microvm/jailer/firecracker/$id" ]; } || [ "$age" -lt "$PENDING_S" ]; }; then
       sum=$((sum + bytes)); n=$((n + 1)); out=$((out + eo))
+      if [ "$owner" = shim ]; then rshim=$((rshim + er)); else rvesp=$((rvesp + er)); fi
     else
       rm -f "$e"
     fi
-    bytes=""; eo=""
+    bytes=""; eo=""; er=""
   done
-  echo "$sum $n $out"
+  echo "$sum $n $out $rshim $rvesp"
 }
 
 # The ledger directory must be the caller's own, root's in the System VM: dockerd would create a missing one for a
@@ -109,34 +125,40 @@ with_lock() {
 cmd=${1:-}; shift 2>/dev/null
 case "$cmd" in
   acquire)
-    owner=${1:-}; id=${2:-}; bytes=${3:-}; outside=${4:-0}
-    case "$owner" in shim|vesperd) ;; *) echo "ERR usage: acquire shim|vesperd ID BYTES [OUTSIDE]"; exit 2 ;; esac
-    valid_id "$id" && digits "$bytes" && digits "$outside" && [ "$outside" -le "$bytes" ] || { echo "ERR usage: acquire shim|vesperd ID BYTES [OUTSIDE]"; exit 2; }
+    owner=${1:-}; id=${2:-}; bytes=${3:-}; outside=${4:-0}; reserved=${5:-0}
+    case "$owner" in shim|vesperd) ;; *) echo "ERR usage: acquire shim|vesperd ID BYTES [OUTSIDE [RESERVED]]"; exit 2 ;; esac
+    valid_id "$id" && digits "$bytes" && digits "$outside" && digits "$reserved" && [ "$outside" -le "$bytes" ] && [ "$reserved" -le "$((bytes - outside))" ] || { echo "ERR usage: acquire shim|vesperd ID BYTES [OUTSIDE [RESERVED]]"; exit 2; }
     with_lock
-    set -- $(committed); c=$1; o=$3
+    set -- $(committed); c=$1; o=$3; rshim=$4; rvesp=$5
     # An entry for the same id that is still counted: refuse while its launch may be in progress (PENDING_S), else
     # it belongs to a microVM the caller has already found dead, and this admission replaces it.
     e="$DIR/$owner.$id"
     if [ -f "$e" ]; then
       age=$(( $(now) - $(stat -c %Y "$e" 2>/dev/null || echo 0) ))
       [ "$age" -ge "$PENDING_S" ] || { echo "ERR busy: $owner $id was admitted ${age} s ago and may still be launching"; exit 1; }
-      read -r old oldo < "$e" 2>/dev/null; digits "${old:-}" && c=$((c - old)); digits "${oldo:-}" && o=$((o - oldo))
+      read -r old oldo oldr < "$e" 2>/dev/null
+      digits "${old:-}" && c=$((c - old))
+      digits "${oldo:-}" && o=$((o - oldo))
+      if digits "${oldr:-}"; then
+        if [ "$owner" = shim ]; then rshim=$((rshim - oldr)); else rvesp=$((rvesp - oldr)); fi
+      fi
     fi
     tot=$(total); res=$(reserve); budget=$(budget)
     if [ $((c + bytes)) -gt "$budget" ]; then
       echo "ERR memory: a $bytes-byte booking would commit $((c + bytes)) of $budget bytes (MemTotal $tot less a $res-byte reserve); stop a microVM or lower the memory limit"
       exit 1
     fi
-    # The cap goes down by this launch's outside bytes before the launch makes them.
-    setup $((o + outside)) || { echo "ERR parent: the memory cgroup $PARENT could not be made or capped; no microVM is admitted outside it"; exit 1; }
-    echo "$bytes $outside" > "$e"
-    echo "ADMIT $owner $id bytes=$bytes committed=$((c + bytes)) budget=$budget cap=$(cat "$PARENT/memory.max" 2>/dev/null)" ;;
+    if [ "$owner" = shim ]; then nrshim=$((rshim + reserved)); nrvesp=$rvesp; else nrshim=$rshim; nrvesp=$((rvesp + reserved)); fi
+    # The cap goes down by this launch's outside bytes before the launch makes them, and memory.min rises for reserved guests.
+    setup $((o + outside)) "$nrshim" "$nrvesp" || { echo "ERR parent: the memory cgroup $PARENT could not be made or capped; no microVM is admitted outside it"; exit 1; }
+    echo "$bytes $outside $reserved" > "$e"
+    echo "ADMIT $owner $id bytes=$bytes committed=$((c + bytes)) budget=$budget cap=$(cat "$PARENT/memory.max" 2>/dev/null) reserved=$((nrshim + nrvesp))" ;;
   release)
     owner=${1:-}; id=${2:-}
     valid_id "$id" || exit 2
     with_lock; rm -f "$DIR/$owner.$id"
-    # The cap goes back up by what the entry had outside; if that fails, it stays lower, which is safe.
-    set -- $(committed); setup "$3" >/dev/null 2>&1 ;;
+    # The cap goes back up by what the entry had outside and memory.min drops; if setup fails, the cap stays lower, which is safe.
+    set -- $(committed); setup "$3" "$4" "$5" >/dev/null 2>&1 ;;
   transfer)
     owner=${1:-}; old_id=${2:-}; new_id=${3:-}
     case "$owner" in shim|vesperd) ;; *) echo "ERR usage: transfer shim|vesperd OLD_ID NEW_ID"; exit 2 ;; esac
@@ -148,12 +170,12 @@ case "$cmd" in
     echo "TRANSFER $owner $old_id $new_id" ;;
   setup)
     with_lock; set -- $(committed)
-    setup "$3" || { echo "ERR parent: the memory cgroup $PARENT could not be made or capped"; exit 1; }
+    setup "$3" "$4" "$5" || { echo "ERR parent: the memory cgroup $PARENT could not be made or capped"; exit 1; }
     echo "PARENT path=$PARENT max=$(cat "$PARENT/memory.max")" ;;
   status)
     with_lock; set -- $(committed)
     tot=$(total); res=$(reserve)
-    echo "MEMBUDGET total=$tot reserve=$res budget=$(budget) committed=$1 entries=$2 outside=$3 cap=$(cat "$PARENT/memory.max" 2>/dev/null)" ;;
+    echo "MEMBUDGET total=$tot reserve=$res budget=$(budget) committed=$1 entries=$2 outside=$3 cap=$(cat "$PARENT/memory.max" 2>/dev/null) reserved=$(($4 + $5))" ;;
   test-reserve)
     # Under the lock, so no admission sees the reserve and the cap disagree; a reserve the cap cannot follow is
     # undone and refused (council D-108 review).
@@ -165,9 +187,9 @@ case "$cmd" in
     prev=$(cat "$OVERRIDE" 2>/dev/null)
     if [ "$1" = clear ]; then rm -f "$OVERRIDE"; else mkdir -p "${OVERRIDE%/*}" && echo "$1" > "$OVERRIDE"; fi
     set -- $(committed)
-    if ! setup "$3" >/dev/null 2>&1; then
+    if ! setup "$3" "$4" "$5" >/dev/null 2>&1; then
       if digits "$prev"; then echo "$prev" > "$OVERRIDE"; else rm -f "$OVERRIDE"; fi
-      setup "$3" >/dev/null 2>&1
+      setup "$3" "$4" "$5" >/dev/null 2>&1
       echo "ERR reserve: the parent's cap could not follow it; the reserve stays $(reserve) bytes"; exit 1
     fi
     echo "RESERVE bytes=$(reserve)" ;;
