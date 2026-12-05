@@ -150,11 +150,7 @@ func (m *MicroVM) PrepareDocker(ctx context.Context, id, root string, uids, gids
 	}
 	_ = os.Chmod(filepath.Dir(DriveDir), 0o711)
 	_ = os.Chmod(DriveDir, 0o711)
-	used, err := diskUsageKiB(root)
-	if err != nil {
-		return "", false, diagnose("size the rootfs", err, "")
-	}
-	size := used + used/5 + 4096 + DriveAllowanceKiB
+	cacheKey, cacheEligible := dockerLowerKey(root, uids, gids)
 	// Admission and the build's file are one step under a lock, so two Creates do not both count the same free space
 	// (council SEC-3, REL-6).
 	lock, err := os.OpenFile(filepath.Join(DriveDir, ".admit"), os.O_CREATE|os.O_RDWR|unix.O_CLOEXEC, 0o600)
@@ -165,6 +161,27 @@ func (m *MicroVM) PrepareDocker(ctx context.Context, id, root string, uids, gids
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
 		return "", false, diagnose("take the drive admission lock", err, "")
 	}
+	if cacheEligible {
+		if cachePath, cachedSizeKiB, hit := lookupDriveCache(cacheKey); hit {
+			if err := admitSwept(ctx, cachedSizeKiB); err != nil {
+				return "", false, err
+			}
+			tmp, cerr := cloneFromDriveCache(cachePath)
+			if cerr == nil {
+				if err = os.Rename(tmp, image); err != nil {
+					_ = os.Remove(tmp)
+					return "", false, diagnose("publish the drive", err, "")
+				}
+				return image, true, nil
+			}
+			log.G(ctx).WithError(cerr).Warn("drive cache clone failed; rebuilding")
+		}
+	}
+	used, err := diskUsageKiB(root)
+	if err != nil {
+		return "", false, diagnose("size the rootfs", err, "")
+	}
+	size := used + used/5 + 4096 + DriveAllowanceKiB
 	if err := admitSwept(ctx, size); err != nil {
 		return "", false, err
 	}
@@ -175,6 +192,13 @@ func (m *MicroVM) PrepareDocker(ctx context.Context, id, root string, uids, gids
 	if err = os.Rename(tmp, image); err != nil {
 		_ = os.Remove(tmp)
 		return "", false, diagnose("publish the drive", err, "")
+	}
+	if cacheEligible {
+		// Re-verify upperdir is still empty and lower key unchanged AFTER buildExt4 under .admit lock
+		// so no concurrent write into upperdir can ever enter the shared lower-layer cache (SEC-04).
+		if postKey, ok := dockerLowerKey(root, uids, gids); ok && postKey == cacheKey {
+			storeDriveCache(cacheKey, image)
+		}
 	}
 	return image, true, nil
 }

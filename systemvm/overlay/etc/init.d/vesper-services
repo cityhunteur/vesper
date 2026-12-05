@@ -111,12 +111,19 @@ start() {
     # The start scripts of the two packages set their logs back to 0644; close them again.
     chmod 0600 /var/log/containerd.log /var/log/docker.log 2>/dev/null
     touch /run/vesper/services-ready
+    # Enable the live standby microVM warm pool (TD-100) asynchronously after services-ready so boot
+    # time is unaffected; disable at runtime via `vesper-microvm warm-pool off` or kernel arg `vesper.warm-pool=0`.
+    if ! tr " " "\n" < /proc/cmdline | grep -qx "vesper.warm-pool=0"; then
+      (umask 077; mkdir -m 0700 -p /run/vesper/microvm && echo on > /run/vesper/microvm/warm-pool)
+      setsid /usr/local/bin/vesper-microvm warm-pool refill-async < /dev/null > /dev/null 2>&1 &
+    fi
   ' < /dev/null > /dev/null 2>&1 &
   eend 0
 }
 
 stop() {
   ebegin "Stopping Vesper runtime services"
+  /usr/local/bin/vesper-microvm warm-pool off >/dev/null 2>&1 || true
   env -i PATH=/sbin:/usr/sbin:/bin:/usr/bin rc-service vesper-docker-ro stop >/dev/null 2>&1 || true
   env -i PATH=/sbin:/usr/sbin:/bin:/usr/bin rc-service docker stop >/dev/null 2>&1 || true
   env -i PATH=/sbin:/usr/sbin:/bin:/usr/bin rc-service containerd stop >/dev/null 2>&1 || true

@@ -90,6 +90,39 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "serve" {
+		warm := len(os.Args) > 2 && os.Args[2] == "--warm-standby"
+		if err := serveControl(warm); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "configure" {
+		if err := configureGuest(os.Stdin); err != nil {
+			fmt.Println(strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\"", ""), "\n", " "))
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "wait-dns" {
+		if err := waitDNSReady(3 * time.Second); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "prepare" {
+		if stage, err := prepareRun(os.Args[2]); err != nil {
+			msg := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\"", ""), "\\", ""), "\n", " ")
+			if len(msg) > 300 {
+				msg = msg[:300]
+			}
+			fmt.Printf("%s %s\n", stage, msg)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 5 && os.Args[1] == "resize" {
 		if err := resize(os.Args[2], os.Args[3], os.Args[4]); err != nil {
 			fmt.Fprintln(os.Stderr, err)

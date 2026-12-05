@@ -36,3 +36,6 @@ GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOFLAGS=-mod=mod go build -trimpath \
 # The DNS forwarder for containers (TD-039, D-117); etc/init.d/vesper-dns runs it.
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOFLAGS=-mod=mod go build -trimpath \
   -ldflags="-s -w -buildid=" -o "${ROOT_DIR}/build/shim/vesper-dns" ./cmd/vesper-dns
+# The chroot-confined Firecracker snapshot create/restore helper (TD-100).
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOFLAGS=-mod=mod go build -trimpath \
+  -ldflags="-s -w -buildid=" -o "${ROOT_DIR}/build/shim/vesper-warm" ./cmd/vesper-warm

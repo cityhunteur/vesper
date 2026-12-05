@@ -3,6 +3,10 @@
 set -eu
 export PATH=/bin:/usr/bin
 fail() { printf 'ERROR {"stage":"%s","message":"%s"}\n' "$1" "$2"; exit 1; }
+# Refuse non-host vsock peers when invoked by socat VSOCK-LISTEN (SEC-08, matching vsock-peer.sh).
+if [ -n "${SOCAT_PEERADDR+set}" ] || [ -n "${SOCAT_PID+set}" ]; then
+  [ "${SOCAT_PEERADDR:-}" = 2 ] || fail request invalid-peer
+fi
 IFS=' ' read -r op port size tty || exit 1
 case "$port" in ''|*[!0-9]*) fail request invalid-port ;; esac
 [ "$port" -ge 1028 ] && [ "$port" -le 65528 ] && [ "$((port % 4))" = 0 ] || fail request invalid-port
@@ -78,7 +82,16 @@ case "$op" in
     rm -rf "$dir" || fail release remove-failed
     echo OK
     exit ;;
-  RUN|EXEC) ;;
+  CONFIGURE)
+    # One-shot personalization of a warm standby guest (TD-100, SEC-02, SEC-05, SEC-08).
+    [ -f /run/vesper-warm-standby ] || fail configure not-a-warm-guest
+    case "$size" in ''|*[!0-9]*) fail configure invalid-size ;; esac
+    [ "$size" -gt 0 ] && [ "$size" -le 16384 ] || fail configure invalid-size
+    why=$(head -c "$size" | /usr/bin/vesper-console configure 2>/dev/ttyS0) || fail configure "$(printf '%s' "$why" | tr -d '"\\' | tr '\n' ' ' | head -c 300)"
+    echo OK
+    exit ;;
+  RUN|EXEC)
+    [ ! -f /run/vesper-warm-standby ] || [ -f /run/vesper-configured ] || fail start guest-not-configured ;;
   *) fail request unknown-operation ;;
 esac
 case "$size" in ''|*[!0-9]*) fail request invalid-size ;; esac
@@ -87,27 +100,17 @@ case "$tty" in 0|1) ;; *) fail request invalid-terminal ;; esac
 mkdir "$dir" || fail start duplicate-session
 echo $$ > "$dir/session"
 relays=''; runner=''
-trap '[ -f "$dir/status" ] || { touch "$dir/abort"; terminate; [ -n "$runner" ] || echo 137 > "$dir/status"; }; kill $relays 2>/dev/null || true; [ "$op" != RUN ] || /usr/bin/vesper-console shares unmount "$dir" > /dev/ttyS0 2>&1 || true' EXIT
+trap '[ -f "$dir/status" ] || { touch "$dir/abort"; terminate; [ -n "$runner" ] || echo 137 > "$dir/status"; }; kill $relays 2>/dev/null || true; [ "$op" != RUN ] || [ ! -f "$dir/shares.mounted" ] || /usr/bin/vesper-console shares unmount "$dir" > /dev/ttyS0 2>&1 || true' EXIT
 head -c "$size" > "$dir/config.json"
 [ "$(wc -c < "$dir/config.json")" = "$size" ] || fail start truncated-config
-# The task's host shares (ADR 0009, GH #160 M4): NFS mounts under its root before it starts, from the share list in
-# its config. EXEC sessions run inside the task and see its mounts already.
+# Single-invocation RUN setup (shares, named volumes, docker files + net sysctls, share refresh; PERF-03, SEC-07).
 if [ "$op" = RUN ]; then
-  why=$(/usr/bin/vesper-console shares mount "$dir" 2>/dev/ttyS0) || fail shares "$(printf '%s' "$why" | tr -d '"\\' | tr '\n' ' ' | head -c 300)"
+  if ! why=$(/usr/bin/vesper-console prepare "$dir" 2>/dev/ttyS0); then
+    st=${why%% *}; msg=${why#* }
+    case "$st" in shares|volumes|files|start) ;; *) st=start; msg=$why ;; esac
+    fail "$st" "$(printf '%s' "$msg" | tr -d '"\\' | tr '\n' ' ' | head -c 300)"
+  fi
 fi
-# A Docker task's named volumes (D-120): each is a drive that the task's runc mounts. The drive must carry the label
-# its config names, or the task does not start: a wrong drive would give it another volume's data.
-if [ "$op" = RUN ]; then
-  why=$(/usr/bin/vesper-console volumes "$dir" 2>/dev/ttyS0) || fail volumes "$(printf '%s' "$why" | tr -d '"\\' | tr '\n' ' ' | head -c 300)"
-fi
-# A Docker task's resolv.conf, hosts and hostname, bound from files/ by its config (ADR 0011 §4).
-if [ "$op" = RUN ]; then
-  why=$(/usr/bin/vesper-console files "$dir" 2>/dev/ttyS0) || fail files "$(printf '%s' "$why" | tr -d '"\\' | tr '\n' ' ' | head -c 300)"
-fi
-# The guest's root is its initramfs, where pivot_root is refused: a task with its own mount namespace (a Docker
-# task, ADR 0011) is jailed by runc with a move and a chroot instead. The microVM is the boundary (CE-0004).
-# A non-root task sees its shares as the share server answers its uid (TD-097): the mounts above ran as root.
-[ "$op" != RUN ] || /usr/bin/vesper-console shares refresh "$dir" 2>/dev/ttyS0 || true
 nopivot=''
 grep -q '"type":"mount"' "$dir/config.json" && nopivot=--no-pivot
 mkfifo "$dir/in" "$dir/out" "$dir/err"
@@ -139,9 +142,11 @@ echo "READY $port"
   echo "VESPER-WORKLOAD-EXIT $rc p$port" > /dev/ttyS0
 ) < "$dir/in" > "$dir/out" 2> "$dir/err" &
 runner=$!
-# An unsuccessful runtime must still publish its status (the subshell disables errexit). Every 20 ms for up to 30 s:
-# a 0.1 s poll added about 50 ms to each start on average (TD-100 G1).
-for _ in $(seq 1 1500); do
+# An unsuccessful runtime must still publish its status (the subshell disables errexit). Monotonic 30 s deadline
+# polled every 5 ms (PERF-05, TD-100).
+now_ms() { awk '{printf "%d", $1 * 1000}' /proc/uptime; }
+pid_deadline=$(( $(now_ms) + 30000 ))
+while :; do
   [ -f "$dir/pid" ] && break
   if [ -f "$dir/status" ]; then
     [ -s "$dir/runc.log" ] || fail runtime runtime-did-not-start
@@ -150,7 +155,8 @@ for _ in $(seq 1 1500); do
     tail -n 1 "$dir/runc.log"
     exit 1
   fi
-  sleep 0.02
+  [ "$(now_ms)" -lt "$pid_deadline" ] || break
+  sleep 0.005
 done
 [ -f "$dir/pid" ] || fail start runtime-timeout
 [ ! -f "$dir/abort" ] || { terminate; fail start aborted; }
@@ -161,7 +167,8 @@ set -- $relays
 wait "$2" || true
 wait "$3" || true
 # Unmount before EXIT, so the writes the guest still buffers reach the server first (ADR 0009, Lifecycle).
-[ "$op" = RUN ] && { /usr/bin/vesper-console shares unmount "$dir" > /dev/ttyS0 2>&1 || true; }
+# Only invoke unmount when shares.mounted exists (PERF-03, SEC-07).
+[ "$op" = RUN ] && [ -f "$dir/shares.mounted" ] && { /usr/bin/vesper-console shares unmount "$dir" > /dev/ttyS0 2>&1 || true; }
 # A container's first process: say first whether the guest's kernel killed a process for memory, so that
 # `docker inspect` shows OOMKilled as it does for a runc container (TD-117). The guest holds one container.
 if [ "$op" = RUN ] && [ "$port" = 1028 ]; then
