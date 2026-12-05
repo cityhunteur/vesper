@@ -23,7 +23,7 @@ TAG="vesper-builder-suite"
 export DOCKER_HOST="unix://${SOCKET}"
 export BUILDX_CONFIG="${WORK}/buildx"
 export VESPER_BUILDER=vesper-suite VESPER_BUILDER_CONTAINER=vesper-buildkit-suite VESPER_BUILDER_VOLUME=vesper-buildkit-suite-state
-export VESPER_BUILDER_MEMORY="${VESPER_BUILDER_MEMORY:-768m}"
+# Leave VESPER_BUILDER_MEMORY unset unless caller pins it so builder-up.sh auto-sizing is exercised (TD-112).
 unset BUILDX_BUILDER DOCKER_BUILDKIT
 [ -S "${SOCKET}" ] || { echo "builder-suite: ${SOCKET} missing; run 'make docker-up'" >&2; exit 2; }
 docker buildx version >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 || { echo "builder-suite: the docker buildx and compose plugins are required" >&2; exit 2; }
@@ -75,9 +75,14 @@ ls="$(docker buildx ls 2>/dev/null </dev/null | grep -c "docker-container://${VE
 case "${rc}|${rt}|${st}|${ls}" in "0|vesper|RUNNING "*"|1") record builder_is_a_microvm true "${st}; ${out}" ;;
   *) record builder_is_a_microvm false "rc=${rc} runtime=${rt} microVM: ${st}; buildx lists it: ${ls}; ${out}" ;; esac
 
+# --- 2b. builder-up.sh --status reports running builder and auto-sized memory --------------------------------------
+st_out="$(bash scripts/systemvm/builder-up.sh --status 2>&1 </dev/null)"; st_rc=$?
+case "${st_rc}|${st_out}" in "0|builder=${VESPER_BUILDER} container=${VESPER_BUILDER_CONTAINER} running=true "*) record builder_status_reports_running true "${st_out}" ;;
+  *) record builder_status_reports_running false "rc=${st_rc} ${st_out}" ;; esac
+
 # --- 3. A current Dockerfile builds with no flag, and the image is in dockerd's store ------------------------------
-# `docker build` takes the builder of the Docker context unless BUILDX_BUILDER names one (the Docker CLI sets it so),
-# so the user's environment has it beside DOCKER_HOST; compose and `docker buildx build` also follow `buildx use`.
+# When DOCKER_HOST is set in the environment, plain `docker build` needs BUILDX_BUILDER (docker compose build and
+# docker buildx build follow `docker buildx use --default`).
 export BUILDX_BUILDER="${VESPER_BUILDER}"
 out="$(docker build --secret "id=token,src=${WORK}/token" -t "${TAG}:1" "${WORK}/ctx" 2>&1 </dev/null)"; rc=$?
 got="$(docker run --rm --runtime vesper-runc "${TAG}:1" sh -c 'cat /out/file.txt /out/heredoc.txt /out/token.txt' 2>&1 </dev/null | tr '\n' ' ')"
