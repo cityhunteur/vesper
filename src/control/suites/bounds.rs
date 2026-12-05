@@ -196,6 +196,16 @@ pub fn run_bounds_suite(endpoint: &ControlEndpoint, run: &VesperdRun, id: &str) 
         }
     });
 
+    // Pause the warm standby pool (TD-100) while measuring exact shared-budget arithmetic so
+    // background standby drains/refills do not shift committed bytes mid-assertion.
+    let warm_was_on = control
+        .microvm(&["warm-pool", "status"])
+        .map(|(_, lines)| first(&lines).contains("state=on"))
+        .unwrap_or(false);
+    if warm_was_on {
+        let _ = control.microvm(&["warm-pool", "off"]);
+    }
+
     let mut base = Budget::default();
     step(&mut steps, "budget_refuses_a_second_vesperd", || {
         base = budget(&mut control)?;
@@ -323,6 +333,9 @@ pub fn run_bounds_suite(endpoint: &ControlEndpoint, run: &VesperdRun, id: &str) 
             Err(format!("left: {left:?}"))
         }
     });
+    if warm_was_on {
+        let _ = control.microvm(&["warm-pool", "on"]);
+    }
     let passed = steps.iter().all(|s| s.ok) && steps.len() == STEPS;
     report(endpoint, steps, passed)
 }

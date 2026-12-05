@@ -1459,15 +1459,18 @@ launch() {
   fi
   # The whole ceiling for a task that asked for memory or a snapshot's room; otherwise the idle allowance (D-107).
   if [ "$reserve" = 1 ] || [ "$snaproom" = 1 ]; then book=$ceiling; else book=$(idle_of "$mem"); fi
+  # TD-117: reserved-memory microVMs (--reserve-memory) get hierarchical cgroup v2 memory.min protection and
+  # oom_score_adj -500 so unreserved overcommitted guests cannot reclaim or OOM-kill them at the shared cap.
+  if [ "$reserve" = 1 ]; then res_min=$ceiling; else res_min=0; fi
   # The tmpfs copies and the share server use memory outside the capped parent: they are booked, and the parent's
   # cap goes down by them while this microVM lives (council D-108 review).
   outside=$copies; [ -n "$unfs_srcs" ] && outside=$((outside + UNFS_MEM))
   book=$((book + outside))
-  adm=$(/usr/local/bin/vesper-memadmit acquire shim "$id" "$book" "$outside") || {
+  adm=$(/usr/local/bin/vesper-memadmit acquire shim "$id" "$book" "$outside" "$res_min") || {
     # If an idle or in-progress warm standby slot is holding budget needed by this launch, drain it and retry once.
     if warm_has_any; then
       warm_drain
-      adm=$(/usr/local/bin/vesper-memadmit acquire shim "$id" "$book" "$outside")
+      adm=$(/usr/local/bin/vesper-memadmit acquire shim "$id" "$book" "$outside" "$res_min")
     else
       false
     fi
@@ -1590,14 +1593,20 @@ launch() {
   : > "$lf"
   # Not on our stdout or stderr: the caller (the agent) reads them to EOF, and the bounder outlives this script.
   /usr/local/bin/vesper-boundlog "$lf" "$LOG_MAX" < "$pipe" > /dev/null 2>&1 &
+  # Reserved microVMs (--reserve-memory, TD-117) run with oom_score_adj -500 (strictly between unreserved 0 and
+  # System VM daemons -900, and still killable if they exceed their own memory.max ceiling).
+  [ "$reserve" = 1 ] && echo -500 > /proc/self/oom_score_adj 2>/dev/null
+  memmin_opt=""; [ "$res_min" -gt 0 ] && memmin_opt="memory.min=$res_min"
   start=$(now_ms)
   # shellcheck disable=SC2086
   setsid "$FC_DIR/jailer" --id "$id" --exec-file "$FC_DIR/firecracker" --uid "$JUID" --gid "$JGID" $nsarg \
     --chroot-base-dir "$jb" --parent-cgroup "$FC_PARENT" --cgroup-version 2 --cgroup pids.max=256 --cgroup "memory.max=$ceiling" \
+    ${memmin_opt:+--cgroup "$memmin_opt"} \
     ${cpumax:+--cgroup "cpu.max=$cpumax"} \
     -- --config-file /vm.json --api-sock /run/firecracker.socket \
     > "$pipe" 2>&1 < /dev/null &
   JAILER_PID=$!
+  [ "$reserve" = 1 ] && echo 0 > /proc/self/oom_score_adj 2>/dev/null
   # With a share network the guest must also report its interface up (it prints that after the marker).
   # A Docker task with a data link must report every link set up: VESPER-NET-READY comes after the last of them.
   ready() { grep -q "$MARKER" "$lf" && { [ "$sharenet" = 0 ] || grep -q "VESPER-SHARE-NET-OK" "$lf"; } && { [ "$netwait" = 0 ] || grep -q "VESPER-NET-READY" "$lf"; }; }
@@ -1660,7 +1669,7 @@ machine() {
   # cpu.max exists once a launch has set one: the jailer enables the cpu controller for it, and it stays enabled,
   # so a later microVM without a quota reads "max".
   cm=none; [ -r "$cg/cpu.max" ] && cm=$(tr ' ' / < "$cg/cpu.max")
-  echo "MACHINE $id vcpus=$n mem_max=$(cat "$cg/memory.max" 2>/dev/null) mem_peak=$(cat "$cg/memory.peak" 2>/dev/null) oom_kills=$(awk '$1=="oom_kill"{print $2}' "$cg/memory.events" 2>/dev/null) cpu_max=$cm cpu_usec=$(awk '$1=="usage_usec"{print $2}' "$cg/cpu.stat" 2>/dev/null) at_ms=$(now_ms)"
+  echo "MACHINE $id vcpus=$n mem_max=$(cat "$cg/memory.max" 2>/dev/null) mem_min=$(cat "$cg/memory.min" 2>/dev/null || echo 0) mem_peak=$(cat "$cg/memory.peak" 2>/dev/null) oom_kills=$(awk '$1=="oom_kill"{print $2}' "$cg/memory.events" 2>/dev/null) cpu_max=$cm cpu_usec=$(awk '$1=="usage_usec"{print $2}' "$cg/cpu.stat" 2>/dev/null) at_ms=$(now_ms)"
 }
 
 isolation() {

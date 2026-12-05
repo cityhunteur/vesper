@@ -839,9 +839,10 @@ launch_fail() { echo "ERR $*"; exit 1; }
 launch() {
   LID=${1:-}; shift 2>/dev/null
   valid_id "$LID" || { echo "ERR bad id"; return 2; }
-  # The agent's OOM protection must not reach the jailer and Firecracker: a guest stays the kernel's choice when the
-  # guests reach their shared cap (D-107). vesperd microVMs still book their whole ceiling.
-  echo 0 > /proc/$$/oom_score_adj 2>/dev/null
+  # The agent's -900 OOM protection must not reach the jailer and Firecracker. vesperd microVMs always book their
+  # full ceiling, so they run at -500 with hierarchical memory.min (TD-117): protected from unreserved overcommitted
+  # Docker guests at the shared cap, while still killable if they exceed their own memory.max ceiling.
+  echo -500 > /proc/self/oom_score_adj 2>/dev/null
   # TD-053: a Mac volume below the reserve takes no new microVM; a full volume would turn the data disk read-only.
   lh=$(hostfree_bytes); lr=$(reserve_bytes)
   if digits "$lh" && digits "$lr" && [ "$lh" -lt "$lr" ]; then
@@ -892,9 +893,10 @@ launch() {
   if [ -n "$(leftovers "$LID")" ]; then unlock; echo "ERR busy $LID"; return 1; fi
   prep=$("$MV" prepare 2>&1) || { unlock; echo "ERR prepare: $(printf '%s' "$prep" | head -1 | oneline)"; return 1; }
   # One budget for both owners' microVMs (TD-056); teardown releases it.
-  adm=$("$MEMADMIT" acquire vesperd "$LID" "$ceiling") || {
+  mem_min=$((ceiling / 65536 * 65536))
+  adm=$("$MEMADMIT" acquire vesperd "$LID" "$ceiling" 0 "$mem_min") || {
     "$MV" warm-pool drain > /dev/null 2>&1
-    adm=$("$MEMADMIT" acquire vesperd "$LID" "$ceiling")
+    adm=$("$MEMADMIT" acquire vesperd "$LID" "$ceiling" 0 "$mem_min")
   } || { unlock; echo "$adm" | head -1; return 1; }
   # The record names this shell before the jail exists, so the reaper can always tell who owns it.
   ppid=$(awk '/^PPid:/{print $2}' "/proc/$$/status"); pstart=$(start_of "$ppid") || pstart=""
@@ -930,6 +932,7 @@ launch() {
   "$BOUNDLOG" "$log" "$LOG_MAX" < "$pipe" > /dev/null 2>&1 9>&- &
   setsid "$JAILER" --id "$LID" --exec-file "$FC" --uid "$JUID" --gid "$JGID" --chroot-base-dir "$BASE" \
     --netns "$NETNS/$LID" --parent-cgroup vesper-vms/vesperd --cgroup-version 2 --cgroup pids.max=256 --cgroup "memory.max=$ceiling" \
+    --cgroup "memory.min=$mem_min" \
     -- --api-sock /run/firecracker.socket > "$pipe" 2>&1 < /dev/null 9>&- &
   SPID=$!
   unlock

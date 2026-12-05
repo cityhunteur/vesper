@@ -112,6 +112,47 @@ c="$(committed)"
 ctl microvm -- warm-pool refill-async >/dev/null 2>&1 || true
 [ "${c}" = 0 ] && record bookings_released true "committed=${c}" || record bookings_released false "committed=${c:-unread}"
 
+# --- reserved_guest_survives_pressure (TD-117) ------------------------------------------------------------------
+# One reserved container (-m 256m, which gets memory.min and oom_score_adj -500) plus unreserved containers filled
+# until the shared cap OOM-kills guests: the reserved guest must survive while only unreserved guests are killed.
+res_cid="$(docker run -d --runtime vesper -m 256m --shm-size 192m --label "${LABEL}" --name "${RUN}-res" "${IMAGE}" sleep 3600 </dev/null 2>&1 || true)"
+res_ok=false; res_detail=""
+if [ -n "${res_cid}" ] && [ "$(docker inspect -f '{{.State.Running}}' "${RUN}-res" </dev/null 2>/dev/null)" = true ]; then
+  res_mach="$(ctl microvm -- machine "${res_cid}")"
+  res_min="$(printf '%s' "${res_mach}" | sed -n 's/.* mem_min=\([0-9]*\).*/\1/p')"
+  res_adj="$(adj_of firecracker)"
+  docker exec "${RUN}-res" sh -c "dd if=/dev/zero of=/dev/shm/fill bs=1M count=140 2>/dev/null && touch /tmp/filled" </dev/null >/dev/null 2>&1 || true
+  un_n=0
+  for i in $(seq 1 "${MAXN}"); do
+    docker run -d --runtime vesper --shm-size 256m --label "${LABEL}" --name "${RUN}-u${i}" "${IMAGE}" sleep 3600 </dev/null >/dev/null 2>&1 || break
+    un_n="${i}"
+  done
+  p_before="$(parent_oom)"
+  for i in $(seq 1 "${un_n}"); do
+    docker exec -d "${RUN}-u${i}" sh -c "dd if=/dev/zero of=/dev/shm/fill bs=1M count=180 2>/dev/null && touch /tmp/filled; sleep 600" </dev/null >/dev/null 2>&1 &
+  done
+  wait
+  sleep 35
+  p_after="$(parent_oom)"
+  res_alive="$(docker inspect -f '{{.State.Running}}' "${RUN}-res" </dev/null 2>/dev/null)"
+  res_has_fill=no; docker exec "${RUN}-res" test -f /tmp/filled </dev/null >/dev/null 2>&1 && res_has_fill=yes
+  u_killed="$(docker ps -a --filter "label=${LABEL}" --filter "name=${RUN}-u" --format '{{.Status}}' </dev/null 2>&1 | grep -c 'Exited (137)')"
+  res_detail="mem_min=${res_min:-none} oom_adj='${res_adj}' unreserved=${un_n} u_killed=${u_killed} parent_oom=${p_before}->${p_after} res_alive=${res_alive} res_fill=${res_has_fill}"
+  if [ "${res_min:-0}" -gt 0 ] 2>/dev/null && printf '%s' "${res_adj}" | grep -q -- '-500' \
+     && [ "${res_alive}" = true ] && [ "${res_has_fill}" = yes ] \
+     && [ "${u_killed}" -ge 1 ] && [ -n "${p_before}" ] && [ -n "${p_after}" ] && [ "${p_after}" -gt "${p_before}" ]; then
+    res_ok=true
+  fi
+else
+  res_detail="reserved container did not start: ${res_cid}"
+fi
+sweep; sleep 2
+ctl microvm -- warm-pool drain >/dev/null 2>&1 || true
+c2="$(committed)"
+ctl microvm -- warm-pool refill-async >/dev/null 2>&1 || true
+[ "${c2}" = 0 ] || { res_ok=false; res_detail="${res_detail}; after sweep committed=${c2}"; }
+record reserved_guest_survives_pressure "${res_ok}" "${res_detail}"
+
 passed=true; for s in "${steps[@]}"; do case "$s" in *'"ok":false'*) passed=false ;; esac; done
 printf '{"steps":[%s],"passed":%s}\n' "$(IFS=,; echo "${steps[*]}")" "${passed}" > "${REPORT}"
 echo "vesper-overcommit-check: passed=${passed} (report: ${REPORT})"
