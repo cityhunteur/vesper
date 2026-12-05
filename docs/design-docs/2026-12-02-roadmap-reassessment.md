@@ -7,7 +7,7 @@ last_reviewed: 2026-12-02
 # Roadmap reassessment: 10x cheaper builds, fixed review capacity, and the clean-sheet startup lens
 
 Snapshot grounded in `main` at `c4ed7454` (2026-12-02): [design-v0.md](../specs/design-v0.md),
-[2026-11-22-remaining-work-programme.md](../exec-plans/active/2026-11-22-remaining-work-programme.md),
+[2026-11-22-remaining-work-programme.md](../exec-plans/completed/2026-11-22-remaining-work-programme.md),
 [2026-11-12-CE0003-linux-reference-run.md](../exec-plans/active/2026-11-12-CE0003-linux-reference-run.md),
 [tech-debt-tracker.md](../exec-plans/tech-debt-tracker.md), [decision-log.md](decision-log.md),
 [compat-exceptions.yaml](../specs/compat-exceptions.yaml), and the 10 open GitHub issues (`#53`, `#56`, `#59`, `#82`,
