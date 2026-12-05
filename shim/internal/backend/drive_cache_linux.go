@@ -277,8 +277,8 @@ func unescapeMountinfo(s string) string {
 	return r.Replace(s)
 }
 
-// lookupDriveCache returns the verified cached ext4 path and its logical size in KiB.
-func lookupDriveCache(key string) (path string, sizeKiB int64, ok bool) {
+// lookupDriveCache returns the verified cached ext4 path and its allocated size in KiB.
+func lookupDriveCache(key string) (path string, allocKiB int64, ok bool) {
 	p := filepath.Join(driveCacheDir(), key+".ext4")
 	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -289,7 +289,11 @@ func lookupDriveCache(key string) (path string, sizeKiB int64, ok bool) {
 	if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Uid != 0 || st.Size <= 0 {
 		return "", 0, false
 	}
-	return p, (st.Size + 1023) / 1024, true
+	allocBytes := st.Blocks * 512
+	if allocBytes <= 0 {
+		allocBytes = st.Size
+	}
+	return p, (allocBytes + 1023) / 1024, true
 }
 
 // sparseCopyExt4 creates a brand-new private sparse copy of srcPath at dstPath (0600)
