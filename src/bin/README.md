@@ -12,6 +12,16 @@ errors to stderr and exits with code 1 on failure.
 
 ## Interface
 
+- `vesper.rs:main` (binary `vesper`, TD-046, D-137): user-facing lifecycle CLI on macOS.
+  Subcommands: `start [--cpus N] [--memory-mib N] [--share SPEC]... [--builder] [--no-context] [--context-name NAME]`
+  (generates launch config, boots the System VM and `vesper-proxy`, configures and selects the `vesper` Docker CLI
+  context, and optionally starts the BuildKit builder microVM), `stop [--restore-context]` (stops `vesper-proxy` and
+  shuts down the System VM cleanly while preserving the data disk), `status [--json]` (reports System VM/proxy PIDs,
+  Docker socket, active context, published ports, guest `HEALTH`, warm-pool status, and builder status), `doctor
+  [--json]` (checks macOS arm64 platform, `vesper-vmlauncher --host-capabilities` nested virtualization, pinned System VM
+  image lock verification, minimal entitlements, Docker CLI/plugins, data disk, and live guest health), and `context
+  [--name NAME] [--select | --remove]`. Binds no sockets and adds no entitlements (`tests/listeners.rs`,
+  `tests/vesper_cli.rs`).
 - `vesperd.rs:main` (binary `vesperd`, `#[tokio::main]`). Flags: `--socket`
   (default `vesperd.sock` in `$XDG_RUNTIME_DIR/vesper`, `$TMPDIR/vesper` or `$HOME/.vesper/run`, mode 0700; socket 0600;
   `default_socket`, `vesper::proxy::claim_socket`, `bind_owner_only`), `--backend model|systemvm` (default `systemvm`, D-063; `--id` is then required),
