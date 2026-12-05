@@ -314,6 +314,10 @@ A named volume of dockerd's `local` driver is a directory on the System VM, whic
   at the destination with `nosuid,nodev` (`ro,noload` when read-only). A read-only drive cannot replay its journal:
   when the volume was not unmounted cleanly (its writer's microVM was killed), `vesper-console` refuses the
   read-only start and names the cure, a read-write start.
+- **Durability and its cost (D-130, D-131).** A drive is ext4 with `data=ordered`, and the guest's flushes reach the
+  System VM's disk, so a write that a container synced survives a hard stop of the microVM or of the System VM.
+  The cost: one guest `fsync` is 2 guest flushes and 4.7 flushes of the System VM's disk, against 2.3 under runc,
+  so work that syncs often takes about twice as long (`mysql:9.3` first starts in about 33 s against 16 s).
 - **One microVM at a time.** Two guests must not mount one ext4. The image has one link when no jail has it; a
   launch links first and then reads the count, and refuses when another jail links it (`ERR volume busy`, naming
   the volume). Cleanup keeps a jail that links a volume while its Firecracker has not gone.
