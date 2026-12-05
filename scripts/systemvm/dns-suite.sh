@@ -99,6 +99,14 @@ for alias in api backend.internal; do
 done
 out="$(cexec sh -c "getent hosts ${EXTERNAL} | awk '{print \$1}' | head -1" 2>&1 | tr -d '\r')"
 [ -n "${out}" ] && record external_dns_from_compose_network true "${EXTERNAL} via 127.0.0.11 -> ${out}" || record external_dns_from_compose_network false "no answer for ${EXTERNAL} from the compose network"
+# TD-105: explicit --dns on a user-defined network resolves both external names and network peers.
+exp_ext="$("${DOCKER}" run --rm "${RUN_ARGS[@]}" --network vesper-dns_stack --dns "${gw:-1.1.1.1}" "${IMAGE}" sh -c "getent hosts ${EXTERNAL} | awk '{print \$1}' | head -1" </dev/null 2>&1 | tr -d '\r')"
+exp_web="$("${DOCKER}" run --rm "${RUN_ARGS[@]}" --network vesper-dns_stack --dns "${gw:-1.1.1.1}" "${IMAGE}" sh -c "getent hosts web | awk '{print \$1}' | head -1" </dev/null 2>&1 | tr -d '\r')"
+if [ -n "${exp_ext}" ] && [ "${exp_web}" = "${web_ip}" ]; then
+  record explicit_dns_on_user_network true "--dns ${gw:-1.1.1.1} on vesper-dns_stack: ${EXTERNAL} -> ${exp_ext}, web -> ${exp_web}"
+else
+  record explicit_dns_on_user_network false "--dns ${gw:-1.1.1.1}: ext='${exp_ext}' web='${exp_web}' (want '${web_ip}')"
+fi
 out="$(cexec sh -c 'getent hosts does-not-exist.invalid; echo "rc=$?"' 2>&1 | tr -d '\r' | tr '\n' ' ')"
 case "${out}" in "rc=2 "*|"rc=2") record nxdomain_is_clean true "does-not-exist.invalid -> no address, getent rc=2 (NXDOMAIN)" ;; *) record nxdomain_is_clean false "${out}" ;; esac
 cleanup
