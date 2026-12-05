@@ -194,6 +194,11 @@ for line in open(rows):
                    "detail": f[6], "ms": int(f[7]), "legacy_builder": None if f[8] == "none" else f[8],
                    "vesper_runc": None if f[9] == "none" else f[9]})
 passed = sum(s["ok"] for s in stacks)
+# A stack that fails in the same way with every service on vesper-runc is broken upstream (an unpinned package, a
+# dead URL): it stays a failure of the corpus, and it is not a failure of the vesper runtime (D-132).
+for s in stacks:
+    s["fails_on_runc_too"] = (not s["ok"]) and s["vesper_runc"] is not None and not s["vesper_runc"].startswith("ok:")
+upstream = sum(s["fails_on_runc_too"] for s in stacks)
 classes = {}
 for s in stacks:
     if not s["ok"]:
@@ -202,9 +207,11 @@ pct = lambda p: times[max(0, math.ceil(p / 100 * len(times)) - 1)] if times else
 out = {"suite": "compose-corpus", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "git_sha": sha,
        "default_runtime": dr[0], "builder": os.environ.get("BUILDX_BUILDER") or "none", "systemvm_cpus": int(dr[1]), "systemvm_memory_bytes": int(dr[2]),
        "stacks": stacks, "passed_stacks": passed, "total_stacks": len(stacks), "failure_classes": classes,
+       "failed_on_runc_too": upstream, "failed_on_vesper_only": len(stacks) - passed - upstream,
        "run_true_ms": {"runs": len(times), "p50": pct(50), "p95": pct(95)},
        "passed": bool(stacks) and passed == len(stacks)}
 json.dump(out, open(report, "w"), indent=2)
 print(f"compose-corpus: {passed} of {len(stacks)} stacks run unchanged; failures by class: {classes or 'none'}; "
+      f"{len(stacks) - passed - upstream} fail on vesper only, {upstream} fail on vesper-runc too; "
       f"docker run --rm true p50 {pct(50)} ms, p95 {pct(95)} ms (report: {report})")
 PY
