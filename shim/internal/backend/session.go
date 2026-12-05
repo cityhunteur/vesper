@@ -47,6 +47,7 @@ func (m *MicroVM) socket(id string) string { return shares.JailSocket(id) }
 
 func dialPort(ctx context.Context, path string, port uint32) (*net.UnixConn, error) {
 	var last error
+	delay := 3 * time.Millisecond
 	for {
 		c, err := shares.DialUnix(ctx, path)
 		if err == nil {
@@ -79,7 +80,10 @@ func dialPort(ctx context.Context, path string, port uint32) (*net.UnixConn, err
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("connect vsock port %d: %v: %w", port, last, ctx.Err())
-		case <-time.After(20 * time.Millisecond):
+		case <-time.After(delay):
+			if delay < 20*time.Millisecond {
+				delay = min(delay*2, 20*time.Millisecond)
+			}
 		}
 	}
 }
@@ -126,12 +130,29 @@ func (m *MicroVM) OpenSession(ctx context.Context, id string, port uint32, confi
 	if line != fmt.Sprintf("READY %d", port) {
 		return nil, fmt.Errorf("guest start p%d: %s", port, line)
 	}
+	var dialed [3]*net.UnixConn
+	var dialErrs [3]error
+	var dwg sync.WaitGroup
 	for i := range uint32(3) {
-		stream, e := dialPort(startCtx, m.socket(id), port+i)
-		if e != nil {
-			return nil, e
+		dwg.Add(1)
+		go func(idx uint32) {
+			defer dwg.Done()
+			dialed[idx], dialErrs[idx] = dialPort(startCtx, m.socket(id), port+idx)
+		}(i)
+	}
+	dwg.Wait()
+	for i := range uint32(3) {
+		if dialed[i] != nil {
+			s.streams = append(s.streams, dialed[i])
 		}
-		s.streams = append(s.streams, stream)
+	}
+	for i := range uint32(3) {
+		if dialErrs[i] != nil {
+			return nil, dialErrs[i]
+		}
+	}
+	for i := range uint32(3) {
+		stream := dialed[i]
 		path := paths.Stdin
 		mode := syscall.O_RDONLY
 		if i == 1 {
@@ -143,6 +164,7 @@ func (m *MicroVM) OpenSession(ctx context.Context, id string, port uint32, confi
 			mode = syscall.O_WRONLY
 		}
 		var f io.ReadWriteCloser
+		var e error
 		if path != "" {
 			f, e = fifo.OpenFifo(life, path, mode|syscall.O_NONBLOCK, 0)
 			if e != nil {

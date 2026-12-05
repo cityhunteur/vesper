@@ -239,6 +239,9 @@ func copyFile(src, dst string) error {
 }
 
 func (m *MicroVM) Launch(ctx context.Context, id, image string, extra []string) (int, error) {
+	if pid, handled, err := m.tryWarmLaunch(ctx, id, image, extra); handled {
+		return pid, err
+	}
 	args := append([]string{"launch", id, "--rootfs", image, "--guest-exec"}, extra...)
 	out, err := exec.CommandContext(ctx, microvmBin, args...).CombinedOutput()
 	first := strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)[0]

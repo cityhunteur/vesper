@@ -26,6 +26,16 @@ case " $(cat /proc/cmdline) " in *" vesper_crash=1 "*) echo VESPER-TEST-CRASH; p
 /bin/busybox modprobe -a virtio_mmio virtio_balloon virtio_mem >/dev/null 2>&1 || echo "VESPER-MODULES-FAILED"
 # TD-099: the guest's uptime on the two ready lines times the boot; consumers match the marker as a substring.
 echo "VESPER-MICROVM-OK up=$(cut -d' ' -f1 /proc/uptime)"
+# Warm standby microVM (TD-100): boot once with all modules loaded and runtime digests verified,
+# eth0 and eth1 left DOWN, and /dev/vda unmounted until one-shot CONFIGURE over vsock (SEC-05, REL-04, REL-05).
+if /bin/busybox grep -q 'vesper_warm_standby=1' /proc/cmdline; then
+  /bin/busybox modprobe -a virtio_mmio failover net_failover virtio_net vsock vmw_vsock_virtio_transport_common vmw_vsock_virtio_transport virtio_blk crc32c_generic libcrc32c ext4 overlay >/dev/null 2>&1 || echo "VESPER-MODULES-FAILED"
+  ip link set dev lo up
+  for i in $(seq 1 40); do [ -e /sys/class/net/eth0 ] && [ -e /sys/class/net/eth1 ] && [ -b /dev/vda ] && break; sleep 0.02; done
+  digest_ok
+  : > /run/vesper-warm-standby
+  exec /sbin/tini-static -- /usr/bin/vesper-console serve --warm-standby
+fi
 # vesper_console_flood=BYTES writes BYTES of text to the console, then VESPER-FLOOD-DONE: the bounds suite checks
 # that the console log stays bounded (TD-055).
 flood=$(/bin/busybox sed -n 's/.*vesper_console_flood=\([0-9]*\).*/\1/p' /proc/cmdline)
@@ -103,7 +113,12 @@ if [ -n "$dns" ] && [ -n "$net" ]; then
     digest_ok
     socat -t 5 UDP4-RECVFROM:53,bind=127.0.0.11,fork UDP4-SENDTO:169.254.78.1:53 </dev/null >/dev/null 2>&1 &
     socat TCP4-LISTEN:53,bind=127.0.0.11,fork,reuseaddr TCP4:169.254.78.1:53 </dev/null >/dev/null 2>&1 &
-    echo "VESPER-DNS-OK ${dns}"
+    # Wait until both exact loopback sockets are bound before reporting DNS ready (REL-06, TD-113 COR-01).
+    if /usr/bin/vesper-console wait-dns >/dev/null 2>&1; then
+      echo "VESPER-DNS-OK ${dns}"
+    else
+      netfail=1; echo "VESPER-DNS-FAILED forwarders not listening"
+    fi
   else
     netfail=1; echo "VESPER-DNS-FAILED"
   fi
@@ -184,7 +199,7 @@ if /bin/busybox grep -q vesper_rootfs=1 /proc/cmdline; then
         i=0; until [ -S /run/vesper/docker-api.sock ] || [ "$i" -ge 40 ]; do sleep 0.05; i=$((i+1)); done
         [ -S /run/vesper/docker-api.sock ] || echo "VESPER-DOCKERAPI-FAILED"
       fi
-      exec /sbin/tini-static -- /usr/bin/socat VSOCK-LISTEN:1025,reuseaddr,fork EXEC:/bin/vesper-guest-session
+      exec /sbin/tini-static -- /usr/bin/vesper-console serve
     fi
     if grep -q vesper_runc_smoke=1 /proc/cmdline; then
       echo VESPER-KERNEL-CONFIG-BEGIN

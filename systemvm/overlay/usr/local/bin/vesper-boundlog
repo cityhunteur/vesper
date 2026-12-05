@@ -26,6 +26,10 @@ while IFS= read -r -n 4096 line || [ -n "$line" ]; do
   n=$((n + ${#line} + 1))
   if [ "$n" -ge "$max" ]; then
     exec 3>&-
+    if [ -r "$f.moved" ]; then
+      nf=$(cat "$f.moved" 2>/dev/null)
+      case "$nf" in /var/log/vesper-microvm-*.log) rm -f "$f.moved"; f=$nf ;; esac
+    fi
     mv -f "$f" "$f.1"
     exec 3>>"$f"
     n=0

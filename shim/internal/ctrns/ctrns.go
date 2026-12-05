@@ -10,17 +10,20 @@
 package ctrns
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/cityhunteur/vesper/shim/internal/warmpool"
 	"golang.org/x/sys/unix"
 )
 
@@ -120,4 +123,194 @@ func Release(ctx context.Context, id string) error {
 func Exists(id string) bool {
 	_, err := os.Stat(Path(id))
 	return err == nil
+}
+
+const (
+	warmTogglePath = "/run/vesper/microvm/warm-pool"
+	warmLockPath   = "/run/vesper/microvm/warm.lock"
+	warmDir        = "/run/vesper/microvm/warm"
+	fcCgroupBase   = "/sys/fs/cgroup/vesper-vms/firecracker"
+	jailUID        = 10000
+)
+
+// Claim atomically claims a pre-booted warm standby microVM and its already-prepared
+// network namespace for task id (TD-100). Returns (holderPid, true, nil) on a hit,
+// or (0, false, nil) when the warm pool is disabled or empty so the caller falls back
+// transparently to Start.
+func Claim(_ context.Context, id string, wantMemMiB int, onExit func()) (int, bool, error) {
+	if !validTaskID(id) {
+		return 0, false, nil
+	}
+	tog, err := os.ReadFile(warmTogglePath)
+	if err != nil || strings.TrimSpace(string(tog)) != "on" {
+		return 0, false, nil
+	}
+	lockFile, err := os.OpenFile(warmLockPath, os.O_CREATE|os.O_RDWR|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return 0, false, nil
+	}
+	defer lockFile.Close()
+	if err := unix.Flock(int(lockFile.Fd()), unix.LOCK_EX); err != nil {
+		return 0, false, err
+	}
+	entries, err := os.ReadDir(warmDir)
+	if err != nil {
+		return 0, false, nil
+	}
+	var readyFiles []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".ready") {
+			readyFiles = append(readyFiles, filepath.Join(warmDir, e.Name()))
+		}
+	}
+	sort.Strings(readyFiles)
+	if len(readyFiles) == 0 {
+		return 0, false, nil
+	}
+	curBoot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return 0, false, nil
+	}
+	bootID := strings.TrimSpace(string(curBoot))
+
+	for _, rf := range readyFiles {
+		meta := parseKVFile(rf)
+		slot := meta["slot"]
+		if !validWarmSlot(slot) || meta["boot_id"] != bootID {
+			continue
+		}
+		mem, _ := strconv.Atoi(meta["mem"])
+		if mem != wantMemMiB {
+			continue
+		}
+		holderPid, _ := strconv.Atoi(meta["holder"])
+		holderStart := meta["holder_start"]
+		if holderPid <= 1 || holderStart == "" {
+			continue
+		}
+		if !warmFirecrackerAlive(slot) {
+			continue
+		}
+		pidfd, err := unix.PidfdOpen(holderPid, 0)
+		if err != nil {
+			continue
+		}
+		// Re-verify starttime AFTER PidfdOpen to close any PID-reuse race.
+		gotStart, serr := warmpool.ProcStartTime(holderPid)
+		if serr != nil || gotStart != holderStart {
+			_ = unix.Close(pidfd)
+			continue
+		}
+		slotNS := filepath.Join(warmDir, slot+".ns")
+		if err := os.MkdirAll(Dir, 0o700); err != nil {
+			_ = unix.Close(pidfd)
+			return 0, false, err
+		}
+		target := Path(id)
+		f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			_ = unix.Close(pidfd)
+			return 0, false, fmt.Errorf("create namespace target %s: %w", target, err)
+		}
+		f.Close()
+		if err := unix.Mount(slotNS, target, "", unix.MS_BIND, ""); err != nil {
+			_ = os.Remove(target)
+			_ = unix.Close(pidfd)
+			return 0, false, fmt.Errorf("bind warm namespace %s -> %s: %w", slotNS, target, err)
+		}
+		holderRec := fmt.Sprintf("pid=%d start=%s\n", holderPid, holderStart)
+		if err := os.WriteFile(target+".holder", []byte(holderRec), 0o600); err != nil {
+			_ = unix.Unmount(target, unix.MNT_DETACH)
+			_ = os.Remove(target)
+			_ = unix.Close(pidfd)
+			return 0, false, err
+		}
+		if err := os.WriteFile(target+".warm", []byte(slot+"\n"), 0o600); err != nil {
+			_ = os.Remove(target + ".holder")
+			_ = unix.Unmount(target, unix.MNT_DETACH)
+			_ = os.Remove(target)
+			_ = unix.Close(pidfd)
+			return 0, false, err
+		}
+		_ = os.Remove(rf)
+		_ = unix.Unmount(slotNS, unix.MNT_DETACH)
+		_ = os.Remove(slotNS)
+
+		// Watch the holder's pidfd so holderGone fires if the holder dies while running.
+		go func(fd int, cb func()) {
+			defer unix.Close(fd)
+			fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+			for {
+				n, err := unix.Poll(fds, -1)
+				if err == unix.EINTR {
+					continue
+				}
+				if err != nil || n > 0 {
+					break
+				}
+			}
+			if cb != nil {
+				cb()
+			}
+		}(pidfd, onExit)
+
+		return holderPid, true, nil
+	}
+	return 0, false, nil
+}
+
+func validTaskID(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func validWarmSlot(s string) bool {
+	return strings.HasPrefix(s, "warm-") && validTaskID(s)
+}
+
+func parseKVFile(path string) map[string]string {
+	out := map[string]string{}
+	f, err := os.Open(path)
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		k, v, ok := strings.Cut(sc.Text(), "=")
+		if ok {
+			out[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		}
+	}
+	return out
+}
+
+func warmFirecrackerAlive(slot string) bool {
+	raw, err := os.ReadFile(filepath.Join(fcCgroupBase, slot, "cgroup.procs"))
+	if err != nil {
+		return false
+	}
+	for _, field := range strings.Fields(string(raw)) {
+		pid, err := strconv.Atoi(field)
+		if err != nil || pid <= 1 {
+			continue
+		}
+		var st unix.Stat_t
+		if err := unix.Stat(fmt.Sprintf("/proc/%d", pid), &st); err != nil || st.Uid != jailUID {
+			continue
+		}
+		comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+		if err == nil && strings.TrimSpace(string(comm)) == "firecracker" {
+			return true
+		}
+	}
+	return false
 }

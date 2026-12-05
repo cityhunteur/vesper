@@ -48,6 +48,8 @@ APK_ARGS+=(--file "${ROOT_DIR}/build/shim/vesper-stream-relay:/usr/bin/vesper-st
 APK_ARGS+=(--file "${ROOT_DIR}/build/shim/vesper-docker-ro:/usr/bin/vesper-docker-ro:0755")
 # The DNS forwarder for containers (TD-039, D-117); etc/init.d/vesper-dns runs it.
 APK_ARGS+=(--file "${ROOT_DIR}/build/shim/vesper-dns:/usr/bin/vesper-dns:0755")
+# The chroot-confined Firecracker snapshot create/restore helper (TD-100).
+APK_ARGS+=(--file "${ROOT_DIR}/build/shim/vesper-warm:/usr/bin/vesper-warm:0755")
 # The patched unfsd it runs (D-044; built by scripts/systemvm/build-unfs3.sh, which CI repeats on arm64). Checked
 # against its pinned digest here, so the overlay never ships a binary that differs from the reviewed one.
 (cd "${ROOT_DIR}/third_party/unfs3" && shasum -a 256 -c unfsd-aarch64.sha256 >/dev/null) \

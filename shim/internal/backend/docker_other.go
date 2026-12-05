@@ -29,3 +29,7 @@ func (m *MicroVM) PrepareVolume(context.Context, string, string, []specs.LinuxID
 func (m *MicroVM) RelayDockerAPI(string) (io.Closer, error) {
 	return nil, errors.New("the Docker API relay needs Linux")
 }
+
+func (m *MicroVM) tryWarmLaunch(context.Context, string, string, []string) (int, bool, error) {
+	return 0, false, nil
+}

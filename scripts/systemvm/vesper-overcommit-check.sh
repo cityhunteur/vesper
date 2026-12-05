@@ -106,7 +106,10 @@ fi
 
 # --- bookings_released ------------------------------------------------------------------------------------------
 sweep; sleep 2
+# Drain idle warm standby slots (TD-100) before verifying zero leaked workload bookings, then refill asynchronously.
+ctl microvm -- warm-pool drain >/dev/null 2>&1 || true
 c="$(committed)"
+ctl microvm -- warm-pool refill-async >/dev/null 2>&1 || true
 [ "${c}" = 0 ] && record bookings_released true "committed=${c}" || record bookings_released false "committed=${c:-unread}"
 
 passed=true; for s in "${steps[@]}"; do case "$s" in *'"ok":false'*) passed=false ;; esac; done

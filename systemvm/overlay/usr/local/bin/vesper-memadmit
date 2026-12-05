@@ -13,6 +13,7 @@
 # usage: vesper-memadmit acquire OWNER ID BYTES [OUTSIDE] -> ADMIT ... | ERR memory|parent|lock: ... (rc 1); OUTSIDE
 #                                          is the part of BYTES the launch uses outside the parent (tmpfs copies)
 #        vesper-memadmit release OWNER ID
+#        vesper-memadmit transfer OWNER OLD_ID NEW_ID
 #        vesper-memadmit setup                   -> PARENT path=P max=N (makes the parent and both owners' cgroups)
 #        vesper-memadmit status                  -> MEMBUDGET total=N reserve=N budget=N committed=N entries=N outside=N cap=N
 #        vesper-memadmit test-reserve BYTES|clear test hook: override the reserve until reboot
@@ -83,7 +84,12 @@ committed() {
     name=${e##*/}; owner=${name%%.*}; id=${name#*.}
     read -r bytes eo < "$e" 2>/dev/null; digits "${eo:-}" || eo=0
     age=$(( t - $(stat -c %Y "$e" 2>/dev/null || echo 0) ))
-    if digits "${bytes:-}" && { [ -d "$(cgroup_of "$owner" "$id")" ] || [ -d "$(jail_of "$owner" "$id")" ] || { [ "$owner" = shim ] && [ -d "$R/var/lib/vesper/state/microvm/jailer/firecracker/$id" ]; } || [ "$age" -lt "$PENDING_S" ]; }; then
+    cg_mapped=""
+    if [ "$owner" = shim ] && [ -r "$R/run/vesper/microvm/cgroup.$id" ]; then
+      cm=$(cat "$R/run/vesper/microvm/cgroup.$id" 2>/dev/null)
+      valid_id "$cm" && [ -d "$(cgroup_of shim "$cm")" ] && cg_mapped=1
+    fi
+    if digits "${bytes:-}" && { [ -d "$(cgroup_of "$owner" "$id")" ] || [ -n "$cg_mapped" ] || [ -d "$(jail_of "$owner" "$id")" ] || { [ "$owner" = shim ] && [ -d "$R/var/lib/vesper/state/microvm/jailer/firecracker/$id" ]; } || [ "$age" -lt "$PENDING_S" ]; }; then
       sum=$((sum + bytes)); n=$((n + 1)); out=$((out + eo))
     else
       rm -f "$e"
@@ -131,6 +137,15 @@ case "$cmd" in
     with_lock; rm -f "$DIR/$owner.$id"
     # The cap goes back up by what the entry had outside; if that fails, it stays lower, which is safe.
     set -- $(committed); setup "$3" >/dev/null 2>&1 ;;
+  transfer)
+    owner=${1:-}; old_id=${2:-}; new_id=${3:-}
+    case "$owner" in shim|vesperd) ;; *) echo "ERR usage: transfer shim|vesperd OLD_ID NEW_ID"; exit 2 ;; esac
+    valid_id "$old_id" && valid_id "$new_id" || { echo "ERR usage: transfer shim|vesperd OLD_ID NEW_ID"; exit 2; }
+    with_lock
+    [ -f "$DIR/$owner.$old_id" ] || { echo "ERR transfer: no entry for $owner $old_id"; exit 1; }
+    [ ! -f "$DIR/$owner.$new_id" ] || { echo "ERR transfer: entry for $owner $new_id already exists"; exit 1; }
+    mv "$DIR/$owner.$old_id" "$DIR/$owner.$new_id" && touch -c "$DIR/$owner.$new_id" || { echo "ERR transfer: rename failed"; exit 1; }
+    echo "TRANSFER $owner $old_id $new_id" ;;
   setup)
     with_lock; set -- $(committed)
     setup "$3" || { echo "ERR parent: the memory cgroup $PARENT could not be made or capped"; exit 1; }
@@ -156,5 +171,5 @@ case "$cmd" in
       echo "ERR reserve: the parent's cap could not follow it; the reserve stays $(reserve) bytes"; exit 1
     fi
     echo "RESERVE bytes=$(reserve)" ;;
-  *) echo "ERR usage: vesper-memadmit acquire|release|setup|status|test-reserve"; exit 2 ;;
+  *) echo "ERR usage: vesper-memadmit acquire|release|transfer|setup|status|test-reserve"; exit 2 ;;
 esac

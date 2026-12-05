@@ -207,6 +207,7 @@ func hasShareNet(args []string) bool {
 // The namespace holder, replaceable in tests.
 var (
 	startNetns   = ctrns.Start
+	claimNetns   = ctrns.Claim
 	releaseNetns = ctrns.Release
 )
 
@@ -295,12 +296,31 @@ func (s *Service) createDocker(ctx context.Context, r *taskAPI.CreateTaskRequest
 		volumeArgs = append(volumeArgs, "--volume", vi)
 	}
 	netnsAt := time.Now()
-	holder, err := startNetns(ctx, r.ID, func() { s.holderGone(r.ID) })
-	if err != nil {
-		return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "%v", err)
+	var holder int
+	var warmClaimed bool
+	if len(plan.Shares) == 0 && len(vols) == 0 && !bundle.WantsDockerAPI(spec) && size.VCPUs == 1 && !size.Reserved {
+		holder, warmClaimed, err = claimNetns(ctx, r.ID, size.MemMiB, func() { s.holderGone(r.ID) })
+		if err != nil {
+			log.G(ctx).WithError(err).Warn("warm standby claim failed; falling back to cold start")
+			warmClaimed = false
+		}
+	}
+	if !warmClaimed {
+		holder, err = startNetns(ctx, r.ID, func() { s.holderGone(r.ID) })
+		if err != nil {
+			return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "%v", err)
+		}
+	}
+	if warmClaimed {
+		type warmPrestager interface {
+			StartPrestageWarmRootfs(id, rootfs string)
+		}
+		if wp, ok := s.backend.(warmPrestager); ok {
+			wp.StartPrestageWarmRootfs(r.ID, image)
+		}
 	}
 	// TD-099: one line for each stage of a start; scripts/systemvm/launch-stages.sh reads them.
-	log.G(ctx).WithFields(log.Fields{"task": r.ID, "drive": image, "built": built,
+	log.G(ctx).WithFields(log.Fields{"task": r.ID, "drive": image, "built": built, "warm_claimed": warmClaimed,
 		"drive_ms": netnsAt.Sub(driveAt).Milliseconds(), "netns_ms": time.Since(netnsAt).Milliseconds()}).Info("docker drive ready")
 	t.Image, t.Docker, t.Holder = image, true, holder
 	t.SetCreatedPid(holder)
@@ -669,17 +689,30 @@ func (s *Service) Delete(ctx context.Context, r *taskAPI.DeleteRequest) (*taskAP
 	s.persist(ctx, t)
 	cleanupAt := time.Now()
 	t.closeDockerAPI()
-	if err := s.backend.Cleanup(ctx, t.ID, true); err != nil {
-		log.G(ctx).WithError(err).Warn("microVM cleanup on delete")
+	type fastDockerDeleter interface {
+		FastDeleteDocker(ctx context.Context, id string) bool
 	}
-	log.G(ctx).WithFields(log.Fields{"task": t.ID, "cleanup_ms": time.Since(cleanupAt).Milliseconds()}).Info("microVM cleaned up (TD-099)")
-	if t.Docker {
-		// The drive is the container's own and outlives the task (ADR 0011 §5); the namespace goes with it.
-		if err := releaseNetns(ctx, t.ID); err != nil {
-			log.G(ctx).WithError(err).Warn("network namespace release on delete")
+	fastDeleted := false
+	if t.Docker && !hasShareNet(t.LaunchArgs) && !hasArg(t.LaunchArgs, "--volume") {
+		if fd, ok := s.backend.(fastDockerDeleter); ok {
+			fastDeleted = fd.FastDeleteDocker(ctx, t.ID)
 		}
+	}
+	if fastDeleted {
+		log.G(ctx).WithFields(log.Fields{"task": t.ID, "cleanup_ms": time.Since(cleanupAt).Milliseconds(), "fast_delete": true}).Info("microVM cleaned up (TD-099)")
 	} else {
-		_ = os.Remove(t.Image)
+		if err := s.backend.Cleanup(ctx, t.ID, true); err != nil {
+			log.G(ctx).WithError(err).Warn("microVM cleanup on delete")
+		}
+		log.G(ctx).WithFields(log.Fields{"task": t.ID, "cleanup_ms": time.Since(cleanupAt).Milliseconds()}).Info("microVM cleaned up (TD-099)")
+		if t.Docker {
+			// The drive is the container's own and outlives the task (ADR 0011 §5); the namespace goes with it.
+			if err := releaseNetns(ctx, t.ID); err != nil {
+				log.G(ctx).WithError(err).Warn("network namespace release on delete")
+			}
+		} else {
+			_ = os.Remove(t.Image)
+		}
 	}
 	_ = mount.UnmountAll(filepath.Join(t.Bundle, "rootfs"), 0)
 	status, at := t.Exit()

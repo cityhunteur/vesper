@@ -80,15 +80,24 @@ JUID=10000
 JGID=10000
 MARKER="VESPER-MICROVM-OK"
 
-# The jailer execs the binary by its chroot-relative name, so match on "firecracker --id <ID> ". The uid filter
-# keeps the shim's lookups off vesperd microVMs, which run as uid 20000 and may use the same id (ADR 0007).
-# A match must also sit in the microVM's own cgroup (the jailer puts it there before it execs): a container process
-# run as uid 10000 with a look-alike command line is in Docker's cgroup, so it can neither pass for a microVM nor
-# hold the reaper off one.
+# Each microVM's Firecracker process is the only uid-JUID "firecracker" in its cgroup ($FC_CG/$(cg_name ID)):
+# a claimed warm standby microVM keeps its original standby cgroup directory (mapped via $STATE/cgroup.<ID>)
+# so cgroup v2 preserves 100% of boot memory charges under memory.max (TD-100, ARC-02).
+cg_name() {
+  if [ -r "$STATE/cgroup.$1" ]; then
+    cg_m=$(cat "$STATE/cgroup.$1" 2>/dev/null)
+    valid_id "$cg_m" && { echo "$cg_m"; return 0; }
+  fi
+  echo "$1"
+}
 fcpid() {
-  for fp in $(pgrep -u "$JUID" -f "firecracker --id $1 " 2>/dev/null); do
-    grep -q "^0::.*/firecracker/$1\$" "/proc/$fp/cgroup" 2>/dev/null && { echo "$fp"; return 0; }
-  done
+  fp_cg=$(cg_name "$1")
+  if [ -r "$FC_CG/$fp_cg/cgroup.procs" ]; then
+    for fp in $(cat "$FC_CG/$fp_cg/cgroup.procs" 2>/dev/null); do
+      [ "$(stat -c %u "/proc/$fp" 2>/dev/null)" = "$JUID" ] || continue
+      [ "$(cat "/proc/$fp/comm" 2>/dev/null)" = firecracker ] && { echo "$fp"; return 0; }
+    done
+  fi
 }
 now_ms() { awk '{printf "%d", $1 * 1000}' /proc/uptime; }
 logfile() { echo "/var/log/vesper-microvm-$1.log"; }
@@ -133,6 +142,12 @@ CTRNS=$STATE/ctrns                 # a Docker task's network namespace, bound by
 DISK_JAIL=/var/lib/vesper/state/microvm/jailer   # a Docker task's jail, on the data disk beside its drive (ADR 0011 §5)
 DRIVES=/var/lib/vesper/state/microvm/drives      # one drive per Docker container, swept when dockerd has forgotten it
 VOLUMES=/var/lib/vesper/state/microvm/volumes    # one image per named volume of vesper containers (D-120)
+WARM_DIR=$STATE/warm                             # live pre-booted standby microVMs (TD-100)
+WARM_LOCK=$STATE/warm.lock                       # serialises standby build, claim and drain
+WARM_BUILD_LOCK=$STATE/warm-build.lock           # coalesces async background refills
+WARM_TOGGLE=$STATE/warm-pool                     # runtime switch: "on" or "off"
+WARM_STATS=$STATE/warm.stats                     # hit/miss/refills/failures counters
+WARM_TARGET=2                                    # standby slots kept ready when budget permits (drained on pressure)
 REC=$STATE/records                 # records/<id>: "pid=<launch pid> start=<its start time> t=<epoch>"
 LOCK=$STATE/lock                   # serialises record and namespace creation with the reaper
 JUSER=vesper-shim-jail             # the uid 10000 user: the tap owner is given by name (netns.sh)
@@ -308,7 +323,7 @@ reap() { # one pass under the lock launch takes
   # A Docker task's namespace whose shim is gone (ADR 0011 §6): containerd's shim delete normally takes it down.
   for f in "$CTRNS"/*; do
     [ -e "$f" ] || continue
-    case "$f" in *.holder) continue ;; esac
+    case "$f" in *.holder|*.warm) continue ;; esac
     nid=${f##*/}
     valid_id "$nid" || continue
     [ -n "$(shim_for "$nid")" ] && continue
@@ -317,10 +332,12 @@ reap() { # one pass under the lock launch takes
     case "$out" in "CTRNS $nid down") echo "REAPED $nid namespace of a gone task"; reaped=$((reaped + 1)) ;; *) echo "KEPT $nid $out" ;; esac
   done
   # A data-disk jail with no Firecracker, no shim and no namespace is left from a failed launch or cleanup.
+  # Skip active warm standby slots (.ready or .building) so reap() never races warm_refill (REL-03).
   for j in "$DISK_JAIL"/firecracker/*; do
     [ -e "$j" ] || continue
     jid=${j##*/}
     valid_id "$jid" || continue
+    [ -f "$WARM_DIR/$jid.ready" ] || [ -f "$WARM_DIR/$jid.building" ] && continue
     [ -n "$(fcpid "$jid")" ] && continue
     [ -n "$(shim_for "$jid")" ] && continue
     [ -e "$CTRNS/$jid" ] && continue
@@ -336,10 +353,17 @@ reap() { # one pass under the lock launch takes
     [ -n "$(shim_for "$lid")" ] && continue
     age=$((now - $(stat -c %Y "$lf" 2>/dev/null || echo "$now")))
     [ "$age" -ge "$LOG_KEEP_S" ] || continue
-    rm -f "$lf" "$lf.1" "/var/log/vesper-unfs-$lid.log" "/var/log/vesper-unfs-$lid.log.1"
+    rm -f "$lf" "$lf.1" "$lf.moved" "/var/log/vesper-unfs-$lid.log" "/var/log/vesper-unfs-$lid.log.1"
     echo "PRUNED $lid log age=$age"
   done
+  # Prune stale .log.moved redirect markers left by claimed warm standby slots (SEC-08).
+  for mf in /var/log/vesper-microvm-*.log.moved; do
+    [ -f "$mf" ] || continue
+    mage=$((now - $(stat -c %Y "$mf" 2>/dev/null || echo "$now")))
+    [ "$mage" -ge "$LOG_KEEP_S" ] && rm -f "$mf"
+  done
   unlock
+  warm_reap
   drives_sweep
   volumes_sweep > /dev/null
   echo "REAP $reaped"
@@ -428,6 +452,7 @@ reap_loop() { # INTERVAL: what the vesper-microvm-reaper service runs
 }
 
 prepare() {
+  force_prep=0; [ "${1:-}" = --force ] && force_prep=1
   # The kernel and initramfs every microVM boots come from $MVM. It must be root's own directory: dockerd would
   # create a missing one for a container, which could then plant them (GH #194).
   mkdir -p "$MVM" && [ ! -L "$MVM" ] && [ "$(stat -c %u "$MVM")" = 0 ] || { echo "ERR $MVM is not a root-owned directory"; return 1; }
@@ -435,6 +460,19 @@ prepare() {
   # The shim's launches and vesperd's call this outside one common lock: two first launches at once would build into
   # the same tree and temporary files (council D-112). The lock ends with the subshell or the process.
   exec 8>"$MVM/.prepare.lock" && flock 8 || { echo "ERR prepare lock"; return 1; }
+  # Verified per-boot fast path (PERF-02, SEC-10): if Image, initrd.gz, and initrd.sha256 exist for this boot_id
+  # and every tracked script/binary + Image/initrd.gz matches its recorded (inode:size:mtime) fingerprint, skip
+  # repeating ldd + sha256sum (~50 ms saved per launch). --force always recomputes.
+  boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo noboot)
+  if [ "$force_prep" = 0 ] && [ -f "$MVM/Image" ] && [ -f "$MVM/initrd.gz" ] && [ -f "$MVM/initrd.sha256" ] \
+     && [ -f "$MVM/initrd.fast" ] && [ -f "$MVM/initrd.files" ]; then
+    # shellcheck disable=SC2046
+    cur_fp="$boot_id $(stat -c '%i:%s:%Y' "$MVM/Image" "$MVM/initrd.gz" $(cat "$MVM/initrd.files") 2>/dev/null | tr '\n' ' ')"
+    if [ "$cur_fp" = "$(cat "$MVM/initrd.fast" 2>/dev/null)" ]; then
+      echo "PREPARED kernel=$(stat -c %s "$MVM/Image") initrd=$(stat -c %s "$MVM/initrd.gz") firecracker=$(cat "$MVM/fc.version" 2>/dev/null)"
+      return 0
+    fi
+  fi
   if [ ! -f "$MVM/Image" ]; then
     # The ISO kernel is an EFI zboot PE: gzip payload at the offset/size stored at bytes 8..16.
     k=/media/vda/boot/vmlinuz-virt
@@ -444,10 +482,12 @@ prepare() {
     (set -o pipefail; tail -c "+$((off + 1))" "$k" | head -c "$size" | gunzip -c > "$MVM/Image.tmp") \
       && mv "$MVM/Image.tmp" "$MVM/Image" || { rm -f "$MVM/Image.tmp"; echo "ERR kernel unpack failed"; return 1; }
   fi
+  [ -f "$MVM/Image.sha256" ] || sha256sum "$MVM/Image" | cut -d ' ' -f 1 > "$MVM/Image.sha256"
   # Runtime bytes inherit the package-lock and ISO digests verified by build-overlay.sh.
   libs=$(for bin in /usr/bin/runc /usr/bin/socat; do ldd "$bin" || exit 1; done 2>&1) || { echo "ERR runtime library closure: $libs"; return 1; }
   runtime_files="/sbin/tini-static /usr/bin/vesper-console /bin/busybox /lib/ld-musl-aarch64.so.1 /usr/bin/runc /usr/bin/socat $(printf '%s\n' "$libs" | awk '{for(i=1;i<=NF;i++) if ($i ~ /^\//) print $i}' | sort -u)"
-  stamp=$(sha256sum /usr/local/bin/vesper-microvm /usr/local/bin/vesper-microvm-init /usr/local/bin/vesper-guest-session $runtime_files | sha256sum | cut -d ' ' -f 1)
+  tracked_files="/usr/local/bin/vesper-microvm /usr/local/bin/vesper-microvm-init /usr/local/bin/vesper-guest-session $runtime_files"
+  stamp=$(sha256sum $tracked_files | sha256sum | cut -d ' ' -f 1)
   if [ ! -f "$MVM/initrd.gz" ] || [ "$(cat "$MVM/initrd.sha256" 2>/dev/null)" != "$stamp" ]; then
     rm -rf "$MVM/initroot"
     mkdir -p "$MVM/initroot/bin" "$MVM/initroot/lib" "$MVM/initroot/dev" "$MVM/initroot/proc" "$MVM/initroot/sys"
@@ -507,7 +547,13 @@ prepare() {
     # The tree is in initrd.gz now, and $MVM is on the tmpfs root: keeping it would hold about 32 MB (TD-100 G2).
     rm -rf "$MVM/initroot"
   fi
-  echo "PREPARED kernel=$(stat -c %s "$MVM/Image") initrd=$(stat -c %s "$MVM/initrd.gz") firecracker=$("$FC_DIR/firecracker" --version 2>/dev/null | head -1)"
+  fcver=$("$FC_DIR/firecracker" --version 2>/dev/null | head -1)
+  printf '%s\n' "$fcver" > "$MVM/fc.version.tmp" && mv "$MVM/fc.version.tmp" "$MVM/fc.version"
+  printf '%s\n' "$tracked_files" > "$MVM/initrd.files.tmp" && mv "$MVM/initrd.files.tmp" "$MVM/initrd.files"
+  # shellcheck disable=SC2086
+  printf '%s' "$boot_id $(stat -c '%i:%s:%Y' "$MVM/Image" "$MVM/initrd.gz" $tracked_files 2>/dev/null | tr '\n' ' ')" > "$MVM/initrd.fast.tmp" \
+    && mv "$MVM/initrd.fast.tmp" "$MVM/initrd.fast"
+  echo "PREPARED kernel=$(stat -c %s "$MVM/Image") initrd=$(stat -c %s "$MVM/initrd.gz") firecracker=$fcver"
 }
 
 # ---- share server (ADR 0009, GH #160 M3) ----
@@ -715,6 +761,7 @@ jail_base() { if [ -e "$CTRNS/$1" ]; then echo "$DISK_JAIL"; else echo "$JAIL"; 
 ctrns_links() {
   cl_f="$CTRNS/$1"
   cl_nics=""; cl_boot=""
+  cl_data_count=0; cl_mac0=""; cl_addr0=""; cl_gw0=""; cl_mtu0=""; cl_dns0=""
   cl_ifs=$(nsenter --net="$cl_f" ip -o link 2>/dev/null | awk -F': ' '{print $2}' | sed 's/@.*//' | grep -v '^lo$' | sort | tr '\n' ' ' | sed 's/ $//')
   [ -n "$cl_ifs" ] && { ctrns_data_links "$1" || return 1; }
   if [ "${2:-0}" = 1 ]; then
@@ -726,6 +773,8 @@ ctrns_links() {
   [ -z "$cl_nics" ] && return 0
   echo ",\"network-interfaces\":[$cl_nics]"
   echo "$cl_boot"
+  # Line 3: validated link summary for snapshot-restore CONFIGURE (ARC-02; never eval'd).
+  echo "${cl_data_count}|${cl_mac0}|${cl_addr0}|${cl_gw0}|${cl_mtu0}|${cl_dns0}"
 }
 # ctrns_share_link ID: the share link (ADR 0011 §3, slice 4). vh1, made with vh0 in the share namespace, moves into
 # the container's namespace through a helper this function starts there and holds, so the pid it names cannot be
@@ -773,55 +822,54 @@ ctrns_data_links() {
     ctrns_data_link "$1" "$cl_k" || return 1
     cl_k=$((cl_k + 1))
   done
+  cl_data_count=$cl_k
   ctrns_dns_link "$1" "$cl_k"
 }
 # ctrns_data_link ID K: the data link of network K: tap vdK carries the frames of ethK, and the guest's device K has
-# the address of ethK (adds to cl_nics and cl_boot); a reason on failure.
+# the address of ethK (adds to cl_nics and cl_boot); a reason on failure. Runs inspection + tc setup in a single
+# nsenter invocation to reduce per-launch fork overhead (SEC-10, ARC-02).
 ctrns_data_link() {
   cl_f="$CTRNS/$1"; cl_dev="eth$2"; cl_tap="vd$2"
-  cl_addr=$(nsenter --net="$cl_f" ip -o -4 addr show dev "$cl_dev" | awk '{print $4}')
-  [ "$(printf '%s\n' "$cl_addr" | grep -c .)" = 1 ] || { echo "$cl_dev needs exactly one IPv4 address, it has: ${cl_addr:-none}"; return 1; }
-  [ -z "$(nsenter --net="$cl_f" ip -o -6 addr show dev "$cl_dev" scope global 2>/dev/null)" ] || { echo "IPv6 networks are refused for the vesper runtime (ADR 0011)"; return 1; }
-  # The guest's MAC is the container's own, derived from its id (stable across its starts, unique per container):
-  # dockerd sets the final MAC only after the task starts, and until then the interface may carry a placeholder that
-  # other containers share. Peers learn the guest's MAC by ARP; `docker inspect` reports dockerd's (TD-086).
-  # Each further network has a MAC of its own, from the id and the network's number.
   if [ "$2" = 0 ]; then cl_seed=$1; else cl_seed="$1:$2"; fi
   cl_mac=$(printf '%s' "$cl_seed" | sha256sum | sed 's/^\(..\)\(..\)\(..\)\(..\)\(..\).*/02:\1:\2:\3:\4:\5/')
-  # From ip, not /sys: nsenter changes the network namespace and leaves /sys the System VM's own, whose eth0 is
-  # another device (the MTU of a container on eth0 was read from there until TD-111).
-  cl_mtu=$(nsenter --net="$cl_f" ip -o link show dev "$cl_dev" | sed -n 's/.* mtu \([0-9]*\).*/\1/p')
-  digits "$cl_mtu" || { echo "$cl_dev has no MTU"; return 1; }
   cl_gw=""; [ "${cl_def%% *}" = "$cl_dev" ] && cl_gw=${cl_def#* }
-  cl_ip=${cl_addr%/*}
-  # The tap carries the guest's frames; the interface's are redirected to it before the namespace's stack sees them,
-  # and the guest's are passed to the interface only from this link's MAC and address (an allow-list, council SEC-5),
-  # so a guest cannot send on one network with the address it has on another.
   cl_why=$(vnetns_tap "$cl_f" "$JUSER" "$cl_tap") || { echo "data link $cl_dev: $cl_why"; return 1; }
-  nsenter --net="$cl_f" sh -c '
+  cl_meta=$(nsenter --net="$cl_f" sh -c '
     set -e
-    DEV=$5; TAP=$6
-    ip link set dev "$TAP" mtu "$2" up
+    DEV=$1; TAP=$2; MAC=$3
+    ADDR=$(ip -o -4 addr show dev "$DEV" | awk "{print \$4}")
+    [ "$(printf "%s\n" "$ADDR" | grep -c .)" = 1 ] || { echo "ERR $DEV needs exactly one IPv4 address, it has: ${ADDR:-none}"; exit 1; }
+    [ -z "$(ip -o -6 addr show dev "$DEV" scope global 2>/dev/null)" ] || { echo "ERR IPv6 networks are refused for the vesper runtime (ADR 0011)"; exit 1; }
+    MTU=$(ip -o link show dev "$DEV" | sed -n "s/.* mtu \([0-9]*\).*/\1/p")
+    case "$MTU" in ""|*[!0-9]*) echo "ERR $DEV has no MTU"; exit 1 ;; esac
+    IP=${ADDR%/*}
+    ip link set dev "$TAP" mtu "$MTU" up
     tc qdisc add dev "$DEV" ingress
-    # dockerd announces the container address with its own MAC for the interface, twice, about a second apart, as
-    # the guest starts (measured, TD-106, D-118). A neighbour that keeps that MAC sends the guest frames it would
-    # drop, so an IPv4 frame to the container address, and an ARP frame that asks for it, get the guest MAC as their
-    # destination. Every other frame passes as it is, so the guest still drops a flooded frame that is for another
-    # station. (The first form needs act_skbmod, the second act_pedit; this output goes to the caller, so the first
-    # is silent.)
     tomac() {
       tc filter add dev "$DEV" parent ffff: "$@" action skbmod set dmac "$MAC" pipe action mirred egress redirect dev "$TAP" 2>/dev/null \
         || tc filter add dev "$DEV" parent ffff: "$@" action pedit ex munge eth dst set "$MAC" pipe action mirred egress redirect dev "$TAP"
     }
-    MAC=$3
-    tomac prio 1 protocol ip flower dst_ip "$4"
-    tomac prio 2 protocol arp flower arp_tip "$4"
+    tomac prio 1 protocol ip flower dst_ip "$IP"
+    tomac prio 2 protocol arp flower arp_tip "$IP"
     tc filter add dev "$DEV" parent ffff: prio 9 matchall action mirred egress redirect dev "$TAP"
     tc qdisc add dev "$TAP" ingress
-    tc filter add dev "$TAP" parent ffff: prio 1 protocol ip flower src_mac "$3" src_ip "$4" action mirred egress redirect dev "$DEV"
-    tc filter add dev "$TAP" parent ffff: prio 2 protocol arp flower src_mac "$3" arp_sip "$4" arp_sha "$3" action mirred egress redirect dev "$DEV"
-    tc filter add dev "$TAP" parent ffff: prio 9 matchall action drop' sh "$JUSER" "$cl_mtu" "$cl_mac" "$cl_ip" "$cl_dev" "$cl_tap" 2>&1 \
-    || { echo "data link $cl_dev: tc failed"; return 1; }
+    tc filter add dev "$TAP" parent ffff: prio 1 protocol ip flower src_mac "$MAC" src_ip "$IP" action mirred egress redirect dev "$DEV"
+    tc filter add dev "$TAP" parent ffff: prio 2 protocol arp flower src_mac "$MAC" arp_sip "$IP" arp_sha "$MAC" action mirred egress redirect dev "$DEV"
+    tc filter add dev "$TAP" parent ffff: prio 9 matchall action drop
+    printf "OK %s %s\n" "$ADDR" "$MTU"' sh "$cl_dev" "$cl_tap" "$cl_mac" 2>&1) || {
+      case "$cl_meta" in
+        ERR\ *) echo "${cl_meta#ERR }" ;;
+        *) echo "data link $cl_dev: tc failed: $cl_meta" ;;
+      esac
+      return 1
+    }
+  cl_ok_line=$(printf '%s\n' "$cl_meta" | grep '^OK ' | tail -1)
+  cl_addr=$(printf '%s' "$cl_ok_line" | awk '{print $2}')
+  cl_mtu=$(printf '%s' "$cl_ok_line" | awk '{print $3}')
+  [ -n "$cl_addr" ] && digits "$cl_mtu" || { echo "data link $cl_dev: malformed metadata"; return 1; }
+  if [ "$2" = 0 ]; then
+    cl_mac0=$cl_mac; cl_addr0=$cl_addr; cl_gw0=$cl_gw; cl_mtu0=$cl_mtu
+  fi
   cl_nics="${cl_nics:+$cl_nics,}{\"iface_id\":\"$cl_dev\",\"host_dev_name\":\"$cl_tap\",\"guest_mac\":\"$cl_mac\"}"
   # vesper_net and vesper_mtu are eth0's, vesper_netK and vesper_mtuK those of ethK (K from 1).
   cl_sfx=$2; [ "$2" = 0 ] && cl_sfx=""
@@ -863,6 +911,7 @@ ctrns_dns_link() {
     cl_rl='{"bandwidth":{"size":1048576,"refill_time":1000},"ops":{"size":200,"refill_time":1000}}'
     cl_nics="$cl_nics,{\"iface_id\":\"eth$2\",\"host_dev_name\":\"vn0\",\"guest_mac\":\"06:00:a9:fe:4e:02\",\"rx_rate_limiter\":$cl_rl,\"tx_rate_limiter\":$cl_rl}"
     cl_boot="$cl_boot vesper_dns=169.254.78.2/30 vesper_dns_dev=eth$2"
+    cl_dns0="169.254.78.2/30"
   fi
   return 0
 }
@@ -893,6 +942,11 @@ ctrns_up() {
 ctrns_down() {
   cd_id=${1:-}; valid_id "$cd_id" || { echo "ERR bad id"; return 2; }
   cd_f="$CTRNS/$cd_id"
+  if [ -f "$cd_f.warm" ]; then
+    cd_slot=$(cat "$cd_f.warm" 2>/dev/null)
+    rm -f "$cd_f.warm"
+    [ -n "$cd_slot" ] && warm_drop_slot "$cd_slot"
+  fi
   [ -e "$cd_f" ] || [ -e "$cd_f.holder" ] || { echo "CTRNS $cd_id absent"; return 0; }
   cd_pid=$(sed -n 's/^pid=\([0-9]*\) .*/\1/p' "$cd_f.holder" 2>/dev/null); cd_start=$(sed -n 's/.* start=\([0-9]*\)$/\1/p' "$cd_f.holder" 2>/dev/null)
   ctrns_links_down "$cd_id"
@@ -923,7 +977,7 @@ drives_sweep() {
     rm -f "$d" && ds_n=$((ds_n + 1))
   done
   # A build normally takes seconds; one older than an hour belongs to a shim that is gone.
-  for b in "$DRIVES"/.build/*; do
+  for b in "$DRIVES"/.build/* "$DRIVES"/.cache/.tmp-*; do
     [ -f "$b" ] || continue
     [ $(( $(date +%s) - $(stat -c %Y "$b" 2>/dev/null || echo 0) )) -gt 3600 ] || continue
     rm -f "$b" && ds_b=$((ds_b + 1))
@@ -954,13 +1008,329 @@ volumes_sweep() {
   echo "SWEPT volumes=$vs_n"
 }
 
-# disk-sweep: at boot, before any task runs (vesper-data mount), the data-disk jails and build files of the last
-# boot go: their records, namespaces and shims were in tmpfs (council REL-2, REL-3). Drives stay.
+# disk-sweep: at boot, before any task runs (vesper-data mount), the data-disk jails and build files go: their
+# records, namespaces and shims were in tmpfs (council REL-2, REL-3). Drives and lower-layer cache stay.
 disk_sweep() {
   dk_n=0
   for j in "$DISK_JAIL"/firecracker/*; do [ -e "$j" ] || continue; rm -rf "$j" && dk_n=$((dk_n + 1)); done
-  rm -f "$DRIVES"/.build/* 2>/dev/null
+  rm -f "$DRIVES"/.build/* "$DRIVES"/.snap-reserve 2>/dev/null
   echo "SWEPT diskjails=$dk_n"
+}
+
+# ---- live standby microVM warm pool (TD-100, roadmap test 4) --------------------------------------------------
+# Keeps 1 freshly cold-booted MAP_ANONYMOUS microVM (100% 2 MiB THP, unique RNG/KASLR/boot_id, no snapshot file
+# CoW overhead) waiting on vsock 1025 with its network namespace (vd0 + vn0) ready. Claimed at Create by ctrns.Claim
+# and personalized at Start via PATCH /drives/rootfs + one-shot CONFIGURE, then refilled asynchronously.
+warm_enabled() {
+  if [ -r "$WARM_TOGGLE" ]; then
+    [ "$(cat "$WARM_TOGGLE" 2>/dev/null)" = on ]
+    return $?
+  fi
+  tr ' ' '\n' < /proc/cmdline 2>/dev/null | grep -qx 'vesper.warm-pool=1'
+}
+# Matches bundle.openMemMiB in shim/internal/bundle/size.go (D-125, TD-116).
+warm_default_mem() {
+  wm_tot=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo 2>/dev/null)
+  digits "${wm_tot:-}" || wm_tot=2048
+  wm_m=$((wm_tot / 4))
+  [ "$wm_m" -gt 1024 ] && wm_m=1024
+  [ "$wm_m" -lt "$MEM_MIB" ] && wm_m=$MEM_MIB
+  echo $((wm_m + wm_m % 2))
+}
+warm_read_stats() {
+  hits=0; misses=0; refills=0; failures=0
+  [ -r "$WARM_STATS" ] || return 0
+  while IFS='=' read -r wk wv; do
+    digits "${wv:-}" || continue
+    case "$wk" in
+      hits) hits=$wv ;; misses) misses=$wv ;; refills) refills=$wv ;; failures) failures=$wv ;;
+    esac
+  done < "$WARM_STATS"
+}
+warm_stat_inc() {
+  ws_k=$1
+  mkdir -p "$STATE"
+  (
+    exec 6>"$STATE/.warm-stats.lock" && flock 6 || exit 0
+    warm_read_stats
+    case "$ws_k" in
+      hits) hits=$((hits + 1)) ;;
+      misses) misses=$((misses + 1)) ;;
+      refills) refills=$((refills + 1)) ;;
+      failures) failures=$((failures + 1)) ;;
+    esac
+    printf 'hits=%d\nmisses=%d\nrefills=%d\nfailures=%d\n' "$hits" "$misses" "$refills" "$failures" > "$WARM_STATS.tmp" \
+      && mv "$WARM_STATS.tmp" "$WARM_STATS"
+  ) 2>/dev/null
+}
+# Kill and remove all resources of a standby slot (Firecracker, cgroup, jail, log, memadmit).
+warm_drop_slot() { # SLOT [HOLDER_PID HOLDER_START]
+  wd_s=$1; wd_hp=${2:-}; wd_hs=${3:-}
+  case "$wd_s" in warm-*) ;; *) return 0 ;; esac
+  valid_id "$wd_s" || return 0
+  wd_fp=$(fcpid "$wd_s")
+  if [ -n "$wd_fp" ]; then kill -KILL "$wd_fp" 2>/dev/null; proc_gone "$wd_fp"; fi
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -d "$FC_CG/$wd_s" ] || break; rmdir "$FC_CG/$wd_s" 2>/dev/null && break; sleep 0.05; done
+  rm -rf "$DISK_JAIL/firecracker/$wd_s"
+  rm -f "/var/log/.vesper-microvm-$wd_s.pipe" "/var/log/vesper-microvm-$wd_s.log" "/var/log/vesper-microvm-$wd_s.log.1" "/var/log/vesper-microvm-$wd_s.log.moved"
+  if digits "$wd_hp" && digits "$wd_hs" && proc_alive "$wd_hp" "$wd_hs"; then kill -KILL "$wd_hp" 2>/dev/null; fi
+  if [ -e "$WARM_DIR/$wd_s.ns" ]; then umount "$WARM_DIR/$wd_s.ns" 2>/dev/null; rm -f "$WARM_DIR/$wd_s.ns"; fi
+  rm -f "$WARM_DIR/$wd_s.ready" "$WARM_DIR/$wd_s.building"
+  /usr/local/bin/vesper-memadmit release shim "$wd_s" 2>/dev/null
+}
+# Count healthy standby slots currently ready in $WARM_DIR.
+warm_ready_count() {
+  [ -d "$WARM_DIR" ] || { echo 0; return 0; }
+  wh_boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+  wh_mem=$(warm_default_mem)
+  wh_n=0
+  for wh_f in "$WARM_DIR"/*.ready; do
+    [ -f "$wh_f" ] || continue
+    wh_slot=""; wh_hp=""; wh_hs=""; wh_m=""; wh_b=""
+    while IFS='=' read -r k v; do
+      case "$k" in
+        slot) wh_slot=$v ;; holder) wh_hp=$v ;; holder_start) wh_hs=$v ;; mem) wh_m=$v ;; boot_id) wh_b=$v ;;
+      esac
+    done < "$wh_f"
+    if [ -n "$wh_slot" ] && [ "$wh_m" = "$wh_mem" ] && [ "$wh_b" = "$wh_boot" ] \
+       && [ -n "$(fcpid "$wh_slot")" ] && digits "$wh_hp" && digits "$wh_hs" && proc_alive "$wh_hp" "$wh_hs"; then
+      wh_n=$((wh_n + 1))
+    fi
+  done
+  echo "$wh_n"
+}
+warm_has_ready() { [ "$(warm_ready_count)" -gt 0 ]; }
+# Check whether any standby slot is ready or currently building in $WARM_DIR.
+warm_has_any() {
+  [ -d "$WARM_DIR" ] || return 1
+  for wa_f in "$WARM_DIR"/*.ready "$WARM_DIR"/*.building; do
+    [ -f "$wa_f" ] && return 0
+  done
+  return 1
+}
+# Evict all ready AND in-progress building standby slots (used on warm-pool off or when another launch needs budget).
+warm_drain() {
+  mkdir -p "$STATE"
+  [ -d "$WARM_DIR" ] || return 0
+  (
+    exec 5>"$WARM_LOCK" && flock 5 || exit 0
+    for wf in "$WARM_DIR"/*.ready "$WARM_DIR"/*.building; do
+      [ -f "$wf" ] || continue
+      ws=""; whp=""; whs=""; wbp=""; wbs=""
+      while IFS='=' read -r k v; do
+        case "$k" in
+          slot) ws=$v ;; holder) whp=$v ;; holder_start) whs=$v ;;
+          build_pid) wbp=$v ;; build_start) wbs=$v ;;
+        esac
+      done < "$wf"
+      rm -f "$wf"
+      if digits "$wbp" && digits "$wbs" && proc_alive "$wbp" "$wbs"; then
+        kill -KILL "$wbp" 2>/dev/null
+        proc_gone "$wbp"
+      fi
+      [ -n "$ws" ] && warm_drop_slot "$ws" "$whp" "$whs"
+    done
+  )
+}
+# Reap dead or stale standby slots without touching healthy ready ones or active builds.
+warm_reap() {
+  [ -d "$WARM_DIR" ] || return 0
+  (
+    exec 5>"$WARM_LOCK" && flock -n 5 || exit 0
+    wr_now=$(date +%s)
+    wr_boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+    for wf in "$WARM_DIR"/*.ready "$WARM_DIR"/*.building; do
+      [ -f "$wf" ] || continue
+      ws=""; whp=""; whs=""; wb=""; wdl=""; wbpid=""; wbst=""
+      while IFS='=' read -r k v; do
+        case "$k" in
+          slot) ws=$v ;; holder) whp=$v ;; holder_start) whs=$v ;; boot_id) wb=$v ;;
+          deadline) wdl=$v ;; build_pid) wbpid=$v ;; build_start) wbst=$v ;;
+        esac
+      done < "$wf"
+      case "$wf" in
+        *.building)
+          if digits "$wbpid" && digits "$wbst" && proc_alive "$wbpid" "$wbst" && digits "$wdl" && [ "$wr_now" -lt "$wdl" ]; then
+            continue
+          fi
+          warm_drop_slot "$ws" "$whp" "$whs"
+          echo "REAPED warm-building $ws" ;;
+        *.ready)
+          if [ "$wb" = "$wr_boot" ] && [ -n "$(fcpid "$ws")" ] && digits "$whp" && digits "$whs" && proc_alive "$whp" "$whs"; then
+            continue
+          fi
+          warm_drop_slot "$ws" "$whp" "$whs"
+          echo "REAPED warm-ready $ws" ;;
+      esac
+    done
+  )
+}
+# Boot 1 fresh standby microVM if warm-pool is enabled and fewer than WARM_TARGET slots are ready.
+warm_refill() { # [async=0|1]
+  wr_async=${1:-0}
+  # Standby refills can be spawned from the shim, which inherits containerd's OOM protection (-899);
+  # every microVM must stay at default score 0 so guests are chosen ahead of System VM daemons (D-107).
+  echo 0 > /proc/self/oom_score_adj 2>/dev/null
+  warm_enabled || return 0
+  mkdir -p "$STATE" "$WARM_DIR" && chmod 0700 "$WARM_DIR" || return 1
+  if [ "$wr_async" = 1 ]; then
+    exec 4>"$WARM_BUILD_LOCK" && flock -n 4 || return 0
+  else
+    exec 4>"$WARM_BUILD_LOCK" && flock 4 || return 1
+  fi
+  if [ "$(warm_ready_count)" -ge "$WARM_TARGET" ]; then
+    flock -u 4 2>/dev/null; exec 4>&-
+    return 0
+  fi
+  prep=$(prepare) || { flock -u 4 2>/dev/null; exec 4>&-; echo "$prep"; return 1; }
+  setup_user >/dev/null || { flock -u 4 2>/dev/null; exec 4>&-; echo "ERR warm user"; return 1; }
+  # Ensure data disk is mounted before placing jails on $DISK_JAIL.
+  awk '$2=="/var/lib/vesper/state" && $3=="ext4"{f=1} END{exit !f}' /proc/mounts || {
+    flock -u 4 2>/dev/null; exec 4>&-; return 0
+  }
+
+  wb_mem=$(warm_default_mem)
+  wb_ceil=$(ceiling_of "$wb_mem")
+  wb_book=$(idle_of "$wb_mem")
+  wb_slot="warm-$(now_ms)-$$"
+  wb_boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+  wb_root="$DISK_JAIL/firecracker/$wb_slot/root"
+  wb_ns="$WARM_DIR/$wb_slot.ns"
+  wb_hp=""; wb_hs=""; wb_jpid=""
+
+  wb_abort() {
+    if [ -n "$wb_jpid" ] && proc_running "$wb_jpid"; then kill -KILL "$wb_jpid" 2>/dev/null; proc_gone "$wb_jpid"; fi
+    warm_drop_slot "$wb_slot" "$wb_hp" "$wb_hs"
+    flock -u 4 2>/dev/null; exec 4>&-
+  }
+  trap 'wb_abort; exit 1' INT TERM HUP
+
+  # Book idle memory via vesper-memadmit; if budget is full (e.g. G2 10/10 containers), exit quietly.
+  if ! /usr/local/bin/vesper-memadmit acquire shim "$wb_slot" "$wb_book" 0 >/dev/null 2>&1; then
+    flock -u 4 2>/dev/null; exec 4>&-; trap - INT TERM HUP
+    return 0
+  fi
+
+  # Start isolated namespace holder (matching ctrns.Start namespaces) via vesper-warm hold; close fd 4 (SEC-08).
+  wb_hinfo=$(/usr/bin/vesper-warm hold 4>&- 2>&1) || { wb_abort; trap - INT TERM HUP; echo "ERR warm hold: $wb_hinfo"; return 1; }
+  wb_hp=${wb_hinfo%% *}; wb_hs=${wb_hinfo#* }
+  digits "$wb_hp" && digits "$wb_hs" || { wb_abort; trap - INT TERM HUP; echo "ERR warm holder parse"; return 1; }
+
+  printf 'slot=%s\nholder=%s\nholder_start=%s\nboot_id=%s\nbuild_pid=%s\nbuild_start=%s\ndeadline=%s\n' \
+    "$wb_slot" "$wb_hp" "$wb_hs" "$wb_boot" "$$" "$(proc_stat $$ | cut -d' ' -f2)" "$(( $(date +%s) + 60 ))" > "$WARM_DIR/$wb_slot.building"
+
+  : > "$wb_ns" && mount --bind "/proc/$wb_hp/ns/net" "$wb_ns" 2>/dev/null || { wb_abort; trap - INT TERM HUP; echo "ERR warm ns bind"; return 1; }
+  # Apply exact ctrns_up default-deny rules + sysctls, and pre-create vd0 and vn0 taps owned by $JUSER.
+  nsenter --net="$wb_ns" sh -c '
+    set -e
+    for k in all default lo; do
+      echo 1 > /proc/sys/net/ipv6/conf/$k/disable_ipv6; echo 1 > /proc/sys/net/ipv4/conf/$k/rp_filter
+      echo 0 > /proc/sys/net/ipv4/conf/$k/accept_redirects; echo 0 > /proc/sys/net/ipv4/conf/$k/send_redirects
+    done
+    echo 0 > /proc/sys/net/ipv4/ip_forward
+    ip link set dev lo up
+    iptables -w -P INPUT DROP; iptables -w -P FORWARD DROP; iptables -w -A INPUT -i lo -j ACCEPT' >/dev/null 2>&1 \
+    || { wb_abort; trap - INT TERM HUP; echo "ERR warm ns setup"; return 1; }
+  vnetns_tap "$wb_ns" "$JUSER" vd0 >/dev/null || { wb_abort; trap - INT TERM HUP; echo "ERR warm vd0"; return 1; }
+  vnetns_tap "$wb_ns" "$JUSER" vn0 >/dev/null || { wb_abort; trap - INT TERM HUP; echo "ERR warm vn0"; return 1; }
+
+  mkdir -p "$wb_root" || { wb_abort; trap - INT TERM HUP; echo "ERR warm jail mkdir"; return 1; }
+  cp "$MVM/Image" "$wb_root/Image" && cp "$MVM/initrd.gz" "$wb_root/initrd.gz" || { wb_abort; trap - INT TERM HUP; echo "ERR warm copy"; return 1; }
+  truncate -s 1048576 "$wb_root/rootfs.ext4" && chmod 0600 "$wb_root/rootfs.ext4" || { wb_abort; trap - INT TERM HUP; echo "ERR warm rootfs"; return 1; }
+
+  wb_dnsrl='{"bandwidth":{"size":1048576,"refill_time":1000},"ops":{"size":200,"refill_time":1000}}'
+  wb_nics="[{\"iface_id\":\"eth0\",\"host_dev_name\":\"vd0\",\"guest_mac\":\"02:00:00:00:00:01\"},{\"iface_id\":\"eth1\",\"host_dev_name\":\"vn0\",\"guest_mac\":\"06:00:a9:fe:4e:02\",\"rx_rate_limiter\":$wb_dnsrl,\"tx_rate_limiter\":$wb_dnsrl}]"
+  wb_balloon=',"balloon":{"amount_mib":0,"deflate_on_oom":true,"free_page_reporting":true}'
+  printf '{"boot-source":{"kernel_image_path":"/Image","initrd_path":"/initrd.gz","boot_args":"console=ttyS0 loglevel=4 reboot=k panic=1 pci=off rdinit=/init vesper_warm_standby=1"},"drives":[{"drive_id":"rootfs","path_on_host":"/rootfs.ext4","is_root_device":true,"is_read_only":false,"cache_type":"Writeback"}],"machine-config":{"vcpu_count":1,"mem_size_mib":%s},"vsock":{"guest_cid":3,"uds_path":"/v.sock"},"network-interfaces":%s%s}\n' \
+    "$wb_mem" "$wb_nics" "$wb_balloon" > "$wb_root/vm.json"
+  chown -R "$JUID:$JGID" "$DISK_JAIL/firecracker/$wb_slot"
+
+  wb_lf=$(logfile "$wb_slot"); wb_pipe="/var/log/.vesper-microvm-$wb_slot.pipe"
+  rm -f "$wb_lf" "$wb_lf.1" "$wb_lf.moved" "$wb_pipe"
+  mkfifo -m 0600 "$wb_pipe" || { wb_abort; trap - INT TERM HUP; echo "ERR warm pipe"; return 1; }
+  : > "$wb_lf"
+  # Close build lock fd 4 in long-lived background children (REL-03).
+  /usr/local/bin/vesper-boundlog "$wb_lf" "$LOG_MAX" < "$wb_pipe" > /dev/null 2>&1 4>&- &
+  wb_t0=$(now_ms)
+  setsid "$FC_DIR/jailer" --id "$wb_slot" --exec-file "$FC_DIR/firecracker" --uid "$JUID" --gid "$JGID" --netns "$wb_ns" \
+    --chroot-base-dir "$DISK_JAIL" --parent-cgroup "$FC_PARENT" --cgroup-version 2 --cgroup pids.max=256 --cgroup "memory.max=$wb_ceil" \
+    -- --config-file /vm.json --api-sock /run/firecracker.socket \
+    > "$wb_pipe" 2>&1 < /dev/null 4>&- &
+  wb_jpid=$!
+
+  wb_ready=0; wb_dl=$((wb_t0 + 15000))
+  while [ "$(now_ms)" -lt "$wb_dl" ]; do
+    grep -q "VESPER-WARM-STANDBY-READY" "$wb_lf" && { wb_ready=1; break; }
+    proc_running "$wb_jpid" || break
+    sleep 0.01
+  done
+  wb_fp=$(fcpid "$wb_slot")
+  if [ "$wb_ready" != 1 ] || [ -z "$wb_fp" ]; then
+    wb_tail=$(tail -n 5 "$wb_lf" 2>/dev/null | tr '\n' ' ')
+    wb_abort; trap - INT TERM HUP
+    echo "ERR warm boot failed: $wb_tail"
+    return 1
+  fi
+
+  # Publish atomically AND remove .building under the same WARM_LOCK so drain can never kill a slot
+  # after ctrns.Claim has consumed .ready (REL-01).
+  wb_pub=0
+  (
+    exec 5>"$WARM_LOCK" && flock 5 || exit 1
+    warm_enabled || exit 1
+    printf 'slot=%s\nholder=%s\nholder_start=%s\nfc_pid=%s\nmem=%s\nboot_id=%s\ncreated_at=%s\n' \
+      "$wb_slot" "$wb_hp" "$wb_hs" "$wb_fp" "$wb_mem" "$wb_boot" "$(date +%s)" > "$WARM_DIR/.tmp-$wb_slot" \
+      && mv "$WARM_DIR/.tmp-$wb_slot" "$WARM_DIR/$wb_slot.ready" \
+      && rm -f "$WARM_DIR/$wb_slot.building"
+  ) && wb_pub=1
+  if [ "$wb_pub" != 1 ]; then
+    wb_abort; trap - INT TERM HUP
+    return 0
+  fi
+  wb_t1=$(now_ms)
+  warm_stat_inc refills
+  flock -u 4 2>/dev/null; exec 4>&-
+  trap - INT TERM HUP
+  echo "WARM READY $wb_slot mem=$wb_mem pid=$wb_fp ms=$((wb_t1 - wb_t0))"
+}
+warm_pool_cmd() { # on|off|status|refill|refill-async|drop-slot
+  mkdir -p "$STATE"
+  case "${1:-status}" in
+    on)
+      echo on > "$WARM_TOGGLE"
+      warm_refill 0 || return 1
+      # Top up second standby slot asynchronously if budget allows.
+      if [ "$(warm_ready_count)" -lt "$WARM_TARGET" ]; then
+        setsid /usr/local/bin/vesper-microvm warm-pool refill-async < /dev/null > /dev/null 2>&1 &
+      fi
+      echo "WARM-POOL on" ;;
+    off)
+      echo off > "$WARM_TOGGLE"
+      warm_drain
+      echo "WARM-POOL off" ;;
+    drain)
+      warm_drain
+      echo "WARM-POOL drained" ;;
+    refill)
+      warm_refill 0 ;;
+    refill-async)
+      # Run warm_refill directly (not in a $(...) subshell) so $$ in .building is the real builder PID (REL-03).
+      echo 0 > /proc/self/oom_score_adj 2>/dev/null
+      wb_tries=0
+      while warm_enabled && [ "$(warm_ready_count)" -lt "$WARM_TARGET" ] && [ "$wb_tries" -lt "$WARM_TARGET" ]; do
+        wb_tries=$((wb_tries + 1))
+        warm_refill 1 > /dev/null || break
+      done ;;
+    drop-slot)
+      [ -n "${2:-}" ] && warm_drop_slot "$2" ;;
+    status)
+      st=off; warm_enabled && st=on
+      warm_read_stats
+      dm=$(warm_default_mem)
+      rdy=$(warm_ready_count)
+      echo "WARM-POOL state=$st default_mem=$dm ready=$rdy target=$WARM_TARGET hits=$hits misses=$misses refills=$refills failures=$failures" ;;
+    *) echo "ERR usage: warm-pool on|off|status|refill"; return 2 ;;
+  esac
 }
 
 launch() {
@@ -969,7 +1339,7 @@ launch() {
   # The shim inherits containerd's OOM protection, and the jailer and Firecracker would inherit it from here: a guest
   # must stay the kernel's choice when the guests reach their shared cap, so this launch and all it starts go back
   # to the default score (D-107).
-  echo 0 > /proc/$$/oom_score_adj 2>/dev/null
+  echo 0 > /proc/self/oom_score_adj 2>/dev/null
   mode=""; rootfs=""; cmd64=""; vsock=0; runc_smoke=0; guestexec=0; sharenet=0; probe=""; dockerapi=0
   volumes=""; nvol=0
   unfs_spec=""; unfs_srcs=""; unfs_mounts=""; unfs_squash=0; mem=$MEM_MIB; vcpus=$VCPUS; cpumax=""; snaproom=0; ctrns=0; extra_crash=0; reserve=0; netwait=0
@@ -1070,6 +1440,14 @@ launch() {
   if [ "$jb" = "$JAIL" ]; then
     for f in "$MVM/Image" "$MVM/initrd.gz" ${rootfs:+"$rootfs"}; do s=$(stat -c %s "$f" 2>/dev/null) && copies=$((copies + s)); done
   fi
+  # Single owner for warm handoff is the Go shim (tryWarmLaunch, ARC-01). If a leftover .warm file
+  # reaches shell launch (e.g. cold fallback or non-shim caller), drop the standby cleanly first.
+  if [ "$ctrns" = 1 ] && [ -f "$CTRNS/$id.warm" ]; then
+    wm_slot=$(cat "$CTRNS/$id.warm" 2>/dev/null)
+    [ -n "$wm_slot" ] && warm_drop_slot "$wm_slot"
+    ctrns_links_down "$id"
+    rm -f "$CTRNS/$id.warm"
+  fi
   # From here to the namespace the launch holds the lifecycle lock, so a reaper pass or a cleanup of the same id
   # cannot run in between and give back this launch's admission or remove its jail.
   trap launch_abort INT TERM HUP
@@ -1086,6 +1464,14 @@ launch() {
   outside=$copies; [ -n "$unfs_srcs" ] && outside=$((outside + UNFS_MEM))
   book=$((book + outside))
   adm=$(/usr/local/bin/vesper-memadmit acquire shim "$id" "$book" "$outside") || {
+    # If an idle or in-progress warm standby slot is holding budget needed by this launch, drain it and retry once.
+    if warm_has_any; then
+      warm_drain
+      adm=$(/usr/local/bin/vesper-memadmit acquire shim "$id" "$book" "$outside")
+    else
+      false
+    fi
+  } || {
     unlock; adm=$(echo "$adm" | head -1)
     # A sized guest names its size, so the reader can tell a large limit from a full System VM.
     case "$mem:$adm" in
@@ -1123,8 +1509,6 @@ launch() {
   root="$jb/firecracker/$id/root"
   rm -rf "$jb/firecracker/$id"
   mkdir -p "$root"
-  cp "$MVM/Image" "$root/Image"
-  cp "$MVM/initrd.gz" "$root/initrd.gz"
   extra=""
   [ "$mode" = "--exit" ] && extra=" vesper_exit=1"
   if [ "$runc_smoke" = 1 ]; then
@@ -1139,15 +1523,19 @@ launch() {
   if [ -n "$cmd64" ]; then
     extra="$extra vesper_cmd=$cmd64"
   fi
+  link_meta=""
   if [ "$ctrns" = 1 ]; then
     links=$(ctrns_links "$id" "$sharenet") || { echo "ERR network: $links"; ctrns_links_down "$id"; cleanup "$id" > /dev/null; LAUNCHING=""; return 1; }
     netcfg=$(printf '%s\n' "$links" | sed -n 1p); extra="$extra$(printf '%s\n' "$links" | sed -n 2p)"
+    link_meta=$(printf '%s\n' "$links" | sed -n 3p)
     nsarg="--netns $CTRNS/$id"
     # A Docker task with a data link is ready when the guest has set up every link (TD-113).
     case "$extra" in *" vesper_net="*) netwait=1 ;; esac
     # test-net-fail on: the guest reports a link that failed, so a suite can see the start refused.
     [ "$netwait" = 1 ] && [ -e "$STATE/test-net-fail" ] && extra="$extra vesper_net_fail=1"
   fi
+  cp "$MVM/Image" "$root/Image"
+  cp "$MVM/initrd.gz" "$root/initrd.gz"
   if [ -n "$rootfs" ]; then
     # The drive of a Docker task is on the same disk as its jail and is linked; anything else is copied.
     if [ "$ctrns" = 1 ]; then
@@ -1230,7 +1618,7 @@ launch() {
   if ready; then
     end=$(now_ms)
     LAUNCHING=""; JAILER_PID=""
-    echo "LAUNCHED $id pid=$(fcpid "$id") boot_ms=$((end - start)) prep_ms=$((start - launch_at))"
+    echo "LAUNCHED $id pid=$(fcpid "$id") boot_ms=$((end - start)) prep_ms=$((start - launch_at)) mode=cold"
   else
     # A guest that could not set up a link says which: the reason is on the first line, which the shim reports.
     # A share link that failed is named the same way (council COR-06), and so is a wait that ran out.
@@ -1268,7 +1656,7 @@ machine() {
   n=$(for f in /proc/"$pid"/fd/*; do
         l=$(readlink "$f" 2>/dev/null); case "$l" in (anon_inode:kvm-vcpu:*) echo "$l" ;; esac
       done | sort -u | wc -l)
-  cg="$FC_CG/$id"
+  cg="$FC_CG/$(cg_name "$id")"
   # cpu.max exists once a launch has set one: the jailer enables the cpu controller for it, and it stays enabled,
   # so a later microVM without a quota reads "max".
   cm=none; [ -r "$cg/cpu.max" ] && cm=$(tr ' ' / < "$cg/cpu.max")
@@ -1286,9 +1674,10 @@ isolation() {
   sec=$(awk '/^Seccomp:/{print $2}' "/proc/$pid/status")
   uid_ok=false; [ "$uid" = "$JUID" ] && uid_ok=true
   chroot_ok=false
-  if [ -e "/proc/$pid/root/vm.json" ] && [ ! -e "/proc/$pid/root/etc/alpine-release" ] \
+  if [ -e "/proc/$pid/root/vm.json" ] \
+     && [ ! -e "/proc/$pid/root/etc/alpine-release" ] \
      && [ "$(readlink "/proc/$pid/ns/mnt")" != "$(readlink /proc/1/ns/mnt)" ]; then chroot_ok=true; fi
-  cg_ok=false; [ "$cg" = "/$FC_PARENT/$id" ] && cg_ok=true   # under the capped parent only (D-107)
+  cg_ok=false; [ "$cg" = "/$FC_PARENT/$(cg_name "$id")" ] && cg_ok=true   # under the capped parent only (D-107)
   sec_ok=false; [ "$sec" = "2" ] && sec_ok=true
   jail_files=$(ls "/proc/$pid/root" 2>/dev/null | tr '\n' ' ')
   printf '{"id":"%s","pid":%s,"uid":%s,"root":"%s","jail_files":"%s","cgroup":"%s","seccomp_mode":%s,"uid_ok":%s,"chroot_ok":%s,"cgroup_ok":%s,"seccomp_ok":%s}\n' \
@@ -1337,19 +1726,20 @@ cleanup_locked() {
   ctrns_links_down "$id"   # the data link only; the namespace is the task's until ctrns-down (ADR 0011 §6)
   rm -rf "$JAIL/firecracker/$id" "$DISK_JAIL/firecracker/$id"
   rm -f "/var/log/.vesper-microvm-$id.pipe"
-  [ "${2:-}" = --logs ] && rm -f "$(logfile "$id")" "$(logfile "$id").1" "/var/log/vesper-unfs-$id.log" "/var/log/vesper-unfs-$id.log.1"
+  [ "${2:-}" = --logs ] && rm -f "$(logfile "$id")" "$(logfile "$id").1" "$(logfile "$id").moved" "/var/log/vesper-unfs-$id.log" "/var/log/vesper-unfs-$id.log.1"
   # A microVM killed at its memory ceiling looks like any other kill to its task (exit 137). The count goes with
   # the cgroup, so it is put on record first: in the System VM's log and in the microVM's console log, which a
   # failure keeps (council REL-2).
-  oomk=$(awk '$1=="oom_kill"{print $2}' "$FC_CG/$id/memory.events" 2>/dev/null)
+  cl_cgn=$(cg_name "$id")
+  oomk=$(awk '$1=="oom_kill"{print $2}' "$FC_CG/$cl_cgn/memory.events" 2>/dev/null)
   if digits "$oomk" && [ "$oomk" -gt 0 ]; then
     # Its own "oom" count says the microVM reached its own ceiling; else, when the parent's count rose since the
     # launch, the guests together reached the shared cap and the kernel chose this one; else the whole System VM ran
     # out of memory (D-107, council D-108 review).
-    own=$(awk '$1=="oom"{print $2}' "$FC_CG/$id/memory.events" 2>/dev/null)
+    own=$(awk '$1=="oom"{print $2}' "$FC_CG/$cl_cgn/memory.events" 2>/dev/null)
     p0=$(cat "$STATE/oom0.$id" 2>/dev/null); p1=$(awk '$1=="oom"{print $2}' "${FC_CG%/*}/memory.events" 2>/dev/null)
     if digits "$own" && [ "$own" -gt 0 ]; then
-      msg="VESPER-MICROVM-OOM $id: the System VM killed $oomk process(es) of this microVM at its memory ceiling ($(cat "$FC_CG/$id/memory.max" 2>/dev/null) bytes)"
+      msg="VESPER-MICROVM-OOM $id: the System VM killed $oomk process(es) of this microVM at its memory ceiling ($(cat "$FC_CG/$cl_cgn/memory.max" 2>/dev/null) bytes)"
     elif digits "$p0" && digits "$p1" && [ "$p1" -gt "$p0" ]; then
       msg="VESPER-MICROVM-OOM $id: the System VM killed $oomk process(es) of this microVM because all microVMs together reached their shared memory cap ($(cat "${FC_CG%/*}/memory.max" 2>/dev/null) bytes); give the container a memory limit (-m) to reserve its memory"
     else
@@ -1361,9 +1751,11 @@ cleanup_locked() {
   rm -f "$STATE/oom0.$id"
   # The kernel can still count a process that has just ended in its cgroup, so rmdir gets a few tries; a cgroup
   # left behind reads as DIRTY and keeps the memory booked.
-  for cg in "$FC_CG/$id" "/sys/fs/cgroup/$id"; do
+  for cg in "$FC_CG/$cl_cgn" "$FC_CG/$id" "/sys/fs/cgroup/$id"; do
     for _ in 1 2 3 4 5 6 7 8 9 10; do [ -d "$cg" ] || break; rmdir "$cg" 2>/dev/null && break; sleep 0.05; done
   done
+  # Remove the cgroup mapping only after its cgroup directory is confirmed gone (D-029, judge A).
+  [ ! -d "$FC_CG/$cl_cgn" ] && rm -f "$STATE/cgroup.$id"
   # shellcheck disable=SC2046
   [ -f "$STATE/test-listen.$id" ] && { kill $(cat "$STATE/test-listen.$id") 2>/dev/null; rm -f "$STATE/test-listen.$id"; }
   # The share namespace (ADR 0009); its tap goes with it now that Firecracker is gone.
@@ -1372,18 +1764,22 @@ cleanup_locked() {
   [ -e "$NETNS/$id" ] && dirty="$dirty netns"
   [ -n "$(fcpid "$id")" ] && dirty="$dirty process"
   { [ -e "$JAIL/firecracker/$id" ] || [ -e "$DISK_JAIL/firecracker/$id" ]; } && dirty="$dirty chroot"
-  [ -d "$FC_CG/$id" ] && dirty="$dirty cgroup"
+  { [ -d "$FC_CG/$cl_cgn" ] || [ -d "$FC_CG/$id" ]; } && dirty="$dirty cgroup"
   [ -d "$UNFS_CG/$id" ] && dirty="$dirty unfs-cgroup"
   [ -e "$UNFS/$id.pid" ] && dirty="$dirty unfs"
   [ -e "$UNFS/$id.prot.d" ] && dirty="$dirty unfs-holds"   # the release at unfs_stop left something (TD-076)
   grep -q "/firecracker/$id/" /proc/mounts 2>/dev/null && dirty="$dirty mount"
-  # A socket named after the id, as a whole word (ids are letters, digits and hyphens): a bare substring also matched other tasks' sockets (containerd
-  # names shim sockets by a hex digest, which often contains a short id such as "ca"), and the false DIRTY kept the
-  # memory admitted for another 30 s.
-  find /run -type s 2>/dev/null | sed 's|.*/||' | grep -Eq "(^|[^A-Za-z0-9-])$id([^A-Za-z0-9-]|\$)" && dirty="$dirty socket"
+  # Owner-specific socket check under /run/vesper/microvm rather than walking all of /run (PERF-04, SEC-10).
+  [ -d "$STATE" ] && find "$STATE" -maxdepth 2 -type s 2>/dev/null | sed 's|.*/||' | grep -Eq "(^|[^A-Za-z0-9-])$id([^A-Za-z0-9-]|\$)" && dirty="$dirty socket"
   # The memory stays admitted while anything of the microVM is left (D-029); vesper-memadmit drops a DIRTY entry
   # itself once the cgroup and jail are gone.
-  if [ -z "$dirty" ]; then rm -f "$REC/$id"; /usr/local/bin/vesper-memadmit release shim "$id" 2>/dev/null; echo "CLEAN $id"
+  if [ -z "$dirty" ]; then
+    rm -f "$REC/$id"
+    /usr/local/bin/vesper-memadmit release shim "$id" 2>/dev/null
+    if warm_enabled && ! warm_has_ready; then
+      setsid /usr/local/bin/vesper-microvm warm-pool refill-async < /dev/null > /dev/null 2>&1 9>&- &
+    fi
+    echo "CLEAN $id"
   else echo "DIRTY $id$dirty"; return 1; fi
 }
 
@@ -1391,7 +1787,10 @@ mlog() { id=$1; n=${2:-20}; lf=$(logfile "$id"); [ -f "$lf" ] && cat "$lf.1" "$l
 
 cmd=${1:-}; shift 2>/dev/null
 case "$cmd" in
-  prepare) prepare ;;
+  prepare) prepare "$@" ;;
+  warm-pool) warm_pool_cmd "$@" ;;
+  test-warm-net-fail)
+    case "${1:-}" in on) mkdir -p "$STATE" && : > "$STATE/test-warm-net-fail" && echo "WARMNETFAIL on" ;; off) rm -f "$STATE/test-warm-net-fail"; echo "WARMNETFAIL off" ;; *) echo "ERR usage: test-warm-net-fail on|off"; exit 2 ;; esac ;;
   launch) launch "$@" ;;
   status) status "$@" ;;
   isolation) isolation "$@" ;;

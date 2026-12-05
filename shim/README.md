@@ -105,9 +105,13 @@ The Go module pins containerd 2.1.5 and builds static Linux arm64 binaries with 
   System VM caches the owner the container sees rather than uid 0. It skips a process that is root on the System
   VM, never fails a create, gives up after 2 s and writes one line to `/run/vesper/runc-refresh`. `go test
   ./internal/runcwrap` covers runc's argument forms and the id mapping. Installed as `/usr/bin/vesper-runc`.
+- `cmd/vesper-warm` and `internal/warmpool` (TD-100, D-133): helpers for the live standby microVM warm pool. `vesper-warm` starts standby network-namespace holders (`CLONE_NEWNET|NEWPID|NEWIPC|NEWUTS|NEWCGROUP`), runs hardened chroot jailing (`openat2` + `Fchdir` + `Chroot(".")`), and sends `PATCH /drives/rootfs` and `MOUNT_ROOT`/`UNMOUNT_ROOT`/`CONFIGURE` over verified jail sockets (`SO_PEERCRED` `Uid == 10000` and `Pid == fcPid`).
+- `internal/ctrns`: pure-Go standby claim (`Claim` under `warm.lock` with `PidfdOpen` + start-time re-check and `MS_BIND`) and cold netns holder startup.
+- `internal/backend/{warm_handoff_linux.go,drive_cache_linux.go}`: Create-time asynchronous rootfs pre-staging (`StartPrestageWarmRootfs`), warm Start handoff (`tryWarmLaunch` with in-place standby cgroup adoption via `/run/vesper/microvm/cgroup.<id>`, batched `tc -batch -`, atomic jail rename + `memadmit` transfer, and double-fork refill), in-process `FastDeleteDocker` (`pidfd_send_signal` + `umount`), and the lower-layer ext4 sparse-copy drive cache (`SEEK_DATA`/`SEEK_HOLE` + `copy_file_range`, bounded to 8 entries / 512 MiB allocated blocks in root-owned `0700` `drives/.cache`).
 - `cmd/vesper-console`: uses the already pinned containerd `go-runc` and `console` libraries to receive
   runc's terminal master. It runs detached `runc create/start` or `exec`, reaps the guest process and
   relays its terminal through stdin/stdout. A private Unix socket applies terminal resize.
+  `vesper-console serve [--warm-standby]` (D-133) is the persistent in-process `AF_VSOCK` guest control daemon on port 1025 (enforcing `peer.CID == 2`) that handles `MOUNT_ROOT`, `UNMOUNT_ROOT`, `CONFIGURE`, `RUN`, `EXEC`, `SIGNAL`, `RESIZE`, `ABORT`, `RELEASE`, `PAUSE` and `RESUME` directly without per-session `socat` + shell forks.
   The same binary supplies `proof-pty` for the hardware suite's `vesper-ptyrun` wrapper.
 
 ## Guest session protocol
