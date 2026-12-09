@@ -107,7 +107,7 @@ Vesper is developed with coding agents working inside an engineering harness tha
 - [AGENTS.md](AGENTS.md) is the map: invariants, where to look and what needs a human first.
 - [harness/](harness/README.md) checks the knowledge base: links, front matter, reachability and ExecPlan shape
   (`python3 harness/check_docs.py`).
-- [scripts/harness/](scripts/harness/README.md) checks the layer rules (`check_structure.py`), computes the
+- [scripts/harness/](docs/reference/scripts-and-make-targets.md) checks the layer rules (`check_structure.py`), computes the
   [quality score](docs/QUALITY_SCORE.md) and collects verification bundles.
 - [docs/PLANS.md](docs/PLANS.md) defines ExecPlans: living plans for multi-step work, kept in
   [docs/exec-plans/](docs/exec-plans/index.md).

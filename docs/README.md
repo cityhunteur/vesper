@@ -18,6 +18,8 @@ System VM bring-up. It runs today as a local macOS dev loop; packaged deployment
 | Area | Document | Use it for |
 |---|---|---|
 | Architecture | [ARCHITECTURE.md](../ARCHITECTURE.md) | Layers, dependency rules, flows, invariants |
+| Internals | [internals/](internals/index.md) | Subsystem contracts, API state machine, shim, launcher, System VM overlay |
+| Reference | [reference/](reference/index.md) | Cheat sheet, CLI reference, Make targets/scripts, files/sockets/ports, formats/locks |
 | Specs | [specs/](specs/index.md) | Normative design, parity matrix, baseline lock, compat registry, captures |
 | Design | [design-docs/](design-docs/index.md) | Catalogue of designs, with their status and verification |
 | Design | [core-beliefs.md](design-docs/core-beliefs.md) | Engineering principles the repository follows |
@@ -51,7 +53,7 @@ When code changes the behaviour a document describes, update that document in th
 | Pinned upstream revisions | [specs/design-v0.baselines.lock.yaml](specs/design-v0.baselines.lock.yaml) |
 | Allowed behaviour deviations before GA | [specs/compat-exceptions.yaml](specs/compat-exceptions.yaml) |
 | The pinned Firecracker API surface | `third_party/firecracker/firecracker.yaml` |
-| Per-directory code contracts (interface, invariants, side effects) | The EGM `README.md` in each directory, rolled up in [../README.md](../README.md) |
+| Subsystem contracts (interface, invariants, protocols) | [internals/](internals/index.md) and [reference/](reference/index.md) (thin pointers in subsystem `README.md` files) |
 | Why a decision was made | The relevant [ADR](design-docs/adr/index.md) |
 | Commands and environment | [DEVELOPMENT.md](DEVELOPMENT.md) |
 | Issue execution and tracker protocol | [process/harness-engineering.md](process/harness-engineering.md), [WORKFLOW.md](../WORKFLOW.md), [CLAUDE.md](../CLAUDE.md) |

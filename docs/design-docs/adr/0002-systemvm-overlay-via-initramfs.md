@@ -56,6 +56,6 @@ the derived file. ExecPlan: [2026-11-06-WOR-25-systemvm-control-channel.md](../.
 ## References
 
 - [ADR 0001](0001-systemvm-launcher-swift-helper.md), [systemvm-bringup.md](../../process/systemvm-bringup.md),
-  [systemvm/overlay/README.md](../../../systemvm/overlay/README.md).
+  [docs/internals/systemvm-overlay.md](../../internals/systemvm-overlay.md).
 - Alpine initramfs `init` (`prepare_apkovl`, `unpack_apkovl`) inside the pinned `initramfs-virt`.
 - GitHub #13, #14; Linear WOR-25, WOR-33.

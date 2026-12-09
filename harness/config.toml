@@ -74,7 +74,7 @@ statuses = [
   "template", "draft", "verified", "stale", "deprecated",
   "proposed", "accepted", "rejected", "superseded",
 ]
-page_metadata_dirs = ["docs/contribute"]
+page_metadata_dirs = ["docs/contribute", "docs/internals", "docs/reference"]
 page_types = ["tutorial", "how-to", "explanation", "reference"]
 audiences = ["users", "operators", "security-reviewers", "contributors"]
 stale_after_days = 90
@@ -105,6 +105,23 @@ tech_debt = "docs/exec-plans/tech-debt-tracker.md"
 decisions = "docs/design-docs/decision-log.md"
 adr_dir = "docs/design-docs/adr"
 exempt = ["docs/references/archive/*"]
+
+[readmes]
+allowed = [
+  "README.md",
+  "docs/README.md",
+  "docs/generated/README.md",
+]
+pointers = [
+  "src/README.md",
+  "shim/README.md",
+  "launcher/README.md",
+  "scripts/README.md",
+  "systemvm/README.md",
+  "harness/README.md",
+]
+max_lines = 60
+ignore_dirs = ["third_party", "run", "build", "target"]
 
 [exec_plans]
 dirs = ["docs/exec-plans/active", "docs/exec-plans/completed"]
