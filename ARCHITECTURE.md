@@ -13,25 +13,7 @@ applies that label to every row or bullet in it.
 
 ## Terms
 
-**Verified** against the files each term points at.
-
-- `TD-nnn`: a row in the [tech-debt tracker](docs/exec-plans/tech-debt-tracker.md).
-- `WOR-nnn`: an issue identifier in the Linear tracker; the [milestone log](docs/progress/symphony-milestones.md)
-  records one entry per verified slice of work under that identifier.
-- `GH #n`: an issue of the GitHub repository. `ADR nnnn`: a decision record under
-  [docs/design-docs/adr/](docs/design-docs/adr/index.md). `CE-nnnn`: an entry of the compat registry
-  ([Governance tooling](#governance-tooling)). `D-nnn`: a row of the [decision log](docs/design-docs/decision-log.md).
-- *System VM*: the Linux guest that Virtualization.framework boots on the Mac; it runs dockerd, containerd and
-  Firecracker. *MicroVM*: one Firecracker virtual machine inside the System VM.
-- *Share*: a macOS directory that the launcher gives to the System VM over virtio-fs. *Share server*: the NFS server
-  (`unfsd` in a sandbox, run by `vesper-unfs`) that gives one microVM its bind mounts from the shares.
-- *Baseline*: the pinned upstream Firecracker revision recorded in
-  [docs/specs/design-v0.baselines.lock.yaml](docs/specs/design-v0.baselines.lock.yaml).
-- *Parity*: matching upstream Firecracker's observable behaviour at that revision.
-- *Route family*: the set of handlers for one Firecracker path prefix.
-- *Harness*: the docs, scripts and checks that keep agent work verifiable ([Code map](#code-map)).
-- *Symphony*: the issue-execution orchestrator driven by [WORKFLOW.md](WORKFLOW.md).
-- *Surface stub matrix*: a generated per-route table described under [Governance tooling](#governance-tooling).
+Terms and identifier prefixes (`TD-nnn`, `CE-nnnn`, `D-nnn`, `ADR nnnn`, `WOR-nnn`, System VM, microVM, share server, harness, Symphony) are defined in [docs/concepts/glossary.md](docs/concepts/glossary.md).
 
 ## Purpose
 
@@ -65,34 +47,45 @@ are the model backend's (the System VM backend reads only the swagger's `info.ve
 
 ```mermaid
 flowchart LR
-  client([Firecracker API client]) -- Unix socket --> vesperd[vesperd]
-  docker([Docker CLI or any Unix-socket client]) -- Unix socket --> proxy[vesper-proxy]
-  proxy -- "unix:// | tcp:// | vsock:// (launcher bridge)" --> upstream[(Upstream socket)]
-  proxy -- "upstream when started by make dev-up (see Deployment topology)" --> vesperd
-  upstream -- "vsock 2375 -> /var/run/docker.sock (make docker-up)" --> dockerd
-  proxy -- "--publish-ports: loopback TCP listeners -> vsock 2400" --> relay
-  launcher[vesper-vmlauncher] -- "boots, serves the bridge, gives the shares over virtio-fs" --> sysvm
+  accTitle: Vesper system context
+  accDescr: Host clients, vesperd, vesper-proxy, and vesper-vmlauncher connected to the Alpine Linux System VM, containerd shim, share servers, and jailed Firecracker microVMs.
+
+  client(["Firecracker API client"]) -- Unix socket --> vesperd["vesperd"]
+  docker(["Docker CLI or Unix-socket client"]) -- Unix socket --> proxy["vesper-proxy"]
+  proxy -- "unix:// | tcp:// | vsock:// (launcher bridge)" --> upstream[("Upstream socket")]
+  proxy -- "make dev-up upstream" --> vesperd
+  upstream -- "vsock 2375 -> /var/run/docker.sock" --> dockerd
+  proxy -- "--publish-ports -> vsock 2400" --> relay
+  launcher["vesper-vmlauncher"] -- "boots, bridge, virtio-fs shares" --> sysvm
   launcher -- "share events -> vsock 2401" --> sharesink
-  launcher -- attaches --> disk[(data disk image)]
-  vesperd -- "--backend systemvm: vsock 1024 via the launcher bridge (LAUNCHAPI lease, one FCAPI relay per client)" --> agent
-  subgraph sysvm[Linux System VM]
-    agent[vesper-agent]
-    relay[port relay]
-    sharesink[vesper-share notify]
-    dockerd[dockerd] -- "each API request" --> authz[vesper-authz]
-    dockerd --> containerd[containerd]
-    containerd -- "Docker containers: vesper-runc, then runc" --> ctrs["containers"]
-    containerd -- "runtime io.containerd.vesper.v2" --> shim[containerd-shim-vesper-v2]
-    shim -- "vesper-microvm launch (jailer)" --> mvm["microVM, one for each task"]
-    shim -- "one for each microVM with binds" --> unfs["share server: vesper-unfs and unfsd"]
-    unfs -- "NFSv3 on the microVM's share network" --> mvm
-    sharesink -- "vesper-unfs fanout -> the microVM's vsock 1026" --> mvm
-    agent -- "LAUNCHAPI, FCAPI" --> fc[jailed Firecracker of one vesperd]
+  launcher -- attaches --> disk[("data disk image")]
+  vesperd -- "--backend systemvm: vsock 1024 (LAUNCHAPI / FCAPI)" --> agent
+  subgraph sysvm["Linux System VM"]
+    agent["vesper-agent"]
+    relay["port relay"]
+    sharesink["vesper-share notify"]
+    dockerd["dockerd"] -- "each API request" --> authz["vesper-authz"]
+    dockerd --> containerd["containerd"]
+    containerd -- "vesper-runc, then runc" --> ctrs["runc containers"]
+    containerd -- "io.containerd.vesper.v2" --> shim["containerd-shim-vesper-v2"]
+    shim -- "vesper-microvm launch (jailer)" --> mvm["microVM (per task)"]
+    shim -- "per microVM with binds" --> unfs["vesper-unfs + unfsd"]
+    unfs -- "NFSv3 on share net" --> mvm
+    sharesink -- "fanout -> vsock 1026" --> mvm
+    agent -- "LAUNCHAPI, FCAPI" --> fc["jailed Firecracker (vesperd)"]
   end
-  vesperd -- reads --> spec[third_party/firecracker/firecracker.yaml]
-  vesperd -- reads --> lock[docs/specs/design-v0.baselines.lock.yaml]
-  vesperd -- reads --> matrix[docs/generated/firecracker-api-surface-stub-matrix.json]
-  vesperd -- "reads, optional" --> ent[packaging/macos/vesperd.entitlements]
+  vesperd -- reads --> spec["third_party/firecracker/firecracker.yaml"]
+  vesperd -- reads --> lock["docs/specs/design-v0.baselines.lock.yaml"]
+  vesperd -- reads --> matrix["docs/generated/firecracker-api-surface-stub-matrix.json"]
+  vesperd -- "reads, optional" --> ent["packaging/macos/vesperd.entitlements"]
+
+  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px
+  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px
+  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3
+
+  class vesperd,shim accent
+  class client,docker,proxy,upstream,launcher,disk,agent,relay,sharesink,dockerd,authz,containerd,ctrs,unfs,spec,lock,matrix,ent neutral
+  class mvm,fc boundary
 ```
 
 The System VM keeps Docker's and containerd's stores, and Vesper's state, on the data disk
@@ -158,24 +151,35 @@ the allowlist counts); dashed edges are allowed but unused.
 
 ```mermaid
 flowchart LR
-  leaf[spec / baseline / compat / buildinfo] -.-> api
-  platform -.-> api
-  platform --> runtime[proxy / ports / systemvm / control]
+  accTitle: Vesper crate intra-module dependency layers
+  accDescr: Allowed dependency directions from leaf and platform modules through api, matrices, and runtime adapters to binaries.
+
+  leaf["spec / baseline / compat / buildinfo"] -.-> api["api"]
+  platform["platform"] -.-> api
+  platform --> runtime["proxy / ports / systemvm / control"]
   leaf -. buildinfo only .-> runtime
-  leaf --> api_matrix
-  leaf --> api_behavior_matrix
-  api <--> api_matrix
+  leaf --> api_matrix["api_matrix"]
+  leaf --> api_behavior_matrix["api_behavior_matrix"]
+  api --> api_matrix
   api_matrix --> api_behavior_matrix
   api --> api_behavior_matrix
-  api_behavior_matrix --> api_replay
-  api_replay --> bins
-  api --> families[api/*]
-  api --> bins[src/bin/*]
+  api_behavior_matrix --> api_replay["api_replay"]
+  api_replay --> bins["src/bin/*"]
+  api --> families["api/*"]
+  api --> bins
   api_matrix --> bins
   api_behavior_matrix --> bins
   leaf --> bins
   platform --> bins
   runtime --> bins
+
+  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px
+  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px
+  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3
+
+  class api,bins accent
+  class leaf,platform,api_matrix,api_behavior_matrix,api_replay,families neutral
+  class runtime boundary
 ```
 
 Disallowed directions (**Verified** by the same allowlist, with the same scope limit): control-plane code must not
@@ -270,6 +274,9 @@ runtime or control-plane modules.
 
 ```mermaid
 sequenceDiagram
+  accTitle: Model backend API request flow
+  accDescr: Client request over Unix socket dispatched through vesperd axum router, state guards, and handlers.
+
   participant C as Client
   participant L as UnixListener (vesperd)
   participant R as axum Router fallback
@@ -320,6 +327,9 @@ the start branches after the entitlement check and loads no lock, route list or 
 
 ```mermaid
 sequenceDiagram
+  accTitle: System VM backend API relay flow
+  accDescr: vesperd acquires a LAUNCHAPI lease via the launcher bridge and relays HTTP bytes directly to jailed Firecracker.
+
   participant C as Client
   participant V as vesperd (systemvm)
   participant B as Launcher bridge (3.sock)
@@ -366,6 +376,9 @@ and by the suites named in each step's line.
 
 ```mermaid
 sequenceDiagram
+  accTitle: Containerd task as a Firecracker microVM
+  accDescr: containerd invokes containerd-shim-vesper-v2, which launches a share server and jailed Firecracker microVM and streams guest sessions over vsock.
+
   participant C as containerd
   participant S as containerd-shim-vesper-v2
   participant M as vesper-microvm

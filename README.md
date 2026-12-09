@@ -1,133 +1,142 @@
-# Vesper
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/vesper-horizontal-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/vesper-horizontal-light.svg">
+    <img alt="Vesper" src="docs/assets/vesper-horizontal-light.svg" width="240">
+  </picture>
+</p>
 
-**Firecracker microVMs on macOS.** Vesper gives Apple silicon Macs a Firecracker-compatible control plane: the same
-API, the same behaviour and the same tooling as Firecracker on Linux, so tools and tests written for Firecracker run
-on a Mac unchanged. Its first workload is a Docker Desktop replacement whose containers run in those microVMs.
+<p align="center">
+  <a href="docs/README.md">docs</a> ·
+  <a href="ARCHITECTURE.md">architecture</a> ·
+  <a href="docs/security/security-model.md">security</a> ·
+  <a href="docs/specs/firecracker-feature-parity.md">parity</a>
+</p>
 
-> **Status: pre-alpha.** Vesper is under active development and is not ready for production use. Parity is tracked
-> test by test against a pinned Firecracker revision, and every gap is recorded. See [What works today](#what-works-today).
+Vesper is a Firecracker-compatible microVM control plane and isolated Docker runtime for macOS. It is pre-release software built from source, with every parity claim measured against a pinned upstream Firecracker revision (`docs/specs/design-v0.baselines.lock.yaml`). Running Firecracker microVMs (Backend A) requires macOS 15 or later on an Apple Silicon M3 or later Mac for hardware nested virtualisation; M1, M2, and Linux hosts can build the crate and run the in-memory model backend and contract tests.
 
-[![Licence: BSL 1.1](https://img.shields.io/badge/licence-BSL%201.1-blue)](LICENSE)
-![Platform: macOS on Apple silicon](https://img.shields.io/badge/platform-macOS%20%7C%20Apple%20silicon-lightgrey)
-![Rust 2024](https://img.shields.io/badge/rust-2024-orange)
+## Quickstart
 
-## Why Vesper
-
-Firecracker needs Linux and KVM. Mac developers who build on Firecracker today use a remote Linux box or a general
-VM with a hand-built setup, and the behaviour they test against is not the behaviour they ship on. Vesper aims for
-**parity, measured, not claimed**:
-
-- **One external endpoint.** `vesperd` serves the 38 routes of Firecracker's pinned OpenAPI definition over a Unix
-  socket.
-- **Stock Firecracker underneath.** On Macs with nested virtualisation (M3 and later), Backend A runs the unmodified
-  Firecracker and jailer release in a small Alpine System VM. Its HTTP answers are Firecracker's own.
-- **Pinned and audited.** Every parity claim cites the Firecracker revision in
-  [the baseline lock](docs/specs/design-v0.baselines.lock.yaml) (v1.16.0). Every deviation is a dated, owned
-  [compatibility exception](docs/specs/compat-exceptions.yaml) that CI validates.
-- **Evidence over assertions.** Runtime claims come from suites that boot real microVMs, and their results are
-  committed as baselines.
-
-## How it fits together
-
-```text
- macOS host                                         Alpine System VM (Virtualization.framework)
- ┌─────────────────────────────────────┐            ┌─────────────────────────────────────────────┐
- │ your tool ── Firecracker API ──▶ vesperd ─┐       │  vesper-agent ──▶ jailer ──▶ firecracker ──▶ microVM
- │                                     │  │ vsock  │                     (KVM, nested)             │
- │ docker CLI ──▶ vesper-proxy ────────┼──┴───────▶│  dockerd / containerd ──▶ containerd-shim-vesper-v2
- │                                     │            │                                               │
- │ vesper-vmlauncher (Swift) ── boots ─┼───────────▶│  data disk: images, snapshot store, jails     │
- └─────────────────────────────────────┘            └─────────────────────────────────────────────┘
-```
-
-- `vesperd` is the only public control-plane endpoint. By default it relays each API connection to a jailed
-  Firecracker in the System VM (ADR 0007, D-063); `--backend model` answers from a deterministic in-memory model
-  for development and tests, and starts no microVM.
-- `vesper-proxy` exposes the System VM's Docker socket to the macOS Docker CLI.
-- `containerd-shim-vesper-v2` (Go) runs containerd tasks as jailed microVMs.
-- `vesper-vmlauncher` (Swift) boots the System VM and applies the nested-virtualisation policy.
-
-[ARCHITECTURE.md](ARCHITECTURE.md) has the layers, the main flows and how each invariant is enforced.
-
-## What works today
-
-| Area | State | Proof |
-|---|---|---|
-| Firecracker API surface: 38 routes, deterministic errors | Done for the in-memory model | `cargo test`, `make contract-check`, `make behavior-matrix-check` (173 cases) |
-| System VM boot on Apple silicon | Done: 200 of 200 boots under 5 s | `make systemvm-boot-smoke`, `make systemvm-reliability` |
-| Docker from macOS (`docker run`, ports, binds, DNS, cross-arch) | Works, with containers on runc for now | `make docker-conformance` and the port, bind, DNS and workflow suites |
-| Jailed stock Firecracker microVMs in the System VM | Works | `make systemvm-microvm-suite`, `make systemvm-parity-baseline` |
-| `vesperd` driving real Firecracker (relay, snapshots, staging) | Works, the default backend ([ADR 0007](docs/design-docs/adr/0007-vesperd-to-backend-a.md), D-063) | `make systemvm-vesperd-suite`, `make systemvm-snapshot-suite`, `make systemvm-replay-suite` |
-| containerd tasks as microVMs | Works with `ctr`, not yet with dockerd | `make ctr-conformance` (74 steps) |
-| Upstream Firecracker integration suite | Runs unmodified in the System VM: 755 of 980 pass; the rest are classified | [GH #166 report](docs/exec-plans/completed/2026-11-12-GH166-upstream-suite-trial.md) |
-| Backend B (no nested virtualisation, for M1 and M2) | Not started | GH #56 |
-
-The [design](docs/specs/design-v0.md) has the full status by phase, and the [parity matrix](docs/specs/firecracker-feature-parity.md)
-has it by feature.
-
-## Quick start
-
-You need an Apple silicon Mac (M3 or later for microVMs), macOS with Xcode command line tools, Rust stable, Go 1.27
-and Python 3.11+. [docs/contribute/development.md](docs/contribute/development.md) lists every tool and version.
+Build the binaries and reproducible System VM overlay from source, boot Vesper, and run a Docker container inside a Firecracker microVM:
 
 ```sh
 git clone https://github.com/cityhunteur/vesper.git && cd vesper
-
-make build                     # the Rust binaries
-cargo test                     # unit, contract and integration suites
-
-make dev-up                    # vesperd (model backend) on run/vesperd.sock
-curl --unix-socket run/vesperd.sock http://localhost/
-make dev-down
-
-make systemvm-prepare          # fetch and verify the pinned image and packages; build the overlay, shim and launcher
-make systemvm-up               # boot the System VM
-make docker-up                 # expose its Docker on run/vesper/docker.sock
-DOCKER_HOST=unix://$PWD/run/vesper/docker.sock docker run --rm alpine echo hello
-make docker-down systemvm-down
+make build
+make systemvm-prepare
+cargo run --bin vesper -- start
+docker run --rm --runtime vesper alpine:3.22 true
+cargo run --bin vesper -- stop
 ```
 
-## Documentation
+For prerequisites, Firecracker API checks (`vesperd`), and the status of pre-release packaging templates, see [Quickstart](docs/start/quickstart.md) and [Install](docs/start/install.md).
 
-| If you want to… | Read |
+## Use cases
+
+- Developing and testing Firecracker API tooling locally on macOS against real jailed Firecracker microVMs (`vesperd --backend systemvm`) or the deterministic in-memory model (`vesperd --backend model`).
+- Running untrusted or multi-tenant Docker containers on Apple Silicon inside dedicated Firecracker microVMs (`docker run --runtime vesper`) with warm-pool startup.
+- Running the upstream Firecracker integration suite and reproducible parity captures on Apple Silicon hardware.
+
+## Properties
+
+- Each `--runtime vesper` container and each `vesperd` lease runs in its own jailed Firecracker microVM (unprivileged UID, pivot-root jail, cgroup v2 ceiling, and seccomp); see [Threat model](docs/security/threat-model.md#hostile-microvm-escaping-its-jail-or-reaching-private-networks) for remaining limits (`TD-058`, `CE-0009`).
+- Every macOS host daemon (`vesperd`, `vesper-proxy`, `vesper-vmlauncher`) applies a deny-by-default Seatbelt profile before serving (`ADR 0012`); see [Threat model](docs/security/threat-model.md#compromised-macos-host-daemon-escaping-to-user-files) for residuals (`TD-089`, `CE-0013`).
+- Raw Firecracker and containerd sockets stay inside the System VM, and the launcher vsock bridge permits only guest ports `1024`, `2375`, `2400`, and `2401`; see [Threat model](docs/security/threat-model.md#unauthorised-host-socket-or-vsock-bridge-exposure).
+- Host directories enter the System VM only when listed in `VESPER_SHARES`, and microVMs mount binds through a per-microVM sandboxed NFSv3 server (`vesper-unfs`) over an isolated share network (`ADR 0009`); see [Threat model](docs/security/threat-model.md#container-or-microvm-escaping-a-host-share-or-writing-a-read-only-bind) (`TD-038`, `TD-067`).
+- Docker API traffic passes through `vesper-authz` and user-namespace remapping (`ADR 0010`), while mounted `/var/run/docker.sock` receives a filtered read-only view (`D-127`); see [Threat model](docs/security/threat-model.md#container-escalating-to-root-on-the-system-vm-via-docker-api) (`TD-110`, `TD-118`).
+
+## How it works
+
+```mermaid
+flowchart LR
+  accTitle: Vesper macOS host, System VM, and microVM architecture
+  accDescr: macOS host clients connect to sandboxed vesper-proxy and vesperd daemons, which relay through vesper-vmlauncher to the Alpine System VM and jailed Firecracker microVMs.
+
+  subgraph Mac["macOS Host"]
+    cli["vesper / docker / curl"]
+    proxy["vesper-proxy
+Seatbelt sandbox"]
+    vesperd["vesperd
+Seatbelt sandbox"]
+    launcher["vesper-vmlauncher
+Virtualization.framework"]
+  end
+
+  subgraph SysVM["Alpine System VM (/dev/kvm)"]
+    agent["vesper-agent
+vsock 1024"]
+    dockerd["dockerd + vesper-authz
+vsock 2375"]
+    shim["containerd-shim-vesper-v2
+warm pool & shares"]
+    mvm1["Firecracker microVM
+--runtime vesper"]
+    mvm2["Firecracker microVM
+vesperd lease"]
+  end
+
+  cli --> proxy
+  cli --> vesperd
+  proxy --> launcher
+  vesperd --> launcher
+  launcher --> dockerd
+  launcher --> agent
+  dockerd --> shim
+  shim --> mvm1
+  agent --> mvm2
+
+  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px
+  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px
+  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3
+
+  class vesperd,shim accent
+  class cli,proxy,launcher,agent,dockerd neutral
+  class mvm1,mvm2 boundary
+```
+
+Read [How Vesper works](docs/start/how-it-works.md) for the walkthrough and [ARCHITECTURE.md](ARCHITECTURE.md) for layers, flows, and invariants.
+
+## By role
+
+| Role | Start here |
 |---|---|
-| Understand the design and its status | [design-v0.md](docs/specs/design-v0.md), [ARCHITECTURE.md](ARCHITECTURE.md) |
-| Build, run and configure | [Development](docs/contribute/development.md), [System VM bring-up](docs/operate/systemvm-bringup.md) |
-| Run or write tests | [Testing](docs/contribute/testing.md) |
-| Check what matches Firecracker | [Parity matrix](docs/specs/firecracker-feature-parity.md), [compatibility exceptions](docs/specs/compat-exceptions.yaml) |
-| See why a decision was made | [Decision log](docs/design-docs/decision-log.md), [ADRs](docs/design-docs/adr/index.md) |
-| Review the security model | [Security model](docs/security/security-model.md) and [Threat model](docs/security/threat-model.md); to report a vulnerability, [security policy](.github/SECURITY.md) |
-| Find known gaps | [Tech-debt tracker](docs/exec-plans/tech-debt-tracker.md), [quality score](docs/contribute/quality-score.md) |
-| Start anywhere | [docs/README.md](docs/README.md) |
+| New users | [Quickstart](docs/start/quickstart.md), [Install](docs/start/install.md), [FAQ](docs/start/faq.md), [Docker microVMs](docs/concepts/docker-microvms.md) |
+| Operators | [System VM bring-up](docs/operate/systemvm-bringup.md), [Shim operations](docs/operate/shim-operations.md), [Troubleshooting](docs/operate/troubleshooting.md), [Cheat sheet](docs/reference/cheat-sheet.md) |
+| Firecracker API users | [Backends and parity](docs/concepts/backends-and-parity.md), [CLI reference](docs/reference/cli.md), [Parity matrix](docs/specs/firecracker-feature-parity.md), [Compat exceptions](docs/specs/compat-exceptions.yaml) |
+| Security reviewers | [Security model](docs/security/security-model.md), [Threat model](docs/security/threat-model.md), [Entitlements and sandbox](docs/security/entitlements-and-sandbox.md), [Security policy](.github/SECURITY.md) |
+| Contributors and agents | [AGENTS.md](AGENTS.md), [Development](docs/contribute/development.md), [Testing](docs/contribute/testing.md), [Internals](docs/internals/index.md), [Writing docs](docs/contribute/writing-docs.md) |
 
-## Built for humans and agents
+## Specifications
 
-Vesper is developed with coding agents working inside an engineering harness that keeps the repository honest:
+- [design-v0.md](docs/specs/design-v0.md) defines hard requirements, backend stages, and verification gates.
+- [firecracker-feature-parity.md](docs/specs/firecracker-feature-parity.md) tracks per-route and per-field parity against upstream Firecracker.
+- [design-v0.baselines.lock.yaml](docs/specs/design-v0.baselines.lock.yaml) pins upstream revisions and parity metadata keys.
+- [compat-exceptions.yaml](docs/specs/compat-exceptions.yaml) tracks every open pre-GA behavioural difference (`CE-nnnn`).
+- [docs/design-docs/adr/](docs/design-docs/adr/index.md) and [decision-log.md](docs/design-docs/decision-log.md) record architectural decisions.
 
-- [AGENTS.md](AGENTS.md) is the map: invariants, where to look and what needs a human first.
-- [harness/](harness/README.md) checks the knowledge base: links, front matter, reachability and ExecPlan shape
-  (`python3 harness/check_docs.py`).
-- [scripts/harness/](docs/reference/scripts-and-make-targets.md) checks the layer rules (`check_structure.py`), computes the
-  [quality score](docs/contribute/quality-score.md) and collects verification bundles.
-- [docs/contribute/plans.md](docs/contribute/plans.md) defines ExecPlans: living plans for multi-step work, kept in
-  [docs/exec-plans/](docs/exec-plans/index.md).
-- Baseline, compatibility and contract governance run in CI: `baselinectl`, `compatexctl`, `contractgen`.
+## What works today
 
-The same rules apply to human contributors; see [CONTRIBUTING.md](CONTRIBUTING.md).
+Status verified against baseline commit `1fbb35b9` on Apple Silicon M3+ (macOS 15+):
+
+| Surface | Status | Evidence and limits |
+|---|---|---|
+| `vesper` lifecycle CLI | **Verified** | `start`, `stop`, `status`, `doctor`, `logs`, `config` (`src/bin/vesper.rs`); standalone Homebrew packaging not wired yet (`TD-121`) |
+| `docker run --runtime vesper` | **Verified** | `make systemvm-docker-microvm-suite` 33/33 pass (2026-12-05, `TD-100`); `make compose-corpus` 14/15 pass (2026-12-05, `TD-120`); Gate G4 review and default-runtime flip remain owner-gated |
+| Warm standby pool and thin drives | **Verified** | 585 ms p50 cold start (`p95 617 ms`), 10 idle containers in 2 GiB System VM (`D-133`, `D-134`, `TD-100`) |
+| `vesper-buildkit` microVM builder | **Verified** | Rootless `buildkitd` microVM via `vesper start --builder` / `make docker-builder-up`; 8/8 `make systemvm-builder-suite` (`D-122`, `TD-112`) |
+| `vesperd --backend systemvm` (default) | **Verified** | Relays HTTP bytes unchanged to jailed Firecracker (`ADR 0007`), with `--stage`, `store`, `--tap`, and `--network nat` (`ADR 0008`) |
+| `vesperd --backend model` | **Verified** | In-memory OpenAPI state machine with deterministic `ErrorEnvelope` responses and CI contract matrices |
+| Backend B (native macOS) | **Intended** | Not started ([design-v0.md](docs/specs/design-v0.md)) |
+
+## Project status
+
+Hardware runtime suites run on Apple Silicon developer machines because GitHub macOS runners lack nested virtualisation (`TD-005`). CI validates Rust builds, lint, contract matrices, Go shim tests, reproducible System VM overlay builds, documentation checks (`python3 harness/check_docs.py --strict`), and owner-hardware nightly evidence bundles ([Nightly evidence](docs/operate/nightly-evidence.md)).
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Each change is one small,
-verifiable unit with its tests and docs, and every commit is signed off under the Developer Certificate of Origin.
-Please follow the [code of conduct](CODE_OF_CONDUCT.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before opening a pull request. Every change is one small, verifiable unit with matching tests and docs, signed off under the Developer Certificate of Origin (`git commit -s`). Follow the [code of conduct](CODE_OF_CONDUCT.md) and report security vulnerabilities privately via [the security policy](.github/SECURITY.md).
 
 ## Licence
 
-Vesper is source-available under the [Business Source License 1.1](LICENSE). You may use, modify and redistribute
-it, and use it in production for your own and your organisation's internal purposes. You may not offer it, or a
-product that includes it, to third parties without a commercial licence. Each version converts to the
-**Apache License 2.0** four years after it is published.
+Vesper is source-available under the [Business Source License 1.1](LICENSE). You may use, modify and redistribute it, and use it in production for your own and your organisation's internal purposes. You may not offer it, or a product that includes it, to third parties without a commercial licence. Each version converts to the Apache License 2.0 four years after it is published.
 
-Third-party components keep their own licences; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
-[NOTICE](NOTICE). Firecracker is a trademark of Amazon.com, Inc. or its affiliates. Vesper is an independent project
-and is not affiliated with or endorsed by Amazon, Apple or Docker.
+Third-party components keep their own licences; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [NOTICE](NOTICE). Firecracker is a trademark of Amazon.com, Inc. or its affiliates. Vesper is an independent project and is not affiliated with or endorsed by Amazon, Apple or Docker.
