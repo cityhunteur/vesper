@@ -131,8 +131,8 @@ NFS caching is wrong for development trees; the options decide whether the candi
 
 ## Context and Orientation
 
-- The share path today: [systemvm-bringup.md](../../process/systemvm-bringup.md) (virtio-fs from macOS, mounted at
-  the same absolute path by `systemvm/overlay/usr/local/bin/vesper-share`), [SECURITY.md](../../SECURITY.md).
+- The share path today: [systemvm-bringup.md](../../operate/systemvm-bringup.md) (virtio-fs from macOS, mounted at
+  the same absolute path by `systemvm/overlay/usr/local/bin/vesper-share`), [SECURITY.md](../../security/security-model.md).
 - MicroVMs: `systemvm/overlay/usr/local/bin/vesper-microvm` launches stock Firecracker under the jailer with one
   root drive and an optional vsock device, from a config file, with 1 vCPU and 256 MiB (TD-048) and no network
   device (TD-032). The initramfs is built by `prepare` from the System VM's own kernel modules.

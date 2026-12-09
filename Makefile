@@ -297,7 +297,7 @@ systemvm-reliability:
 	bash scripts/systemvm/reliability-suite.sh $(CYCLES)
 
 # TD-005: the reliability suite and the System VM suites on this Mac, as one evidence bundle (PUBLISH=1 copies it to
-# docs/generated/nightly/ to commit; docs/process/nightly-evidence.md).
+# docs/generated/nightly/ to commit; docs/operate/nightly-evidence.md).
 nightly:
 	bash scripts/systemvm/nightly.sh
 

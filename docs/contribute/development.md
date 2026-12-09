@@ -1,7 +1,9 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-11
+last_reviewed: 2026-12-09
+page_type: how-to
+audience: contributors
 ---
 
 # Development
@@ -26,7 +28,7 @@ otherwise.
 
 Supported host: macOS for the dev loop and entitlements. Linux CI runs `cargo test`, the matrix checks and the
 entitlement lint for every `src/**`, `tests/**`, `docs/generated/**` and `docs/specs/*.yaml` change
-(`.github/workflows/rust-tests.yml`), plus the Python sensors; [TESTING.md](TESTING.md) lists which workflow runs what.
+(`.github/workflows/rust-tests.yml`), plus the Python sensors; [TESTING.md](testing.md) lists which workflow runs what.
 
 ## Setup
 
@@ -35,13 +37,13 @@ No one-time setup beyond the toolchain. `cargo build` fetches dependencies from 
 ## Configuration
 
 There is no `.env` file. The binaries take flags, not environment variables; see
-[docs/reference/cli.md](reference/cli.md) for every flag and default. Environment variables that do exist:
+[docs/reference/cli.md](../reference/cli.md) for every flag and default. Environment variables that do exist:
 
 | Variable | Purpose | Required | Local default |
 |---|---|---|---|
-| `VESPER_GIT_COMMIT`, `VESPER_BUILD_DATE` | Baked into `buildinfo` at compile time | no | `unknown` when unset ([src/buildinfo.rs](../src/buildinfo.rs)) |
+| `VESPER_GIT_COMMIT`, `VESPER_BUILD_DATE` | Baked into `buildinfo` at compile time | no | `unknown` when unset ([src/buildinfo.rs](../../src/buildinfo.rs)) |
 | `VESPER_SHARES` | Host directories to share into the System VM over virtio-fs, space-separated `PATH`, `PATH:ro` or `PATH:nowatch` (no inotify replay of host edits, GH #150); read by `make systemvm-launch-config` | no | empty |
-| `VESPER_DATA_DISK` | Persistent System VM data disk image on macOS (GH #164); a relative path is taken from the repository root; `none` attaches no disk, so the System VM keeps its state in tmpfs. Created sparse on first use; delete it with the System VM stopped to reset all container state ([systemvm-bringup.md](process/systemvm-bringup.md#persistent-data-disk-gh-164)); read by `make systemvm-launch-config` | no | `run/systemvm/data.img` |
+| `VESPER_DATA_DISK` | Persistent System VM data disk image on macOS (GH #164); a relative path is taken from the repository root; `none` attaches no disk, so the System VM keeps its state in tmpfs. Created sparse on first use; delete it with the System VM stopped to reset all container state ([systemvm-bringup.md](../operate/systemvm-bringup.md#persistent-data-disk-gh-164)); read by `make systemvm-launch-config` | no | `run/systemvm/data.img` |
 | `VESPER_DATA_DISK_GIB` | Size in GiB of a data disk image that `make systemvm-launch-config` creates; an existing image is never resized | no | `64` |
 | `VESPER_SYSTEMVM_CPUS` | The System VM's CPUs, read by `make systemvm-launch-config` and `make systemvm-up-shares` (`systemvmctl launch-config --cpus`). A shim microVM can have at most this many vCPUs (TD-048) | no | `2` |
 | `VESPER_SYSTEMVM_MEMORY_MIB` | The System VM's memory in MiB, at least 1024 (`systemvmctl launch-config --memory-mib`). The microVM memory budget is this less a 256 MiB reserve, so a task with a large memory limit needs a larger System VM (TD-048, TD-056) | no | `2048` |
@@ -68,9 +70,9 @@ cargo run --bin vesper -- status                 # show VM/proxy PIDs, context, 
 cargo run --bin vesper -- stop --restore-context # stop proxy + shut down System VM cleanly (keeps data.img)
 ```
 
-Pre-release packaging templates live at [packaging/homebrew/vesper.rb](../packaging/homebrew/vesper.rb) (Homebrew
+Pre-release packaging templates live at [packaging/homebrew/vesper.rb](../../packaging/homebrew/vesper.rb) (Homebrew
 HEAD formula with ad-hoc hardened-runtime signing; tagged release URL/SHA256 and Developer ID signing remain
-owner-gated) and [packaging/macos/com.vesper.systemvm.plist](../packaging/macos/com.vesper.systemvm.plist)
+owner-gated) and [packaging/macos/com.vesper.systemvm.plist](../../packaging/macos/com.vesper.systemvm.plist)
 (`launchd` user `LaunchAgent`).
 
 ### Manual System VM steps
@@ -83,7 +85,7 @@ cached under `build/systemvm/cache/`), verifies every digest and unpacks the ker
 Virtualization.framework (macOS, Apple silicon). `make systemvm-prepare` runs all four steps; `make systemvm-up`, `make systemvm-control-suite` and
 `make systemvm-down` keep the VM running and exercise the guest agent over the vsock bridge; `make docker-up`
 then exposes the guest's Docker on `run/vesper/docker.sock` for the host Docker CLI
-(see [process/systemvm-bringup.md](process/systemvm-bringup.md)).
+(see [process/systemvm-bringup.md](../operate/systemvm-bringup.md)).
 
 A published port (`-p 8080:80`) listens on `127.0.0.1`. A host port below 1024 (`-p 80:80`) listens on all addresses,
 because macOS refuses it on `127.0.0.1` without privilege, and serves only clients on `127.0.0.1` (D-126); macOS's
@@ -161,7 +163,7 @@ make dev-down         # stop them
 `dev-up` listens on `run/vesperd.sock` (API) and `run/docker.sock` (proxy), writes `run/*.pid` and `run/*.log`, and
 prints `vesperd listening on <socket>` into `run/vesperd.log` when up. Paths derive from the repository root, so one
 instance per git worktree is isolated automatically. `dev-up` has no idempotency guard: run `dev-down` first.
-Details: [docs/reference/scripts-and-make-targets.md](reference/scripts-and-make-targets.md).
+Details: [docs/reference/scripts-and-make-targets.md](../reference/scripts-and-make-targets.md).
 
 To run `vesperd` by hand with explicit inputs:
 
@@ -210,7 +212,7 @@ python3 harness/check_docs.py --strict   # also fails on unfilled template conte
 python3 -m unittest discover -s harness/tests
 ```
 
-These need Python 3.11 or later, and nothing outside the standard library. See [harness/README.md](../harness/README.md).
+These need Python 3.11 or later, and nothing outside the standard library. See [harness/README.md](../../harness/README.md).
 
 ## Troubleshooting
 

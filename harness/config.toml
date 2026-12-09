@@ -37,13 +37,22 @@ files = [
   "AGENTS.md",
   "ARCHITECTURE.md",
   "docs/README.md",
-  "docs/DEVELOPMENT.md",
-  "docs/TESTING.md",
-  "docs/OBSERVABILITY.md",
-  "docs/RELIABILITY.md",
-  "docs/SECURITY.md",
-  "docs/QUALITY_SCORE.md",
-  "docs/PLANS.md",
+  "docs/start/index.md",
+  "docs/concepts/index.md",
+  "docs/operate/index.md",
+  "docs/operate/observability.md",
+  "docs/operate/reliability.md",
+  "docs/security/index.md",
+  "docs/security/security-model.md",
+  "docs/security/threat-model.md",
+  "docs/internals/index.md",
+  "docs/reference/index.md",
+  "docs/contribute/index.md",
+  "docs/contribute/development.md",
+  "docs/contribute/testing.md",
+  "docs/contribute/quality-score.md",
+  "docs/contribute/plans.md",
+  "docs/contribute/harness-engineering.md",
   "docs/design-docs/index.md",
   "docs/design-docs/core-beliefs.md",
   "docs/design-docs/adr/index.md",
@@ -55,8 +64,6 @@ files = [
   "docs/references/index.md",
   "docs/generated/README.md",
   "WORKFLOW.md",
-  "docs/process/index.md",
-  "docs/process/harness-engineering.md",
   "docs/progress/symphony-milestones.md",
   "docs/specs/index.md",
 ]
@@ -64,7 +71,7 @@ files = [
 # Documents that must name others (folded in from scripts/harness/check_docs.py, TD-012).
 [mentions]
 "AGENTS.md" = ["docs/README.md"]
-"docs/README.md" = ["ARCHITECTURE.md", "QUALITY_SCORE.md", "RELIABILITY.md", "SECURITY.md", "PLANS.md"]
+"docs/README.md" = ["ARCHITECTURE.md", "quality-score.md", "reliability.md", "security-model.md", "plans.md"]
 
 
 [front_matter]
@@ -74,12 +81,20 @@ statuses = [
   "template", "draft", "verified", "stale", "deprecated",
   "proposed", "accepted", "rejected", "superseded",
 ]
-page_metadata_dirs = ["docs/contribute", "docs/internals", "docs/reference"]
+page_metadata_dirs = [
+  "docs/start",
+  "docs/concepts",
+  "docs/operate",
+  "docs/security",
+  "docs/internals",
+  "docs/reference",
+  "docs/contribute",
+]
 page_types = ["tutorial", "how-to", "explanation", "reference"]
 audiences = ["users", "operators", "security-reviewers", "contributors"]
 stale_after_days = 90
 # Files that carry no front matter. ExecPlans are pure plan documents
-# (see docs/PLANS.md); generated files are owned by their generator.
+# (see docs/contribute/plans.md); generated files are owned by their generator.
 exempt = [
   "AGENTS.md",
   "WORKFLOW.md",
@@ -122,6 +137,9 @@ pointers = [
 ]
 max_lines = 60
 ignore_dirs = ["third_party", "run", "build", "target"]
+
+[threat_model]
+path = "docs/security/threat-model.md"
 
 [exec_plans]
 dirs = ["docs/exec-plans/active", "docs/exec-plans/completed"]

@@ -68,7 +68,7 @@ has it by feature.
 ## Quick start
 
 You need an Apple silicon Mac (M3 or later for microVMs), macOS with Xcode command line tools, Rust stable, Go 1.27
-and Python 3.11+. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) lists every tool and version.
+and Python 3.11+. [docs/contribute/development.md](docs/contribute/development.md) lists every tool and version.
 
 ```sh
 git clone https://github.com/cityhunteur/vesper.git && cd vesper
@@ -92,12 +92,12 @@ make docker-down systemvm-down
 | If you want to… | Read |
 |---|---|
 | Understand the design and its status | [design-v0.md](docs/specs/design-v0.md), [ARCHITECTURE.md](ARCHITECTURE.md) |
-| Build, run and configure | [DEVELOPMENT.md](docs/DEVELOPMENT.md), [System VM bring-up](docs/process/systemvm-bringup.md) |
-| Run or write tests | [TESTING.md](docs/TESTING.md) |
+| Build, run and configure | [Development](docs/contribute/development.md), [System VM bring-up](docs/operate/systemvm-bringup.md) |
+| Run or write tests | [Testing](docs/contribute/testing.md) |
 | Check what matches Firecracker | [Parity matrix](docs/specs/firecracker-feature-parity.md), [compatibility exceptions](docs/specs/compat-exceptions.yaml) |
 | See why a decision was made | [Decision log](docs/design-docs/decision-log.md), [ADRs](docs/design-docs/adr/index.md) |
-| Review the security model | [SECURITY.md](docs/SECURITY.md); to report a vulnerability, [security policy](.github/SECURITY.md) |
-| Find known gaps | [Tech-debt tracker](docs/exec-plans/tech-debt-tracker.md), [quality score](docs/QUALITY_SCORE.md) |
+| Review the security model | [Security model](docs/security/security-model.md) and [Threat model](docs/security/threat-model.md); to report a vulnerability, [security policy](.github/SECURITY.md) |
+| Find known gaps | [Tech-debt tracker](docs/exec-plans/tech-debt-tracker.md), [quality score](docs/contribute/quality-score.md) |
 | Start anywhere | [docs/README.md](docs/README.md) |
 
 ## Built for humans and agents
@@ -108,8 +108,8 @@ Vesper is developed with coding agents working inside an engineering harness tha
 - [harness/](harness/README.md) checks the knowledge base: links, front matter, reachability and ExecPlan shape
   (`python3 harness/check_docs.py`).
 - [scripts/harness/](docs/reference/scripts-and-make-targets.md) checks the layer rules (`check_structure.py`), computes the
-  [quality score](docs/QUALITY_SCORE.md) and collects verification bundles.
-- [docs/PLANS.md](docs/PLANS.md) defines ExecPlans: living plans for multi-step work, kept in
+  [quality score](docs/contribute/quality-score.md) and collects verification bundles.
+- [docs/contribute/plans.md](docs/contribute/plans.md) defines ExecPlans: living plans for multi-step work, kept in
   [docs/exec-plans/](docs/exec-plans/index.md).
 - Baseline, compatibility and contract governance run in CI: `baselinectl`, `compatexctl`, `contractgen`.
 

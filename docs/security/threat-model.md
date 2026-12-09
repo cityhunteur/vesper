@@ -1,128 +1,96 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-22
+last_reviewed: 2026-12-09
+page_type: reference
+audience: security-reviewers
 ---
 
-# Vesper Security Review Map
+# Threat model
 
-Vesper’s security model is part of its parity contract. Treat this file as the entry point for security-sensitive work.
+Concrete threats across Vesper's macOS host, Alpine System VM, and jailed Firecracker microVM boundaries, followed by the detailed per-subsystem security contracts.
 
-## Trust boundaries
+## Threats
 
-1. Host macOS control plane
-   - `vesperd`
-   - host-visible Unix sockets
-   - entitlement-bearing binaries
-2. Linux System VM
-   - containerd and internal runtime surfaces
-   - optional stock Firecracker and jailer for Backend A
-3. Guest microVM workloads
-   - isolated workloads behind the control plane
+### Unauthorised host socket or vsock bridge exposure
 
-## Host exposure rules
+| Field | Value |
+|---|---|
+| Adversary | Local unprivileged macOS process or guest process attempting to reach raw Firecracker or containerd sockets |
+| Enforced at | `src/proxy.rs`, `src/systemvm/bridge.rs`, `launcher/Sources/vesper-vmlauncher/main.swift`, `tests/listeners.rs` |
+| Refusal | Owner-only (`0600`) sockets; bridge allow-list (`1024`, `2375`, `2400`, `2401`) refuses other guest ports; guest listeners reject non-host peers |
+| Tests | `tests/listeners.rs`, `make docker-smoke`, `make docker-conformance` |
+| Residual | `TD-021`, `TD-089` |
 
-- `vesperd` is the public control-plane endpoint.
-- `vesper-proxy` may expose a host-visible socket only for the intended Docker or container runtime UX.
-- Raw Firecracker and raw containerd sockets stay private to the System VM.
-- Shipped defaults (`src/bin/vesperd.rs`, `src/bin/vesper-proxy.rs`): `vesperd` binds `vesperd.sock` in an owner-only runtime directory (the first of `$XDG_RUNTIME_DIR/vesper`, `$TMPDIR/vesper` and `$HOME/.vesper/run`, created with mode 0700) with mode `0o600`, which is set before the socket listens (so no connect comes in with the umask's mode), refuses a socket directory writable by group or others, and never removes a
-  socket another process is serving (TD-050, resolved 2026-11-12); `vesper-proxy` listens on `/tmp/vesper/docker.sock` with mode `0o600` (`--listen-mode`) and dials
-  `vsock://3:2375`, which is bridged through a host Unix socket `/tmp/vesper/vsock/<cid>.sock` with a `CONNECT
-  <port>` preface. The `vesper-proxy` defaults are world-writable temp directories; `make dev-up`, `make systemvm-up` and `make docker-up`
-  use `run/` instead, and packaged builds must pass explicit paths.
-- Host-visible sockets with the System VM running (`make systemvm-up && make docker-up`), all under `run/` and
-  owner-only: `run/vesper/docker.sock` (the Docker ingress, served by `vesper-proxy`) and `run/systemvm/vsock/3.sock`
-  (the launcher's vsock bridge, which connects only to the vsock ports listed in the launch config (`bridge_allowed_ports`: 1024, 2375, 2400, 2401) and refuses every other port (TD-027, resolved 2026-11-12)). Inside the guest four vsock ports
-  listen: 1024 (`vesper-agent`), 2375 (relay to `/var/run/docker.sock`), 2400 (published-port relay, guest
-  loopback only) and 2401 (share notification sink, below). `containerd.sock` and `docker.sock`
-  themselves never leave the guest, and a `CONNECT` to a guest port without a listener is refused.
-  `make docker-smoke` checks the socket list and the refusal (`no_raw_host_sockets`, `raw_guest_port_denied`).
+### Compromised macOS host daemon escaping to user files
 
-## Entitlements
+| Field | Value |
+|---|---|
+| Adversary | Attacker gaining code execution inside `vesperd`, `vesper-proxy`, or `vesper-vmlauncher` |
+| Enforced at | `src/sandbox.rs`, `launcher/Sources/vesper-vmlauncher/Sandbox.swift`, `packaging/macos/vesperd.entitlements`, `packaging/macos/vesper-proxy.entitlements`, `packaging/macos/vesper-vmlauncher.entitlements` |
+| Refusal | Deny-by-default Seatbelt profile (`ADR 0012`) applied before serving; refuses startup if profile fails or `$HOME` canary is readable; symlink socket directories rejected |
+| Tests | `tests/proxy_sandbox.rs`, `tests/vesperd_sandbox.rs`, `scripts/macos/launcher-sandbox-probe.sh`, `make validate-entitlements` |
+| Residual | `TD-089`, `CE-0013` |
 
-- Plists: `packaging/macos/vesperd.entitlements` and `packaging/macos/vesper-proxy.entitlements` (no key: the App
-  Sandbox stops an unbundled binary at start, and `vesperd` does not call Virtualization.framework, ADR 0012) and `packaging/macos/vesper-vmlauncher.entitlements`
-  (`com.apple.security.virtualization`). `make validate-entitlements` lints them with `plutil` where present, then
-  checks that each holds exactly its approved keys, on every host (TD-010). CI runs it in `rust-tests.yml` and on
-  macOS in `systemvm-image.yml`.
-- `vesperd --entitlements-file <plist>` and `vesper-proxy --entitlements-file <plist>` only read the file before
-  they start (`src/platform.rs`, TD-017); neither binary needs a key.
+### Network peer reaching published container ports
 
-## Seatbelt profiles (ADR 0012)
+| Field | Value |
+|---|---|
+| Adversary | Remote LAN peer attempting to connect to a container port published with `-p` on macOS |
+| Enforced at | `src/ports.rs`, `systemvm/overlay/etc/init.d/vesper-port-relay`, `systemvm/overlay/usr/local/bin/vesper-port-relay-conn` |
+| Refusal | Non-loopback `-p` bindings are recorded `unsupported` and not opened; ports below 1024 listen on `0.0.0.0` (`D-126`) and drop non-loopback peers before forwarding; TCP mappings cap at 64 connections |
+| Tests | `make ports-suite`, `src/ports.rs` |
+| Residual | `TD-118` |
 
-- `vesper-proxy` applies a deny-by-default seatbelt profile to itself with `sandbox_init` before any thread starts
-  (`src/sandbox.rs`): it may use its socket's directory, its socket, the bridge socket, the ports status file and,
-  with `--publish-ports`, loopback ports inbound and UDP replies to loopback. It refuses to start if the profile
-  cannot be applied (for example under a parent that is already sandboxed) or if its self-check, listing `$HOME`,
-  succeeds. `--no-sandbox` runs without it for diagnosis and warns on every start. `cargo test --test proxy_sandbox`
-  (macOS) shows six refusals: reading `~/.ssh`, writing in `$HOME`, starting `/bin/sh`, binding `0.0.0.0`, connecting
-  to a loopback TCP port and to a Unix socket it does not name, each of which works with `--no-sandbox`.
-- The limit is not narrow: through the Docker socket and the bridge, an attacker in the proxy still reaches every
-  share and the System VM (TD-089). The profile's base, `system.sb`, also allows Mach lookups of XPC services,
-  writes to `/dev/null` and `/dev/fd`, and logging; that base is accepted as it is.
-- A file rule resolves the file's directory, not the file, so a symlink at the socket path cannot choose what is
-  granted; a socket directory that is a symlink is refused, and a directory that would cover `$HOME` is refused with
-  that reason. A `tcp://` upstream must be loopback. Missing directories are made, mode 0700, before the profile.
-- `vesperd` does the same on both backends (slice 2): it may read the files it names, take `<socket>.lock`, listen
-  on its socket, connect to the bridge socket and, on the model backend, read and write under its `--host-root`
-  directories (default: the working directory and the per-user temporary directory macOS assigns (`confstr`, not `$TMPDIR`), so no environment value widens the profile;
-  CE-0013). A root that covers a home directory, the user database's or `HOME`'s, is refused. A request for a host path outside them gets
-  Firecracker's error envelope for a path it cannot open. It may start no process and use no network.
-  `cargo test --test vesperd_sandbox` (macOS) shows seven refusals on each backend, including a file outside the
-  host roots, and tests show a false `HOME` or `TMPDIR` does not widen the profile. The self-check's canary is the home
-  directory from the user database (`getpwuid_r`). As for the proxy, a socket directory that is a symlink is refused.
-- `vesper-vmlauncher` does the same (slice 3, `launcher/Sources/vesper-vmlauncher/Sandbox.swift`), from its decoded
-  launch config, before the VM is built: it may read the config, kernel, initrd and boot media, read and write the
-  rootfs, data disk and console log, listen on the bridge socket, and use the shares (read-only ones read only).
-  Three rules beyond files and sockets each have a failed boot as evidence (`scripts/macos/sandbox-spike/launcher.sh`):
-  issuing App Sandbox file extensions for those paths (read-write only where the launcher may write) and the
-  "Fuse" extension (`generic-issue-extension`, not narrowed by class: its class name is not known) to
-  Virtualization.framework's VM process, and looking up `com.apple.FSEvents` when a share is watched. The
-  VM runs in that XPC process, which launchd starts outside the profile. `--host-capabilities`, `--print-config`
-  and `--watch-dry-run` need no VM and exit before the profile, so they run without one.
-  `scripts/macos/launcher-sandbox-probe.sh` (macOS CI) shows seven refusals, that a new console log, the bridge and
-  the VM's files work under the profile, and that share paths with SBPL metacharacters, plain or joined to
-  combining marks, do not widen it (the launcher escapes by Unicode scalar, as `src/sandbox.rs` does). A share of the home directory moves the self-check to the per-user
-  temporary directory; a share of `/` is refused.
-- `make sign`, `make dev-up`, `make docker-up` and the `vesperd` suite targets sign `vesperd` and the proxy ad hoc
-  with the hardened runtime; `make vmlauncher-build` signs the launcher the same way, with its plist.
+### Container or microVM escaping a host share or writing a read-only bind
 
-## Security-sensitive changes
+| Field | Value |
+|---|---|
+| Adversary | Root workload inside a `vesper` microVM or `vesper-runc` container attempting path traversal, symlink escape, or write to a `:ro` share |
+| Enforced at | `shim/internal/unfs`, `shim/internal/shares`, `third_party/unfs3`, `systemvm/overlay/usr/local/bin/vesper-share` |
+| Refusal | Nothing is shared unless listed in `VESPER_SHARES`; per-microVM sandboxed `vesper-unfs` server runs over an isolated share network with no route out (`ADR 0009`) and tracks read-only bindings across renames |
+| Tests | `make systemvm-unfs-suite`, `make systemvm-microvm-shares-suite`, `make systemvm-microvm-binds-suite`, `make binds-suite` |
+| Residual | `TD-038`, `TD-067` |
 
-Treat these as security-sensitive:
-- entitlement changes,
-- socket exposure changes,
-- filesystem boundary changes,
-- sandbox or process-lifecycle changes,
-- proxy target parsing,
-- any change that widens host ↔ System VM reachability.
+### Container escalating to root on the System VM via Docker API
 
-## Required checks
+| Field | Value |
+|---|---|
+| Adversary | Container client requesting privileged flags, host namespaces, unlisted API routes, or host mounts against `dockerd` |
+| Enforced at | `shim/internal/authz/policy.go`, `shim/cmd/vesper-authz`, `shim/cmd/vesper-runc`, `systemvm/overlay/etc/init.d/vesper-authz` |
+| Refusal | `vesper-authz` enforces an explicit route allow-list and container/volume creation rules (`ADR 0010`); `dockerd` runs user-namespace remapped; BuildKit runs inside an isolated rootless microVM |
+| Tests | `make systemvm-confine-suite`, `make systemvm-builder-suite`, `shim/internal/authz` |
+| Residual | `TD-062`, `TD-112` |
 
-At minimum, use:
-```bash
-make validate-entitlements
-cargo test
-python3 scripts/harness/check_structure.py --root .
-python3 scripts/harness/janitor_scan.py --root .
-```
+### Container abusing a mounted `/var/run/docker.sock`
 
-`rust-tests.yml` runs `cargo test` and `make validate-entitlements` in CI for any `src/**` or `packaging/**` change.
-Plus runtime evidence when the change affects real transport or VM lifecycle.
+| Field | Value |
+|---|---|
+| Adversary | Container with `-v /var/run/docker.sock:/var/run/docker.sock` attempting mutating Docker API calls, `exec`, or exhausting proxy connections |
+| Enforced at | `shim/internal/dockerro/dockerro.go`, `shim/internal/dockersock`, `systemvm/overlay/etc/init.d/vesper-docker-ro` |
+| Refusal | Container receives a filtered read-only view of Docker's API (`D-127`) with per-client connection caps (`16` of `64`, `8` per microVM) and write/exec routes refused |
+| Tests | `make systemvm-docker-microvm-suite`, `shim/internal/dockerro`, `shim/internal/dockersock` |
+| Residual | `TD-110`, `TD-118` |
 
-## Review rules
+### Hostile microVM escaping its jail or reaching private networks
 
-- Do not broaden entitlements without a concrete requirement and proof.
-- Do not expose a new host-visible socket unless the design doc or execution plan says why.
-- Do not accept undocumented compat drift as a silent temporary state.
-- Keep boundary parsing explicit and deterministic.
+| Field | Value |
+|---|---|
+| Adversary | Compromised workload inside a `vesperd` or shim Firecracker microVM attempting lateral movement to the System VM, sibling microVMs, or link-local metadata |
+| Enforced at | `systemvm/overlay/usr/local/bin/vesper-vesperd`, `systemvm/overlay/usr/local/bin/vesper-microvm`, `src/bin/vesperd/systemvm.rs`, `src/bin/vesperd/stage.rs` |
+| Refusal | Stock Firecracker runs under `jailer` (unprivileged UID, pivot-root jail, cgroup v2, seccomp); `vesperd` `--network nat` restricts egress to public IPv4 and DNS (`ADR 0008`); staging checks paths and enforces a 25% data-disk store quota |
+| Tests | `make systemvm-vesperd-suite`, `make systemvm-egress-suite`, `make systemvm-snapshot-suite`, `tests/vesperd_systemvm.rs` |
+| Residual | `TD-053`, `TD-058`, `CE-0007`, `CE-0009` |
 
-## Links
+### Workload exhausting System VM memory or CPU
 
-- [`specs/design-v0.md`](specs/design-v0.md)
-- [`process/baseline-governance.md`](process/baseline-governance.md)
-- [`process/compat-exceptions.md`](process/compat-exceptions.md)
-- [`RELIABILITY.md`](RELIABILITY.md)
+| Field | Value |
+|---|---|
+| Adversary | Hostile root process inside a microVM lifting inner cgroup limits or allocating memory to crash System VM daemons |
+| Enforced at | `systemvm/overlay/usr/local/bin/vesper-memadmit`, `systemvm/overlay/usr/local/bin/vesper-microvm`, `shim/internal/bundle` |
+| Refusal | Shared cgroup v2 parent `/sys/fs/cgroup/vesper-vms` caps all microVMs (`D-107`); `vesper-memadmit` refuses launches past budget (`ERR memory`); reserved guests carry `memory.min` (`D-135`); System VM daemons run at `oom_score_adj -900` |
+| Tests | `make systemvm-microvm-size-suite`, `make vesper-overcommit-check`, `make systemvm-bounds-suite` |
+| Residual | `TD-116`, `TD-117` |
 
 ## Published ports (GH #28, ADR 0005)
 
@@ -171,7 +139,7 @@ set to now, reported with reason `raced`). The effect on host timestamps is:
 
 The first step exists because a single-step replay moved host mtimes backwards by about a second when one file
 was edited twice within the guest's attribute cache lifetime (found by the council rework of 2026-11-11;
-[decision log](design-docs/decision-log.md) D-005).
+[decision log](../design-docs/decision-log.md) D-005).
 
 In a boot with remapped containers (ADR 0010) the sink does not run as root. Before its first lookup it changes to
 container root, uid and gid 100000 from `dockremap` in `/etc/subuid` and `/etc/subgid`, with `setpriv`, no
@@ -193,7 +161,7 @@ the launch config (read-write shares unless `PATH:nowatch`), sends path names on
 writes to a share itself, opens no host socket and needs no entitlement beyond the launcher's existing one. It
 never blocks shutdown: its writes to the sink are non-blocking and the exit report reads counters published
 under a lock, so SIGTERM and a guest shutdown do not wait for a sink that has stopped reading
-([RELIABILITY.md](RELIABILITY.md#share-watcher-gh-150)).
+([RELIABILITY.md](../operate/reliability.md#share-watcher-gh-150)).
 
 ## System VM data disk (GH #164)
 
@@ -268,7 +236,7 @@ interfaces and `isolation` reports `netns_ok`.
 
 ## Egress for `vesperd` microVMs (ADR 0008)
 
-`vesperd --network nat` (opt-in; `none` is the default) gives a microVM egress; [ADR 0008](design-docs/adr/0008-vesperd-microvm-egress.md)
+`vesperd --network nat` (opt-in; `none` is the default) gives a microVM egress; [ADR 0008](../design-docs/adr/0008-vesperd-microvm-egress.md)
 is the normative policy and this section the summary. No new port, socket, share, package or entitlement is added.
 
 - **Path.** One veth pair per lease, `vpd<N>` in the System VM and `up.<N>` in the lease's namespace, a /30 from
@@ -464,7 +432,7 @@ from its own microVM's server. Docker containers do not use the shim and still g
       server runs it shows the old directory when the user moved that aside, and "No such file or directory" when
       the user removed it. After a start of the server, which serves the new directory, it gives "Stale file
       handle". The next launch binds the new directory. Docker on Linux keeps the old directory at the mount point.
-      This stays so (D-062; the table is in [RELIABILITY.md](RELIABILITY.md)).
+      This stays so (D-062; the table is in [RELIABILITY.md](../operate/reliability.md)).
     - The cost: a task cannot write in the directory that is at a read-only directory bind's path, also one that it
       made there itself while macOS had none (it could not rename or remove that one since the rule above, and the
       next start bound it read-only). Docker on Linux lets a task write through the outer bind at all times;
@@ -991,8 +959,8 @@ guest:
   microVM that does not fit.
 
 The size comes from the task's OCI spec, so whoever may start a task on the shim chooses it, up to the System VM's
-CPUs and the budget. Today that is root in the System VM and the Mac user through the control channel; dockerd
-refuses the runtime. One task can take the whole budget, and later launches, `vesperd`'s too, are then refused by
+CPUs and the budget. Today that is root in the System VM, the Mac user through the control channel, and Docker
+clients passing `--runtime vesper` (validated by `vesper-authz`). One task can take the whole budget, and later launches, `vesperd`'s too, are then refused by
 name (`ERR memory`) until it is deleted; a running task is never squeezed. There is no cap for one task (council
 SEC-5); one is needed before a less trusted client reaches this runtime (GH #53). The shim checks the numbers before
 they reach the launcher: sums are checked before they can wrap, a CPU set is counted and refused as soon as it

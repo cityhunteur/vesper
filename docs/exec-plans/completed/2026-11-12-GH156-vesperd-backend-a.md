@@ -409,9 +409,9 @@ start is field 22 of `/proc/<pid>/stat`, so a reused pid is not mistaken for the
 stops any microVM whose holder no longer runs with its recorded start.
 
 Guides: ADR 0007 (all of it, especially §2, §4, §6 and the implementation table),
-[systemvm-bringup.md](../../process/systemvm-bringup.md) (Control channel, Backend A, the data disk),
-[SECURITY.md](../../SECURITY.md), `systemvm/overlay/README.md`, `src/README.md`, `src/bin/README.md`,
-[TESTING.md](../../TESTING.md). Upstream facts are from Firecracker `d83d72b710361a10294480131377b1b00b163af8`:
+[systemvm-bringup.md](../../operate/systemvm-bringup.md) (Control channel, Backend A, the data disk),
+[SECURITY.md](../../security/security-model.md), `systemvm/overlay/README.md`, `src/README.md`, `src/bin/README.md`,
+[TESTING.md](../../contribute/testing.md). Upstream facts are from Firecracker `d83d72b710361a10294480131377b1b00b163af8`:
 `docs/jailer.md` and `src/jailer/src/env.rs` (`firecracker.pid` written in the jail root before the exec,
 `--parent-cgroup` creates `<cgroup base>/<parent>/<id>` when `--cgroup` is given, ids of letters, digits and
 hyphens up to 64), `src/firecracker/src/api_server_adapter.rs` (without `--config-file` the microVM is built from

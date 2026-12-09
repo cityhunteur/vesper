@@ -16,7 +16,7 @@
 #                                              NOTIFY touched= skipped= missing= rejected= errors= on EOF
 # A path is touched only when its resolved location lies inside a read-write virtio-fs mount. File contents
 # never change and nothing is created. The mtime stays that of the last host write, with two exceptions, and
-# the atime and ctime change; see docs/SECURITY.md. VESPER_SHARE_MOUNTS overrides /proc/mounts (self-test only).
+# the atime and ctime change; see docs/security/threat-model.md. VESPER_SHARE_MOUNTS overrides /proc/mounts (self-test only).
 set -u
 MOUNTS=${VESPER_SHARE_MOUNTS:-/proc/mounts}
 NL='

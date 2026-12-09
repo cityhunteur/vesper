@@ -1,7 +1,9 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-21
+last_reviewed: 2026-12-09
+page_type: reference
+audience: contributors
 ---
 
 # Vesper Quality Score
@@ -37,8 +39,8 @@ then copy the stable numbers here, summarise the deltas, and link the artifact f
 | **Total** | **96 / 100 (A)** | |
 
 The sensor measures route dispatch presence and file presence; it does not measure behaviour parity, runtime evidence
-or CI coverage. Read it together with the [parity matrix](specs/firecracker-feature-parity.md) and the
-[tech-debt tracker](exec-plans/tech-debt-tracker.md).
+or CI coverage. Read it together with the [parity matrix](../specs/firecracker-feature-parity.md) and the
+[tech-debt tracker](../exec-plans/tech-debt-tracker.md).
 
 ## Target state
 
@@ -51,7 +53,7 @@ or CI coverage. Read it together with the [parity matrix](specs/firecracker-feat
 ## Current debt anchors
 
 - `src/api.rs` is under its warning budget since TD-001 (2026-11-21); the families still inline are listed in
-  [ARCHITECTURE.md](../ARCHITECTURE.md#hotspots-and-decomposition-queue).
+  [ARCHITECTURE.md](../../ARCHITECTURE.md#hotspots-and-decomposition-queue).
 - Expand behaviour-level parity tests beyond dispatch presence and make a regression to a stub fail CI (TD-003).
 - Add runtime evidence paths for System VM and proxy work (TD-004, TD-005).
 - Add structured logging and request logging so bundles carry API and proxy evidence (TD-007, TD-011).

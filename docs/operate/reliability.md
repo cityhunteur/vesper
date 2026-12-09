@@ -1,7 +1,9 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-22
+last_reviewed: 2026-12-09
+page_type: explanation
+audience: operators
 ---
 
 # Vesper Reliability and Legibility
@@ -207,21 +209,9 @@ Each microVM's console log is at most 2 MiB (two 1 MiB files). `make systemvm-bo
 
 If a change cannot be made legible with the current artifacts, stop and extend the harness before shipping more code.
 
-## Bridge client death (fixed 2026-11-08)
+## Bridge resilience
 
-`vesper-vmlauncher` relays bridge bytes with raw `write()`; until WOR-34 a client (vesper-proxy) that died while
-the guest was still sending made the relay take SIGPIPE and the whole VM went with it. The launcher now ignores
-SIGPIPE and sets `SO_NOSIGPIPE` on bridge clients; `make ports-suite` keeps a step that restarts the proxy under
-a live event stream and checks the launcher pid survives.
-
-## Bridge connections past 32 (fixed 2026-11-22, D-075)
-
-The launcher relayed each bridge connection with two blocking reads on GCD's global queue, which has at most 64
-worker threads, so at most 32 connections were open at a time across every port (control, `LAUNCHAPI` leases,
-`FCAPI` relays, Docker clients through `vesper-proxy`); the 33rd waited, with no message, until one closed. Each
-blocking loop now has a thread of its own; the bridge closes a client that sends no `CONNECT` preface within 10 s
-and refuses connections past 512, with a log line. `systemvmctl control suite` step `control_slots_reserved` holds 57
-connections and checks that a 58th is answered.
+`vesper-vmlauncher` ignores `SIGPIPE` (`SO_NOSIGPIPE`) on bridge clients so a proxy restart does not bring down the System VM (`make ports-suite`), runs each relay loop on its own thread, closes clients that send no `CONNECT` preface within 10 s, and caps concurrent bridge connections at 512 (`D-075`, `systemvmctl control suite` step `control_slots_reserved`).
 
 ## A directory bind when macOS replaces its directory (TD-083, D-062)
 
@@ -244,7 +234,7 @@ on purpose (its list grew past 1 MiB, or it could not tell the server of a repla
 
 A bound file is different: a file that macOS replaces is bound again within seconds (D-052), because editors and
 `git checkout` replace files all the time. What a task may do to a directory that macOS put at a read-only bind's
-path is in [SECURITY.md](SECURITY.md) (D-058, D-059).
+path is in [Threat model](../security/threat-model.md) (D-058, D-059).
 
 Evidence: binds suite step `directory_bind_stays_with_its_directory` (the first row, both modes); the other rows
 are measurements, not suite steps.
@@ -253,7 +243,7 @@ are measurements, not suite steps.
 
 The launcher's share watcher sends the paths of host edits on watched read-write shares to the guest's sink
 (`vesper-share notify`, guest vsock port 2401), which replays them as inotify events
-([systemvm-bringup.md](process/systemvm-bringup.md)). It is a convenience layered on the shares, not part of
+([System VM bring-up](systemvm-bringup.md)). It is a convenience layered on the shares, not part of
 them.
 
 A watcher or sink failure is degraded, never fatal. Events stop; the VM, Docker and the shares keep working, and
@@ -270,7 +260,7 @@ files stay current on access. The cases:
 The watcher cannot hold up shutdown. Its writes are non-blocking and the exit report reads counters published
 under a lock, so SIGTERM and a guest shutdown never wait for the sink. Until 2026-11-11 a sink that stopped
 reading could block SIGTERM until the launcher was killed; the council's runtime judge rejected GH #150 for it
-([decision log](design-docs/decision-log.md) D-006). `make share-watch-selftest` keeps the check
+([decision log](../design-docs/decision-log.md) D-006). `make share-watch-selftest` keeps the check
 `stalled_sink_sigterm_exits`, which reports `hung` when the blocking write is restored. Measured on a booted VM
 with the sink handler stopped and a 30,000-file host burst (`run/GH-150/m5-stalled-sink.txt`, local): the
 launcher exited 0.18 s after SIGTERM with `queued=26149 stalls=621 rescans=5`, and 8.05 s after a guest

@@ -337,7 +337,7 @@ The allow-list stops a later change from opening a port, not access to the liste
 
 ## Implementation and migration impact
 
-An ExecPlan follows acceptance ([PLANS.md](../../PLANS.md)). It sets the read limits, the idle timeout, the
+An ExecPlan follows acceptance ([PLANS.md](../../contribute/plans.md)). It sets the read limits, the idle timeout, the
 connection cap and `max-children`, the `socat -t` value, the wait times and reaper interval, the exact `stage`
 checks, the per-request ceiling, the store free-space reserve, the reaper grace period, and how `FCAPI` handles
 socket paths over the 108-byte `sun_path` limit.
@@ -386,7 +386,7 @@ Not verified, with the slice that settles each one:
 - [design-v0.md](../../specs/design-v0.md); [ADR 0003](0003-systemvm-control-channel.md),
   [ADR 0004](0004-containerd-shim-in-go.md), [ADR 0005](0005-published-ports-via-vsock-gateway.md),
   [ADR 0006](0006-guest-exec-via-runc-delegation.md).
-- [systemvm-bringup.md](../../process/systemvm-bringup.md), [SECURITY.md](../../SECURITY.md),
+- [systemvm-bringup.md](../../operate/systemvm-bringup.md), [SECURITY.md](../../security/security-model.md),
   [ARCHITECTURE.md](../../../ARCHITECTURE.md).
 - [Tech-debt tracker](../../exec-plans/tech-debt-tracker.md): TD-003, TD-025, TD-026, TD-027, TD-032, TD-045, TD-048,
   TD-050. [compat-exceptions.yaml](../../specs/compat-exceptions.yaml): CE-0001, CE-0002, CE-0004.

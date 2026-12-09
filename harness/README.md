@@ -22,5 +22,6 @@ python3 -m unittest discover -s harness/tests
 
 ## Documentation
 
-- Harness design and required document rules: [docs/process/harness-engineering.md](../docs/process/harness-engineering.md)
+- Harness design and required document rules: [docs/contribute/harness-engineering.md](../docs/contribute/harness-engineering.md)
+- ExecPlan skeleton and rules: [docs/contribute/plans.md](../docs/contribute/plans.md)
 - Writing and diagram standards: [docs/contribute/writing-docs.md](../docs/contribute/writing-docs.md)

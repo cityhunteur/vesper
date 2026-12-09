@@ -32,7 +32,7 @@ new ADR, and the old ADR then links forward to it. The repository had no ADR ser
 Decisions that are visible in the code but whose history and reasoning are not recorded. No retrospective ADRs are
 written for them; the people who made them should.
 
-- **Rewrite from Go to Rust** (2026-03-01). Visible in [devlog.md](../../devlog.md) and `Cargo.toml`. Who: the
+- **Rewrite from Go to Rust** (2026-03-01). Visible in [devlog.md](../../references/devlog.md) and `Cargo.toml`. Who: the
   repository owner.
 - **Two-backend parity strategy** (Backend A stock Firecracker in a Linux System VM, Backend B native macOS). Visible in
   [design-v0.md](../../specs/design-v0.md). Rationale is in the spec but no alternatives are recorded.
@@ -42,9 +42,9 @@ written for them; the people who made them should.
   guards, with `PUT /actions` and `PATCH /vm` as the two per-handler exceptions ([src/api_matrix.rs](../../../src/api_matrix.rs),
   [src/api.rs](../../../src/api.rs)). Why: unknown.
 - **Phase 0 vsock bridge as host Unix socket plus `CONNECT <port>` preface** (GitHub #9, WOR-71). Visible in
-  [src/proxy.rs](../../../src/proxy.rs) and [systemvm-bringup.md](../../process/systemvm-bringup.md).
+  [src/proxy.rs](../../../src/proxy.rs) and [systemvm-bringup.md](../../operate/systemvm-bringup.md).
 - **Tracker truth split between Linear (planning) and GitHub (evidence)**. Visible in
-  [harness-engineering.md](../../process/harness-engineering.md). Why: unknown.
+  [harness-engineering.md](../../contribute/harness-engineering.md). Why: unknown.
 - **Retiring optimistic issue-promotion workflows** (`eval-on-review.yml`, `promote-implemented-issues.yml`). The
   files are gone; the decision is recorded only in the tech-debt tracker (TD-002), while
   `docs/specs/firecracker-feature-parity.md` and `docs/references/archive/install.md` still describe `eval-on-review.yml` as present.

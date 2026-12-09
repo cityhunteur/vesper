@@ -1,7 +1,9 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-09
+page_type: reference
+audience: operators
 ---
 
 # Observability
@@ -14,9 +16,9 @@ Only capabilities that exist are documented; missing ones are listed under [Gaps
 | Signal | Implemented? | Library / format | Local destination | Production destination |
 |---|---|---|---|---|
 | Structured logs | No | Plain `println!`/`eprintln!` only; no `log` or `tracing` crate in `Cargo.toml` | `run/vesperd.log`, `run/vesper-proxy.log` when started by `make dev-up` | n/a |
-| Metrics | No | `PUT /metrics` validates the path by creating the file empty (`create` + `append` open), stores it in `AppState`, and never writes to it ([src/api/logger_metrics.rs](../src/api/logger_metrics.rs)) | n/a | n/a |
+| Metrics | No | `PUT /metrics` validates the path by creating the file empty (`create` + `append` open), stores it in `AppState`, and never writes to it ([src/api/logger_metrics.rs](../../src/api/logger_metrics.rs)) | n/a | n/a |
 | Traces | No | none | n/a | n/a |
-| Health / readiness | Partial | `GET /` returns instance info and `GET /version` the pinned Firecracker version ([src/api.rs](../src/api.rs)); `vesperd` prints `vesperd listening on <socket>` once bound | the API socket | n/a |
+| Health / readiness | Partial | `GET /` returns instance info and `GET /version` the pinned Firecracker version ([src/api.rs](../../src/api.rs)); `vesperd` prints `vesperd listening on <socket>` once bound | the API socket | n/a |
 | Dashboards | No | none | n/a | n/a |
 | Alerts | No | none | n/a | n/a |
 
@@ -73,27 +75,16 @@ The durable signals this project relies on are artifacts rather than live teleme
   `systemvmctl control arch status|mode <arch>` for the registered interpreters and the execution mode of an
   architecture, and `run/systemvm/crossarch-report.json` from `make crossarch-suite`; `run/systemvm/ctr-conformance-report.json`
   from `make ctr-conformance` and `systemvmctl control ctr metrics <task>` for a running task's cgroup figures;
-  the runbook `docs/process/shim-operations.md` maps symptoms to these sources.
+  the runbook `docs/operate/shim-operations.md` maps symptoms to these sources.
 - `build/systemvm/image-manifest.json` (SHA-256 digests, stable `image_id`) and `build/systemvm/launch-config.json`.
 - `artifacts/parity-metadata.json` from `baselinectl --mode generate`.
 - JSON and Markdown reports from the Python sensors (`--json-out`, `--markdown-out`), uploaded by the `harness-*`
   workflows.
-- `.symphony/runs/<ISSUE-ID>/current/` verification bundles ([RELIABILITY.md](RELIABILITY.md)).
+- `.symphony/runs/<ISSUE-ID>/current/` verification bundles ([Reliability](reliability.md)).
 
 ## Agent diagnosis loop
 
-1. **Start an isolated instance.** `make dev-up` in the worktree; sockets, pids and logs land under that worktree's
-   `run/`, so parallel worktrees do not collide.
-2. **Reproduce the issue.** Talk to the API over the socket, for example
-   `curl --unix-socket run/vesperd.sock -X PUT http://localhost/machine-config -d '{"vcpu_count":2,"mem_size_mib":512}'`,
-   and compare the body with the expected `ErrorEnvelope` or status in
-   [docs/generated/firecracker-api-behavior-matrix.json](generated/firecracker-api-behavior-matrix.json).
-3. **Inspect logs.** `tail run/vesperd.log run/vesper-proxy.log`. Expect only the startup line and fatal errors.
-4. **Query metrics and traces.** **Not supported.**
-5. **Validate the fix.** Re-run the targeted test (`cargo test --test api_contract <name>`) and the reproduction.
-6. **Capture evidence.** `scripts/harness/init_issue_run.sh <ISSUE-ID>` then
-   `scripts/harness/collect_verification_bundle.sh <ISSUE-ID>` copies boot reports, proxy logs and request/response
-   logs into `.symphony/runs/<ISSUE-ID>/current/`; paste the transcript into the issue.
+See [Troubleshooting](troubleshooting.md#agent-diagnosis-loop) for the step-by-step local reproduction and bundle capture loop.
 
 ## Gaps
 

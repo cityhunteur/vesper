@@ -1,0 +1,47 @@
+---
+status: verified
+owner: cityhunteur
+last_reviewed: 2026-12-09
+page_type: explanation
+audience: users
+---
+
+# Docker microVMs
+
+Vesper exposes two Docker runtimes inside the Alpine System VM: `vesper-runc` (currently `dockerd`'s default) and `vesper` (`containerd-shim-vesper-v2`, selectable via `docker run --runtime vesper`).
+
+## Comparing `vesper` and `vesper-runc`
+
+| Dimension | `--runtime vesper` | `--runtime vesper-runc` (current default) |
+|---|---|---|
+| Isolation boundary | Dedicated Firecracker microVM (separate Linux kernel, `jailer` UID 10000, pivot-root, cgroup v2, seccomp) | Linux namespaces plus user-namespace remapping and `vesper-authz` inside the System VM (`ADR 0010`) |
+| Cold-start p50 (M3+ warm pool ON) | ~585 ms (`TD-100`, `D-133`) | ~493 ms |
+| Idle density in 2 GiB System VM | 10 idle containers under shared cgroup v2 cap (`D-107`, `TD-100`) | Bounded by System VM memory reserve |
+| `linux/amd64` images | Refused at create time with hint to use `--runtime vesper-runc` (`D-103`) | Supported via `binfmt_misc` and pinned `qemu-x86_64` |
+| Host bind mounts | Per-microVM sandboxed NFSv3 share server (`vesper-unfs`) over isolated share network (`ADR 0009`) | Bind mount from System VM virtio-fs share |
+| Named Docker volumes | Dedicated ext4 block image attached to one running microVM at a time (`TD-108`) | Directory on persistent System VM data disk |
+| `/var/run/docker.sock` bind | Filtered read-only Docker API view via guest vsock 1040 (`D-127`, `TD-110`) | Filtered read-only Docker API view via `vesper-docker-ro` |
+
+## Warm standby pool and thin drives
+
+To meet startup-latency targets without weakening isolation, `containerd-shim-vesper-v2` maintains a warm standby pool of idle jailed Firecracker microVMs (`TD-100`, `D-133`):
+
+1. At container create time, the shim pre-stages the container's ext4 root drive using a sparse-copy lower-layer drive cache and thin disk admission (allocated blocks plus a single shared 4 GiB growth pool, `D-134`, `TD-115`).
+2. When the task starts, the shim claims a warm standby microVM, hands off the root drive, volume drives, networking links, and environment to `vesper-console serve`, and launches the container workload under `runc` inside the guest.
+3. On exit, in-process `FastDeleteDocker` tears down the microVM and releases its memory booking promptly.
+
+## Host shares, named volumes, and BuildKit
+
+- Host directories reach containers only when explicitly listed in `VESPER_SHARES` (nothing is shared by default). Each microVM with bind mounts gets its own sandboxed `vesper-unfs` server over a share network with no external route (`ADR 0009`). Host edits on watched read-write shares propagate into guests as inotify events via `vesper-unfs fanout` (`TD-038`).
+- Named Docker volumes are seeded into ext4 images on first `vesper` use and attached exclusively to one running microVM (`D-120`, `TD-108`).
+- Container image builds run in a dedicated rootless `buildkitd` microVM (`vesper-buildkit`), started by `make docker-builder-up` or `vesper start --builder` (`D-122`, `TD-112`).
+
+## Known deviations (Gate G4)
+
+Before `vesper` replaces `vesper-runc` as `dockerd`'s default runtime, the owner reviews the remaining deviations tracked in [tech-debt-tracker.md](../exec-plans/tech-debt-tracker.md):
+
+- Named volumes cannot be shared simultaneously by two running `vesper` containers (`ERR volume busy`), are capped at 8 GiB beyond initial seed content, and do not support `volume-subpath`, `--volumes-from`, or `docker cp` (`TD-108`).
+- Sync-heavy databases such as `mysql:9.3` experience higher `fsync` amplification through virtual disk flushes (`4.7` System VM disk flushes per guest `fsync` vs `2.3` on `runc`), causing `todo-app` to miss its default 25 s health check window (`TD-120`, `D-131`).
+- Unreserved containers on the default 2 GiB System VM receive a 494 MiB guest; workloads needing more RAM (such as MySQL 9) require `--memory` or a larger System VM (`TD-117`).
+- `linux/amd64` emulation stays on `--runtime vesper-runc` (`D-103`).
+- The `/var/run/docker.sock` bind exposes a read-only view only; tools requiring write actions, `logs`, `stats`, or `exec` over the Docker socket do not work (`TD-110`, `TD-118`).

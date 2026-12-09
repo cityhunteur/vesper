@@ -30,7 +30,7 @@ and repeatably. *Enforced by:* the human-review and council stages in [WORKFLOW.
 
 **Verified.** Each issue maps to one smallest verifiable parity or harness unit, committed and pushed on its own.
 *Enforced by:* the required workflow in [CLAUDE.md](../../CLAUDE.md) and
-[harness-engineering.md](../process/harness-engineering.md); council rubric in `.symphony/templates/council-rubric.md`.
+[harness-engineering.md](../contribute/harness-engineering.md); council rubric in `.symphony/templates/council-rubric.md`.
 
 ### A reachable route is not parity
 
@@ -42,7 +42,7 @@ without explicit handlers (tech debt TD-003).
 ### Runtime claims need runtime evidence
 
 **Verified** as policy. Proxy and System VM work must leave logs, reports or other durable artifacts.
-*Enforced by:* [RELIABILITY.md](../RELIABILITY.md) artifact classes, `scripts/harness/collect_verification_bundle.sh`,
+*Enforced by:* [RELIABILITY.md](../operate/reliability.md) artifact classes, `scripts/harness/collect_verification_bundle.sh`,
 and the verification manifest template.
 
 ### Enforce invariants, not implementations
@@ -68,14 +68,14 @@ automated dependency review.
 ### When the agent struggles, upgrade the harness
 
 **Verified.** Missing docs, scripts, structure checks or artifact capture are fixed directly rather than retried.
-*Enforced by:* the missing-capability protocol in [harness-engineering.md](../process/harness-engineering.md) and the
+*Enforced by:* the missing-capability protocol in [harness-engineering.md](../contribute/harness-engineering.md) and the
 [tech-debt tracker](../exec-plans/tech-debt-tracker.md).
 
 ### Human taste should compound
 
 **Verified.** Repeated review comments belong in docs, templates, scripts or workflows. *Enforced by:* the
 [guardrails in ARCHITECTURE.md](../../ARCHITECTURE.md#guardrails-for-future-work) and the missing-capability protocol
-in [harness-engineering.md](../process/harness-engineering.md).
+in [harness-engineering.md](../contribute/harness-engineering.md).
 
 ### Continuous garbage collection beats debt clean-up marathons
 

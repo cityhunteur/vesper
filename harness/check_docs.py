@@ -626,7 +626,7 @@ class Checker:
                 for name in required:
                     if name not in sections:
                         self.report(doc.rel, 0, "error", f"ExecPlan lacks section '## {name}'",
-                                    "add it; docs/PLANS.md has the skeleton")
+                                    "add it; docs/contribute/plans.md has the skeleton")
                 if directory == completed and "Progress" in sections:
                     self.check_progress_done(doc, sections["Progress"])
 

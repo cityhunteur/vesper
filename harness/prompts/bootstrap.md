@@ -58,14 +58,14 @@ Work through the documents in this order. Each document's own `TODO(harness)` no
 
 1. `ARCHITECTURE.md`: purpose, components, boundaries, code map, main flows, deployment, invariants. Replace the
    example Mermaid diagrams with real ones, or delete them. Label any conceptual diagram as conceptual.
-2. `docs/DEVELOPMENT.md` and `docs/TESTING.md`: verified commands only. In the test inventory, separate what exists
+2. `docs/contribute/development.md` and `docs/contribute/testing.md`: verified commands only. In the test inventory, separate what exists
    from what is missing.
-3. `docs/OBSERVABILITY.md`, `docs/RELIABILITY.md`, `docs/SECURITY.md`: list real capabilities. Record gaps as gaps.
+3. `docs/operate/observability.md`, `docs/operate/reliability.md`, `docs/security/security-model.md`: list real capabilities. Record gaps as gaps.
 4. `docs/product-specs/`: real domains or user journeys. Never infer business rules. Index external sources of truth.
 5. `docs/design-docs/`: catalogue the existing designs where they live, and keep only the core beliefs you can
    support with evidence. Register the existing ADRs, or adopt the existing ADR convention. List decisions whose history
    is unknown as ADR candidates; don't write retrospective ADRs for them.
-6. `docs/QUALITY_SCORE.md` and `docs/exec-plans/tech-debt-tracker.md`: grade only what you have evidence for.
+6. `docs/contribute/quality-score.md` and `docs/exec-plans/tech-debt-tracker.md`: grade only what you have evidence for.
    Give every gap, **Unknown** and unenforced invariant a debt entry.
 7. `docs/README.md`: the repository overview, plus the ownership table including authoritative documents outside `docs/`.
 

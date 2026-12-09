@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-05
+last_reviewed: 2026-12-09
 ---
 
 # Documentation
@@ -9,36 +9,30 @@ last_reviewed: 2026-11-05
 This directory is the repository's system of record: anything an agent or a new engineer needs that the code alone
 does not say. [AGENTS.md](../AGENTS.md) is the entry point. This page is the full index.
 
-Vesper is a Rust crate that provides a Firecracker-compatible control plane on macOS. Its domains are the API state
-machine and deterministic error contract, parity governance against pinned upstream baselines, socket proxying, and
-System VM bring-up. It runs today as a local macOS dev loop; packaged deployment is designed but not implemented.
+Vesper is a Rust crate and System VM runtime that exposes a Firecracker-compatible control plane (`vesperd`) and
+microVM-isolated Docker containers (`--runtime vesper`) on macOS (Apple Silicon M3+, macOS 15+).
 
 ## Map
 
 | Area | Document | Use it for |
 |---|---|---|
-| Architecture | [ARCHITECTURE.md](../ARCHITECTURE.md) | Layers, dependency rules, flows, invariants |
+| Getting started | [start/](start/index.md) | Quickstart, source install, how Vesper works, FAQ |
+| Concepts | [concepts/](concepts/index.md) | Glossary, backends and parity governance, Docker microVMs |
+| Operate | [operate/](operate/index.md) | System VM bring-up, shim operations, reliability, observability, nightly evidence, macOS packaging, troubleshooting |
+| Security | [security/](security/index.md) | Security model, threat model fact tables, entitlements and Seatbelt sandboxes |
 | Internals | [internals/](internals/index.md) | Subsystem contracts, API state machine, shim, launcher, System VM overlay |
-| Reference | [reference/](reference/index.md) | Cheat sheet, CLI reference, Make targets/scripts, files/sockets/ports, formats/locks |
+| Reference | [reference/](reference/index.md) | Cheat sheet, CLI reference, Make targets and scripts, files/sockets/ports, formats and locks |
+| Contribute | [contribute/](contribute/index.md) | Development setup, testing, writing docs, ExecPlans, harness engineering, baseline governance, compat exceptions, quality score |
+| Architecture | [ARCHITECTURE.md](../ARCHITECTURE.md) | Layers, dependency rules, flows, invariants |
 | Specs | [specs/](specs/index.md) | Normative design, parity matrix, baseline lock, compat registry, captures |
 | Design | [design-docs/](design-docs/index.md) | Catalogue of designs, with their status and verification |
 | Design | [core-beliefs.md](design-docs/core-beliefs.md) | Engineering principles the repository follows |
 | Decisions | [design-docs/adr/](design-docs/adr/index.md) | Architecture decision records and candidates |
 | Product | [product-specs/](product-specs/index.md) | Where requirements live and which source is authoritative |
-| Process | [process/](process/index.md) | Harness engineering, baseline governance, compat lifecycle, packaging, System VM |
-| Planning | [PLANS.md](PLANS.md) | How to write and maintain an ExecPlan |
 | Planning | [exec-plans/](exec-plans/index.md) | Active and completed plans, tech-debt tracker |
 | Progress | [progress/](progress/index.md) | Symphony milestone log of accepted issues |
-| History | [devlog.md](devlog.md) | Dated development log (Rust rewrite, eval orchestration) |
-| Development | [DEVELOPMENT.md](DEVELOPMENT.md) | Toolchain, build, run, code generation |
-| Contribute | [contribute/](contribute/index.md) | Documentation style guide and contributor standards |
-| Testing | [TESTING.md](TESTING.md) | Test inventory, commands, definition of done |
-| Operations | [OBSERVABILITY.md](OBSERVABILITY.md) | What the binaries emit and the agent diagnosis loop |
-| Operations | [RELIABILITY.md](RELIABILITY.md) | Required runtime artifacts and stage-gated expectations |
-| Security | [SECURITY.md](SECURITY.md) | Trust boundaries, entitlements, review rules |
-| Quality | [QUALITY_SCORE.md](QUALITY_SCORE.md) | Scoring model and current signals |
-| Reference | [references/](references/index.md) | Historical bundle notes and third-party pointers |
-| Generated | [generated/](generated/README.md) | Machine-generated matrices; never edit by hand |
+| References | [references/](references/index.md) | Historical bundle notes, development log, and third-party pointers |
+| Generated | [generated/](generated/README.md) | Machine-generated matrices and nightly evidence; never edit by hand |
 
 ## Ownership
 
@@ -50,35 +44,29 @@ When code changes the behaviour a document describes, update that document in th
 | Component boundaries, layering, dependency direction | [ARCHITECTURE.md](../ARCHITECTURE.md) |
 | Product requirements, phases, verification plan | [specs/design-v0.md](specs/design-v0.md) |
 | Per-route and per-field parity status | [specs/firecracker-feature-parity.md](specs/firecracker-feature-parity.md) |
-| Pinned upstream revisions | [specs/design-v0.baselines.lock.yaml](specs/design-v0.baselines.lock.yaml) |
-| Allowed behaviour deviations before GA | [specs/compat-exceptions.yaml](specs/compat-exceptions.yaml) |
+| Pinned upstream revisions & compatibility exceptions | [specs/design-v0.baselines.lock.yaml](specs/design-v0.baselines.lock.yaml), [specs/compat-exceptions.yaml](specs/compat-exceptions.yaml) |
 | The pinned Firecracker API surface | `third_party/firecracker/firecracker.yaml` |
 | Subsystem contracts (interface, invariants, protocols) | [internals/](internals/index.md) and [reference/](reference/index.md) (thin pointers in subsystem `README.md` files) |
-| Why a decision was made | The relevant [ADR](design-docs/adr/index.md) |
-| Commands and environment | [DEVELOPMENT.md](DEVELOPMENT.md) |
-| Issue execution and tracker protocol | [process/harness-engineering.md](process/harness-engineering.md), [WORKFLOW.md](../WORKFLOW.md), [CLAUDE.md](../CLAUDE.md) |
+| Security boundaries, threat model, entitlements/sandbox | [security/security-model.md](security/security-model.md), [security/threat-model.md](security/threat-model.md), [security/entitlements-and-sandbox.md](security/entitlements-and-sandbox.md) |
+| Reliability, observability, troubleshooting | [operate/reliability.md](operate/reliability.md), [operate/observability.md](operate/observability.md), [operate/troubleshooting.md](operate/troubleshooting.md) |
+| Why a decision was made | [design-docs/adr/](design-docs/adr/index.md), [design-docs/decision-log.md](design-docs/decision-log.md) |
+| Commands, environment, testing, and quality score | [contribute/development.md](contribute/development.md), [contribute/testing.md](contribute/testing.md), [contribute/quality-score.md](contribute/quality-score.md) |
+| Execution plans and harness protocol | [contribute/plans.md](contribute/plans.md), [contribute/harness-engineering.md](contribute/harness-engineering.md), [WORKFLOW.md](../WORKFLOW.md) |
+| Documentation writing rules | [contribute/writing-docs.md](contribute/writing-docs.md) |
 | Known gaps and debt | [exec-plans/tech-debt-tracker.md](exec-plans/tech-debt-tracker.md) |
 
 ## Reading heuristics
 
-- API parity work: `specs/design-v0.md`, `specs/firecracker-feature-parity.md`, `ARCHITECTURE.md`, `RELIABILITY.md`.
-- System VM or proxy work: `process/systemvm-bringup.md`, `RELIABILITY.md`, `SECURITY.md`.
-- Governance changes: `process/baseline-governance.md`, `process/compat-exceptions.md`, `SECURITY.md`, `QUALITY_SCORE.md`.
-- Harness changes: `process/harness-engineering.md`, `ARCHITECTURE.md`, `PLANS.md`.
+- API parity work: `specs/design-v0.md`, `specs/firecracker-feature-parity.md`, `ARCHITECTURE.md`, `operate/reliability.md`.
+- System VM or proxy work: `operate/systemvm-bringup.md`, `operate/reliability.md`, `security/security-model.md`.
+- Governance changes: `contribute/baseline-governance.md`, `contribute/compat-exceptions.md`, `security/security-model.md`, `contribute/quality-score.md`.
+- Harness changes: `contribute/harness-engineering.md`, `ARCHITECTURE.md`, `contribute/plans.md`.
 
 ## Conventions
 
 ### Front matter
 
-Each document under `docs/`, and `ARCHITECTURE.md`, starts with:
-
-```yaml
----
-status: draft          # template | draft | verified | stale | deprecated (ADRs: proposed | accepted | rejected | superseded | deprecated)
-owner: cityhunteur     # who answers questions about it
-last_reviewed: 2026-11-05
----
-```
+Each document under `docs/`, and `ARCHITECTURE.md`, starts with YAML front matter (`status`, `owner`, `last_reviewed`; non-index pages under the seven Diátaxis sections also carry `page_type` and `audience`). See [Writing docs](contribute/writing-docs.md) for the exact schema.
 
 `verified` means someone checked every claim against the code on `last_reviewed`. The checker warns when a review is
 older than 90 days. Exempt from front matter: ExecPlans, which stay pure plan documents, and `generated/`.
@@ -106,10 +94,6 @@ fails while any marker remains outside a `TEMPLATE.md` file.
 
 ## Keeping docs current
 
-- **In every change:** update the owning document. Two checkers run in CI: `harness/check_docs.py`
-  (`.github/workflows/docs.yml`), the one docs checker since TD-012.
-- **Recurring:** an agent runs [doc-gardening](../harness/prompts/doc-gardening.md) to find documents that no longer match
-  the code, and [entropy sweep](../harness/prompts/entropy-sweep.md) to find code that no longer matches the documented
-  principles. `scripts/harness/janitor_scan.py` covers missing route handlers and oversized files; `harness/check_docs.py`
-  is the single link checker.
-- **When an agent struggles:** treat it as a missing doc, tool or guardrail. Add it, and prefer a check over prose.
+- In every change, update the owning document. `harness/check_docs.py` (`.github/workflows/docs.yml`) is the single docs checker (`TD-012`).
+- Run [doc-gardening](../harness/prompts/doc-gardening.md) to find documents that no longer match the code, and [entropy sweep](../harness/prompts/entropy-sweep.md) to find code that no longer matches the documented principles. `scripts/harness/janitor_scan.py` covers missing route handlers and oversized files.
+- When an agent struggles, treat it as a missing doc, tool or guardrail. Add it, and prefer a check over prose.

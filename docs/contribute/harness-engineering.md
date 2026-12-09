@@ -1,7 +1,9 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-09
+page_type: explanation
+audience: contributors
 ---
 
 # Harness Engineering for Vesper
@@ -29,9 +31,9 @@ These tell the agent how to work before it writes code:
 - `AGENTS.md`
 - `docs/README.md`
 - `ARCHITECTURE.md`
-- `docs/PLANS.md`
-- `docs/RELIABILITY.md`
-- `docs/SECURITY.md`
+- `docs/contribute/plans.md`
+- `docs/operate/reliability.md`
+- `docs/security/security-model.md`
 - `docs/specs/design-v0.md`
 - `docs/specs/firecracker-feature-parity.md`
 - `WORKFLOW.md`
@@ -49,7 +51,7 @@ These are deterministic or mostly deterministic checks:
 - `python3 scripts/harness/check_structure.py --root .`
 - `python3 scripts/harness/compute_quality_score.py --root .`
 - `python3 scripts/harness/janitor_scan.py --root .`
-- `python3 harness/check_docs.py --strict` and `python3 -m unittest discover -s harness/tests` (the blocking `docs` workflow; a different program from `scripts/harness/check_docs.py`)
+- `python3 harness/check_docs.py --strict` and `python3 -m unittest discover -s harness/tests` (the blocking `docs` workflow)
 - `make surface-matrix-check`, `make behavior-matrix-check`, `make validate-entitlements` (run with `cargo test` by `rust-tests.yml`)
 
 ### Inferential sensors
@@ -109,7 +111,7 @@ This keeps context focused and reduces stale or irrelevant guidance.
 Use docs and scripts together:
 - `ARCHITECTURE.md` defines allowed boundaries,
 - `scripts/harness/check_structure.py` checks them mechanically,
-- `docs/QUALITY_SCORE.md` tracks whether coherence is improving.
+- `docs/contribute/quality-score.md` tracks whether coherence is improving.
 
 ## Runtime legibility
 
@@ -123,7 +125,7 @@ Vesper does not have a browser UI, so legibility must come from:
 Use:
 - `scripts/harness/init_issue_run.sh`
 - `scripts/harness/collect_verification_bundle.sh`
-- `docs/RELIABILITY.md`
+- `docs/operate/reliability.md`
 
 Every issue attempt should leave behind:
 - `.symphony/runs/<ticket>/current/verification.yaml`, `notes.md`, `env.sh`, `git-info.txt`, `git-status.txt` (written by the two helper scripts)
