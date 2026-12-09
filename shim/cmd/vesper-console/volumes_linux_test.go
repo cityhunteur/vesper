@@ -73,3 +73,32 @@ func TestCheckVolumesRefusesABadConfig(t *testing.T) {
 func strconvQuote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
+
+func TestVolumeSyncFDs(t *testing.T) {
+	dir := t.TempDir()
+	rwDev := filepath.Join(dir, "vdb")
+	roDev := filepath.Join(dir, "vdc")
+	if err := os.WriteFile(rwDev, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ann := `[{"name":"rwvol","dest":"/rw","device":` + strconvQuote(rwDev) + `,"label":"vv1","ro":false},{"name":"rovol","dest":"/ro","device":` + strconvQuote(roDev) + `,"label":"vv2","ro":true}]`
+	cfg := `{"annotations":{"io.vesper.volumes":` + strconvQuote(ann) + `}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Read-only volume is skipped (roDev does not even exist); read-write volume fd opens and syncs cleanly.
+	fds, err := openVolumeSyncFDs(dir)
+	if err != nil {
+		t.Fatalf("openVolumeSyncFDs: %v", err)
+	}
+	if len(fds) != 1 || fds[0].name != "rwvol" {
+		t.Fatalf("got fds %+v, want 1 fd for rwvol", fds)
+	}
+	if err := syncVolumeFDs(fds); err != nil {
+		t.Fatalf("syncVolumeFDs on valid fd: %v", err)
+	}
+	// A closed/invalid fd must surface an explicit error naming the volume (REL-03).
+	if err := syncVolumeFDs([]volumeSyncFD{{name: "broken", device: "/dev/vdb", fd: -1}}); err == nil || !strings.Contains(err.Error(), "sync volume broken") {
+		t.Fatalf("expected error naming broken volume, got %v", err)
+	}
+}

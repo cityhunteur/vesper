@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/cityhunteur/vesper/shim/internal/bundle"
 )
 
@@ -77,4 +79,59 @@ func ext4Label(path string) (label string, needsRecovery bool, err error) {
 		name = name[:i]
 	}
 	return string(name), sb[0x60]&0x4 != 0, nil
+}
+
+// volumeSyncFD holds a read-only fd on a read-write named-volume block device opened before runc starts. Keeping
+// the fd open across the container's lifetime samples Linux errseq_t before any write occurs, so unix.Fsync after
+// runc exits surfaces ext4/virtio-blk writeback errors (REL-03, TD-108).
+type volumeSyncFD struct {
+	name   string
+	device string
+	fd     int
+}
+
+func openVolumeSyncFDs(dir string) ([]volumeSyncFD, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		return nil, fmt.Errorf("volumes: read config: %w", err)
+	}
+	var spec struct{ Annotations map[string]string }
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return nil, fmt.Errorf("volumes: parse config: %w", err)
+	}
+	vols, err := bundle.DecodeVolumes(spec.Annotations[bundle.VolumesAnnotation])
+	if err != nil {
+		return nil, fmt.Errorf("volumes: %w", err)
+	}
+	var fds []volumeSyncFD
+	for _, v := range vols {
+		if v.ReadOnly {
+			continue
+		}
+		fd, err := unix.Open(v.Device, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			closeVolumeSyncFDs(fds)
+			return nil, fmt.Errorf("volumes: open %s (%s) for sync: %w", v.Name, v.Device, err)
+		}
+		fds = append(fds, volumeSyncFD{name: v.Name, device: v.Device, fd: fd})
+	}
+	return fds, nil
+}
+
+func closeVolumeSyncFDs(fds []volumeSyncFD) {
+	for _, vf := range fds {
+		_ = unix.Close(vf.fd)
+	}
+}
+
+func syncVolumeFDs(fds []volumeSyncFD) error {
+	var firstErr error
+	for _, vf := range fds {
+		err := unix.Fsync(vf.fd)
+		_ = unix.Close(vf.fd)
+		if err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("sync volume %s (%s): %w", vf.name, vf.device, err)
+		}
+	}
+	return firstErr
 }

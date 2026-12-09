@@ -113,9 +113,16 @@ func Owned(name string) (bool, error) {
 	return true, nil
 }
 
-// Sweep removes each image whose volume dockerd no longer has, or has made again, unless a jail still links it. It
-// removes nothing when no volume directory of dockerd's can be read: an image goes only on evidence (as drives do).
-func Sweep() (removed int) {
+// PreservedDir holds earlier-generation volume images whose volume directory still exists in dockerd (REL-01,
+// TD-108). Moving a mismatched image here instead of unlinking it prevents silent data loss if dockerd's volume
+// root is copied or restored with new inodes, while still letting a recreated volume start clean.
+func PreservedDir() string { return filepath.Join(ImageDir, ".preserved") }
+
+// Sweep removes each image whose volume dockerd no longer has, unless a jail still links it. When dockerd still
+// has a volume of that name with a different generation (for example after a file-level copy or restore of dockerd's
+// root), the earlier image is preserved in PreservedDir() instead of unlinked (REL-01, TD-108). Sweep does nothing
+// when no volume directory of dockerd's can be read: an image moves or goes only on evidence (as drives do).
+func Sweep() (removed int, preserved []string) {
 	readable := false
 	for _, root := range Roots() {
 		if _, err := os.ReadDir(root); err == nil {
@@ -124,9 +131,12 @@ func Sweep() (removed int) {
 	}
 	entries, err := os.ReadDir(ImageDir)
 	if !readable || err != nil {
-		return 0
+		return 0, nil
 	}
 	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
 		base, isImage := strings.CutSuffix(e.Name(), ".ext4")
 		name, _, hasGen := strings.Cut(base, "@")
 		if !isImage || !hasGen {
@@ -140,9 +150,27 @@ func Sweep() (removed int) {
 		if n, err := links(path); err != nil || n != 1 {
 			continue
 		}
+		if ok {
+			// Volume directory still exists under a new generation: preserve rather than unlink.
+			pdir := PreservedDir()
+			if os.MkdirAll(pdir, 0o700) != nil {
+				continue
+			}
+			dst := filepath.Join(pdir, e.Name())
+			for i := 1; ; i++ {
+				if _, stErr := os.Lstat(dst); os.IsNotExist(stErr) {
+					break
+				}
+				dst = filepath.Join(pdir, fmt.Sprintf("%s.%d.ext4", base, i))
+			}
+			if os.Rename(path, dst) == nil {
+				preserved = append(preserved, dst)
+			}
+			continue
+		}
 		if os.Remove(path) == nil {
 			removed++
 		}
 	}
-	return removed
+	return removed, preserved
 }

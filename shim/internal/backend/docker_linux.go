@@ -325,7 +325,10 @@ func (m *MicroVM) PrepareVolume(ctx context.Context, name, source string, uids, 
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
 		return "", diagnose("take the drive admission lock", err, "")
 	}
-	volumes.Sweep()
+	_, preserved := volumes.Sweep()
+	for _, p := range preserved {
+		log.G(ctx).WithField("preserved_image", p).Warn("named volume image generation mismatch; preserved earlier image instead of unlinking (REL-01, TD-108)")
+	}
 	image, ok, err := volumes.ImagePath(name)
 	if err != nil || !ok {
 		if err == nil {
