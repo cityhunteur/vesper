@@ -29,6 +29,7 @@ System VM bring-up. It runs today as a local macOS dev loop; packaged deployment
 | Progress | [progress/](progress/index.md) | Symphony milestone log of accepted issues |
 | History | [devlog.md](devlog.md) | Dated development log (Rust rewrite, eval orchestration) |
 | Development | [DEVELOPMENT.md](DEVELOPMENT.md) | Toolchain, build, run, code generation |
+| Contribute | [contribute/](contribute/index.md) | Documentation style guide and contributor standards |
 | Testing | [TESTING.md](TESTING.md) | Test inventory, commands, definition of done |
 | Operations | [OBSERVABILITY.md](OBSERVABILITY.md) | What the binaries emit and the agent diagnosis loop |
 | Operations | [RELIABILITY.md](RELIABILITY.md) | Required runtime artifacts and stage-gated expectations |
@@ -107,5 +108,6 @@ fails while any marker remains outside a `TEMPLATE.md` file.
   (`.github/workflows/docs.yml`), the one docs checker since TD-012.
 - **Recurring:** an agent runs [doc-gardening](../harness/prompts/doc-gardening.md) to find documents that no longer match
   the code, and [entropy sweep](../harness/prompts/entropy-sweep.md) to find code that no longer matches the documented
-  principles. `scripts/harness/janitor_scan.py` covers broken links, missing route handlers and oversized files.
+  principles. `scripts/harness/janitor_scan.py` covers missing route handlers and oversized files; `harness/check_docs.py`
+  is the single link checker.
 - **When an agent struggles:** treat it as a missing doc, tool or guardrail. Add it, and prefer a check over prose.

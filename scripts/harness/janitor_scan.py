@@ -7,40 +7,7 @@ import re
 from pathlib import Path
 from typing import List, Tuple
 
-LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 METHOD_PATH_RE = re.compile(r'\("([A-Z]+)",\s*"([^"]+)"\)\s*=>')
-
-
-def read_text(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
-
-
-def broken_doc_links(root: Path) -> List[str]:
-    issues: List[str] = []
-    markdown_files = [p for p in root.glob("docs/**/*.md")] + [
-        root / "AGENTS.md",
-        root / "ARCHITECTURE.md",
-        root / "WORKFLOW.md",
-    ]
-    for path in markdown_files:
-        if not path.exists():
-            continue
-        content = read_text(path)
-        if "/Volumes/" in content:
-            issues.append(f"warning: {path.relative_to(root).as_posix()} contains an absolute filesystem path")
-        for link in LINK_RE.findall(content):
-            if "://" in link or link.startswith("#") or link.startswith("mailto:"):
-                continue
-            target = link.split("#", 1)[0]
-            if not target:
-                continue
-            if target.startswith("/"):
-                candidate = root / target.lstrip("/")
-            else:
-                candidate = (path.parent / target).resolve()
-            if not candidate.exists():
-                issues.append(f"error: broken link {link!r} in {path.relative_to(root).as_posix()}")
-    return issues
 
 
 def missing_route_behaviors(root: Path) -> List[str]:
@@ -101,8 +68,7 @@ def main() -> int:
 
     root = Path(args.root).resolve()
     messages = (
-        broken_doc_links(root)
-        + missing_route_behaviors(root)
+        missing_route_behaviors(root)
         + oversized_files(root)
         + optimistic_automation(root)
     )

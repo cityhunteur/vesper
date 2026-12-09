@@ -5,6 +5,24 @@
 # Markdown files that form the knowledge base. Only these are checked.
 scope = ["AGENTS.md", "ARCHITECTURE.md", "WORKFLOW.md", "docs/*.md"]
 
+# Maintained human-facing prose paths scanned by make/CLI/prose checks.
+maintained = [
+  "README.md",
+  "src/README.md",
+  "shim/README.md",
+  "launcher/README.md",
+  "scripts/README.md",
+  "systemvm/README.md",
+  "harness/README.md",
+  "docs/start/*.md",
+  "docs/concepts/*.md",
+  "docs/operate/*.md",
+  "docs/security/*.md",
+  "docs/internals/*.md",
+  "docs/reference/*.md",
+  "docs/contribute/*.md",
+]
+
 # A line that contains one of these is a path on one machine (warning; TD-012).
 local_path_prefixes = ["/Volumes/"]
 
@@ -56,6 +74,9 @@ statuses = [
   "template", "draft", "verified", "stale", "deprecated",
   "proposed", "accepted", "rejected", "superseded",
 ]
+page_metadata_dirs = ["docs/contribute"]
+page_types = ["tutorial", "how-to", "explanation", "reference"]
+audiences = ["users", "operators", "security-reviewers", "contributors"]
 stale_after_days = 90
 # Files that carry no front matter. ExecPlans are pure plan documents
 # (see docs/PLANS.md); generated files are owned by their generator.
@@ -66,6 +87,24 @@ exempt = [
   "docs/exec-plans/active/*",
   "docs/exec-plans/completed/*",
 ]
+
+[make_targets]
+makefile = "Makefile"
+paths = "maintained"
+
+[cli]
+paths = "maintained"
+
+[cli.binaries]
+vesper = "src/bin/vesper.rs"
+vesperd = "src/bin/vesperd.rs"
+
+[registry_ids]
+compat = "docs/specs/compat-exceptions.yaml"
+tech_debt = "docs/exec-plans/tech-debt-tracker.md"
+decisions = "docs/design-docs/decision-log.md"
+adr_dir = "docs/design-docs/adr"
+exempt = ["docs/references/archive/*"]
 
 [exec_plans]
 dirs = ["docs/exec-plans/active", "docs/exec-plans/completed"]

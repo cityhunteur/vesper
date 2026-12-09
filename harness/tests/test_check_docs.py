@@ -148,6 +148,203 @@ class CheckDocsTest(unittest.TestCase):
         self.assertTrue(findings)
         self.assertTrue(all("(fix: " in f.message for f in findings))
 
+    def test_page_metadata_only_in_configured_dirs(self) -> None:
+        cfg = {
+            **CONFIG,
+            "front_matter": {
+                **CONFIG["front_matter"],
+                "page_metadata_dirs": ["docs/contribute"],
+                "page_types": ["tutorial", "how-to", "explanation", "reference"],
+                "audiences": ["users", "operators", "security-reviewers", "contributors"],
+            },
+        }
+        self.write("docs/README.md", FRONT + "# Docs\n\n[c](contribute/index.md) [g](guide.md)\n")
+        self.write("docs/guide.md", FRONT + "# Guide\n")
+        self.write("docs/contribute/index.md", FRONT + "# Contribute\n\n[w](writing.md)\n")
+        self.write("docs/contribute/writing.md", FRONT + "# Writing\n")
+        msgs = [f"{f.path}: {f.message}" for f in check_docs.check(self.root, cfg, today=TODAY) if f.severity == "error"]
+        self.assertTrue(any("writing.md: front matter lacks page_type" in m for m in msgs), msgs)
+        self.assertTrue(any("writing.md: front matter lacks audience" in m for m in msgs), msgs)
+        self.assertFalse(any("guide.md" in m for m in msgs), msgs)
+        self.assertFalse(any("contribute/index.md" in m for m in msgs), msgs)
+
+        self.write(
+            "docs/contribute/writing.md",
+            FRONT.replace("---\n", "---\npage_type: reference\naudience: contributors\n", 1) + "# Writing\n",
+        )
+        self.assertEqual([f for f in check_docs.check(self.root, cfg, today=TODAY) if f.severity == "error"], [])
+
+    def test_readmes_policy_and_line_cap(self) -> None:
+        cfg = {
+            **CONFIG,
+            "readmes": {
+                "allowed": ["README.md", "docs/README.md"],
+                "pointers": ["src/README.md", "shim/README.md"],
+                "max_lines": 60,
+                "ignore_dirs": ["third_party", "run", "build", "target"],
+            },
+        }
+        self.write("README.md", "# Root\n\nSee [docs](docs/README.md).\n")
+        self.write("src/README.md", "\n".join(f"line {i}" for i in range(60)) + "\n")
+        self.write("src/api/README.md", "# Stray\n")
+        self.write("build/vendor/README.md", "# Ignored\n")
+        msgs = [f"{f.path}: {f.message}" for f in check_docs.check(self.root, cfg, today=TODAY) if f.severity == "error"]
+        self.assertTrue(any("src/api/README.md: code-adjacent README.md is not in [readmes].allowed" in m for m in msgs), msgs)
+        self.assertTrue(any("shim/README.md: required subsystem pointer README.md is missing" in m for m in msgs), msgs)
+        self.assertFalse(any("build/vendor/README.md" in m for m in msgs), msgs)
+        self.assertFalse(any("src/README.md" in m for m in msgs), msgs)
+
+        # 61 lines fails; broken link in pointer fails.
+        (self.root / "src/api/README.md").unlink()
+        self.write("src/README.md", "\n".join(f"line {i}" for i in range(61)) + "\n")
+        self.write("shim/README.md", "# Shim\n\n[broken](../missing.md)\n")
+        msgs = [f"{f.path}: {f.message}" for f in check_docs.check(self.root, cfg, today=TODAY) if f.severity == "error"]
+        self.assertTrue(any("src/README.md: subsystem pointer README.md has 61 lines (limit 60)" in m for m in msgs), msgs)
+        self.assertTrue(any("shim/README.md: broken link to ../missing.md" in m for m in msgs), msgs)
+
+    def test_make_targets_check(self) -> None:
+        cfg = {
+            **CONFIG,
+            "maintained": ["README.md", "docs/guide.md"],
+            "make_targets": {"makefile": "Makefile", "paths": "maintained"},
+        }
+        self.write("Makefile", ".PHONY: build test\nbuild:\n\t@true\ntest:\n\t@true\n")
+        self.write("docs/README.md", FRONT + "# Docs\n\n[g](guide.md)\n")
+        self.write(
+            "docs/guide.md",
+            FRONT
+            + "# Guide\n\nRun `make build test` or `FOO=1 make systemvm-*`.\n\n"
+            + "```sh\nmake build && make nope\n```\n",
+        )
+        msgs = [f"{f.path}: {f.message}" for f in check_docs.check(self.root, cfg, today=TODAY) if f.severity == "error"]
+        self.assertEqual(len(msgs), 1, msgs)
+        self.assertIn("unknown make target 'nope'", msgs[0])
+
+    def test_cli_check_multiline_clap(self) -> None:
+        cfg = {
+            **CONFIG,
+            "maintained": ["docs/guide.md"],
+            "cli": {"paths": "maintained", "binaries": {"vesper": "src/bin/vesper.rs"}},
+        }
+        self.write(
+            "src/bin/vesper.rs",
+            """
+            #[derive(Parser)]
+            #[command(name = "vesper", version)]
+            struct Cli {
+                #[arg(
+                    long,
+                    global = true
+                )]
+                root: Option<String>,
+                #[arg(long = "share")]
+                shares: Vec<String>,
+            }
+            #[derive(Subcommand)]
+            enum Commands {
+                Start {},
+                Doctor {},
+            }
+            """,
+        )
+        self.write("docs/README.md", FRONT + "# Docs\n\n[g](guide.md)\n")
+        self.write(
+            "docs/guide.md",
+            FRONT
+            + "# Guide\n\n```sh\n"
+            + "vesper start --root /tmp --share /a\n"
+            + "cargo run --bin vesper -- doctor --version\n"
+            + "vesper bogus --unknown-flag\n"
+            + "```\n",
+        )
+        msgs = [f"{f.path}: {f.message}" for f in check_docs.check(self.root, cfg, today=TODAY) if f.severity == "error"]
+        self.assertTrue(any("unknown vesper subcommand 'bogus'" in m for m in msgs), msgs)
+        self.assertTrue(any("unknown vesper flag '--unknown-flag'" in m for m in msgs), msgs)
+        self.assertEqual(len(msgs), 2, msgs)
+
+    def test_registry_ids_check_and_run_path_exemption(self) -> None:
+        cfg = {
+            **CONFIG,
+            "registry_ids": {
+                "compat": "docs/specs/compat-exceptions.yaml",
+                "tech_debt": "docs/exec-plans/tech-debt-tracker.md",
+                "decisions": "docs/design-docs/decision-log.md",
+                "adr_dir": "docs/design-docs/adr",
+            },
+        }
+        self.write("docs/specs/compat-exceptions.yaml", "exceptions:\n  - id: CE-0001\n")
+        self.write("docs/exec-plans/tech-debt-tracker.md", FRONT + "| TD-001 | open |\n")
+        self.write("docs/design-docs/decision-log.md", FRONT + "| D-001 | 2026-01-01 | see `run/TD-130/x.md` |\n")
+        self.write("docs/design-docs/adr/0001-first.md", FRONT + "# 0001\n")
+        self.write("docs/design-docs/adr/index.md", FRONT + "[0001](0001-first.md)\n")
+        self.write("docs/design-docs/index.md", FRONT + "[d](decision-log.md) [a](adr/index.md)\n")
+        self.write("docs/exec-plans/index.md", FRONT + "[t](tech-debt-tracker.md)\n")
+        self.write("docs/README.md", FRONT + "[d](design-docs/index.md) [e](exec-plans/index.md) [g](guide.md)\n")
+        self.write("docs/guide.md", FRONT + "Valid: CE-0001, TD-001, D-001, ADR 0001. Bad: TD-999, CE-9999.\n")
+        msgs = [f"{f.path}: {f.message}" for f in check_docs.check(self.root, cfg, today=TODAY) if f.severity == "error"]
+        self.assertTrue(any("unknown registry reference 'TD-999'" in m for m in msgs), msgs)
+        self.assertTrue(any("unknown registry reference 'CE-9999'" in m for m in msgs), msgs)
+        self.assertFalse(any("TD-130" in m for m in msgs), msgs)
+        self.assertEqual(len(msgs), 2, msgs)
+
+    def test_threat_model_fact_box_check(self) -> None:
+        cfg = {
+            **CONFIG,
+            "make_targets": {"makefile": "Makefile", "paths": "maintained"},
+            "threat_model": {"path": "docs/security/threat-model.md"},
+        }
+        self.write("Makefile", "sec-test:\n\t@true\n")
+        self.write("src/guard.rs", "// guard\n")
+        self.write("docs/README.md", FRONT + "[s](security/index.md)\n")
+        self.write("docs/security/index.md", FRONT + "[t](threat-model.md)\n")
+        self.write(
+            "docs/security/threat-model.md",
+            FRONT
+            + "# Threat model\n\n## Threats\n\n### Escape\n\n"
+            + "| Field | Value |\n|---|---|\n"
+            + "| Adversary | Guest |\n"
+            + "| Enforced at | `src/guard.rs:10` |\n"
+            + "| Refusal | `EPERM` |\n"
+            + "| Tests | `make sec-test` |\n"
+            + "| Residual | none |\n\n"
+            + "### Bad threat\n\n"
+            + "| Field | Value |\n|---|---|\n"
+            + "| Adversary | Guest |\n"
+            + "| Enforced at | `src/missing.rs` |\n"
+            + "| Refusal | `EPERM` |\n"
+            + "| Tests | `make nope` |\n"
+            + "| Residual | none |\n",
+        )
+        msgs = [f"{f.path}: {f.message}" for f in check_docs.check(self.root, cfg, today=TODAY) if f.severity == "error"]
+        self.assertTrue(any("src/missing.rs" in m for m in msgs), msgs)
+        self.assertTrue(any("unknown make target 'nope'" in m for m in msgs), msgs)
+        self.assertEqual(len(msgs), 2, msgs)
+
+    def test_prose_lint_warnings_and_evidence_exception(self) -> None:
+        cfg = {**CONFIG, "maintained": ["docs/guide.md"]}
+        self.write("docs/README.md", FRONT + "[g](guide.md)\n")
+        self.write(
+            "docs/guide.md",
+            FRONT
+            + "# Guide\n\n"
+            + "- **Verified** against code.\n"
+            + "- **Bad label** on a bullet.\n"
+            + "This is simply seamless — ok.\n"
+            + "Inline `simply` stays quiet.\n",
+        )
+        findings = check_docs.check(self.root, cfg, today=TODAY, prose_lint=True)
+        warns = [f.message for f in findings if f.severity == "warning"]
+        self.assertEqual([f for f in findings if f.severity == "error"], [])
+        self.assertTrue(any("bold lead-in label" in w for w in warns), warns)
+        self.assertTrue(any("filler/promotional word" in w for w in warns), warns)
+        self.assertTrue(any("banned symbol" in w for w in warns), warns)
+        self.assertEqual(len(warns), 3, warns)
+
+    def test_missing_configured_source_reports_table_name(self) -> None:
+        cfg = {**CONFIG, "make_targets": {"makefile": "MissingMakefile", "paths": "maintained"}}
+        msgs = [f"{f.path}: {f.message}" for f in check_docs.check(self.root, cfg, today=TODAY) if f.severity == "error"]
+        self.assertTrue(any("[make_targets] source file is missing" in m for m in msgs), msgs)
+
 
 class TemplateRepositoryTest(unittest.TestCase):
     """The template itself must pass the non-strict check with its shipped config."""
