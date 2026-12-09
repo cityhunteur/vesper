@@ -115,14 +115,15 @@ Read [How Vesper works](docs/start/how-it-works.md) for the walkthrough and [ARC
 
 ## What works today
 
-Status verified against baseline commit `1fbb35b9` on Apple Silicon M3+ (macOS 15+):
+Status verified on Apple Silicon M3+ (macOS 15+) at `de4ea111` (2026-12-09, `D-139`):
 
 | Surface | Status | Evidence and limits |
 |---|---|---|
-| `vesper` lifecycle CLI | **Verified** | `start`, `stop`, `status`, `doctor`, `logs`, `config` (`src/bin/vesper.rs`); standalone Homebrew packaging not wired yet (`TD-121`) |
-| `docker run --runtime vesper` | **Verified** | `make systemvm-docker-microvm-suite` 33/33 pass (2026-12-05, `TD-100`); `make compose-corpus` 14/15 pass (2026-12-05, `TD-120`); Gate G4 review and default-runtime flip remain owner-gated |
-| Warm standby pool and thin drives | **Verified** | 585 ms p50 cold start (`p95 617 ms`), 10 idle containers in 2 GiB System VM (`D-133`, `D-134`, `TD-100`) |
+| `vesper` lifecycle CLI | **Verified** | `start`, `stop`, `status`, `doctor`, `logs`, `config` (`src/bin/vesper.rs`, `VESPER_VMLAUNCHER` and `libexec` lookup); standalone Homebrew asset bootstrap remains open (`TD-121`) |
+| `docker run --runtime vesper` | **Verified** | `make systemvm-docker-microvm-suite` 34/34 pass (including `security_posture_is_honoured`), `make phase4-vesper` 6/6 suites (104 steps), `make compose-corpus` 14/15 pass (`p50 615 ms`, `p95 786 ms`, `0` leaks; `todo-app` MySQL health window open in `TD-120`); Gate G4 default-runtime flip remains owner-gated |
+| Warm standby pool and thin drives | **Verified** | `make vesper-default-gate` G1 `584 ms` p50 (`p95 1314 ms`), G2 `10` idle containers in 2 GiB System VM, G3 amd64 refusal (`D-133`, `D-134`, `D-139`, `TD-100`) |
 | `vesper-buildkit` microVM builder | **Verified** | Rootless `buildkitd` microVM via `vesper start --builder` / `make docker-builder-up`; 8/8 `make systemvm-builder-suite` (`D-122`, `TD-112`) |
+| `containerd-shim-vesper-v2` | **Verified** | `make ctr-conformance` 75/75 pass (`D-139`) |
 | `vesperd --backend systemvm` (default) | **Verified** | Relays HTTP bytes unchanged to jailed Firecracker (`ADR 0007`), with `--stage`, `store`, `--tap`, and `--network nat` (`ADR 0008`) |
 | `vesperd --backend model` | **Verified** | In-memory OpenAPI state machine with deterministic `ErrorEnvelope` responses and CI contract matrices |
 | Backend B (native macOS) | **Intended** | Not started ([design-v0.md](docs/specs/design-v0.md)) |

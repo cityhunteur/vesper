@@ -66,13 +66,14 @@ exceptions:
     approved_by: cityhunteur
     approved_on: "2026-11-09"
     description: >-
-      Narrowed 2026-12-09 (SEC-01): shim/internal/bundle/guest.go and docker.go now honour requested
+      Narrowed 2026-12-09 (SEC-01, D-139): shim/internal/bundle/guest.go and docker.go now honour requested
       Capabilities (including --cap-drop, --cap-add, and non-root empty Effective/Ambient sets),
       NoNewPrivileges (--security-opt no-new-privileges), and Linux.Seccomp profiles for both run and
-      exec (bare ctr specs that omit Capabilities fall back to the kernel's capability set). Only host
-      AppArmor and SELinux labels are still stripped because the pinned Alpine guest kernel enables
-      neither LSM (matching vesper-runc on the System VM). Keep open pending live hardware verification
-      of step security_posture_is_honoured and owner sign-off on closing CE-0004.
+      exec (bare ctr specs that omit Capabilities fall back to the kernel's capability set). Verified live
+      on Apple Silicon at de4ea111 (make systemvm-docker-microvm-suite 34/34 incl. security_posture_is_honoured,
+      make ctr-conformance 75/75, make phase4-vesper 6/6, make compose-corpus 14/15). Only host AppArmor
+      and SELinux labels remain stripped because the pinned Alpine guest kernel enables neither LSM
+      (matching vesper-runc on the System VM). Ready for owner sign-off to close CE-0004.
   - id: CE-0006
     owner: cityhunteur
     issue: 156
