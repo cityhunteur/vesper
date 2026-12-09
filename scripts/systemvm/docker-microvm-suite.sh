@@ -66,7 +66,7 @@ case "${f}" in "vm-a-host 1 "[1-9]*) record docker_files_reach_the_guest true "$
 # --- 5. A runc peer by address, the internet, a published port ------------------------------------------------------
 docker run -d --name peer-a "${IMAGE}" sh -c 'while true; do echo peer-ok | nc -l -p 9000; done' >/dev/null 2>&1
 peer="$(docker inspect -f '{{.NetworkSettings.IPAddress}}' peer-a 2>/dev/null)"
-docker run -d --name vm-p --runtime vesper -p "127.0.0.1:${PORT}:8080" "${IMAGE}" sh -c 'while true; do echo vm-ok | nc -l -p 8080; done' >/dev/null 2>&1
+docker run -d --name vm-p --runtime vesper --cap-add NET_ADMIN -p "127.0.0.1:${PORT}:8080" "${IMAGE}" sh -c 'while true; do echo vm-ok | nc -l -p 8080; done' >/dev/null 2>&1
 up vm-p
 p="$(docker exec vm-p sh -c "nc -w 3 ${peer} 9000" 2>&1)"; i="$(docker exec vm-p sh -c 'nc -z -w 3 1.1.1.1 443 && echo open || echo closed' 2>&1)"
 pub=""; for _ in $(seq 1 10); do pub="$(nc -w 3 127.0.0.1 "${PORT}" < /dev/null 2>&1)"; [ "${pub}" = vm-ok ] && break; sleep 0.5; done
@@ -206,7 +206,7 @@ rm -rf "${SD:?}/deps"
 # - a runc peer with a route to the server through the vesper container's address does not reach it (the container
 #   namespace's stack never sees the share link);
 # - Firecracker is not in the share namespace, which holds lo and vh0 only.
-docker run -d --name vm-s --runtime vesper -v "${SD}:/data" "${IMAGE}" sleep 300 >/dev/null 2>&1; up vm-s
+docker run -d --name vm-s --runtime vesper --cap-add NET_ADMIN -v "${SD}:/data" "${IMAGE}" sleep 300 >/dev/null 2>&1; up vm-s
 sid="$(docker inspect -f '{{.Id}}' vm-s 2>/dev/null)"; sip="$(docker inspect -f '{{.NetworkSettings.IPAddress}}' vm-s 2>/dev/null)"
 sdev="$(docker exec vm-s sh -c 'ip -o -4 addr | awk "\$4 == \"169.254.77.2/30\" {print \$2}"' 2>&1)"
 lis="$(ctl microvm -- test-share-listen "${sid}" 4444 | head -1)"
