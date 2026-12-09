@@ -25,12 +25,47 @@ func TestGuestConfig(t *testing.T) {
 	if !reflect.DeepEqual(got.Process.Args, p.Args) || !reflect.DeepEqual(got.Process.Env, p.Env) || got.Process.Cwd != p.Cwd {
 		t.Fatalf("process changed: %s", raw)
 	}
-	if got.Process.ApparmorProfile != "" || got.Process.SelinuxLabel != "" || got.Process.NoNewPrivileges || len(got.Process.Capabilities.Bounding) != 41 {
+	if got.Process.ApparmorProfile != "" || got.Process.SelinuxLabel != "" || !got.Process.NoNewPrivileges || len(got.Process.Capabilities.Bounding) != 41 {
 		t.Fatalf("guest security config: %+v", got.Process)
 	}
 	after, _ := json.Marshal(p)
 	if string(original) != string(after) {
 		t.Fatal("changed caller's process")
+	}
+}
+
+func TestGuestProcessHonoursCapabilitiesAndNoNewPrivileges(t *testing.T) {
+	// --cap-drop ALL + --security-opt no-new-privileges (SEC-01, CE-0004)
+	dropped := &specs.Process{
+		Args:            []string{"/app"},
+		NoNewPrivileges: true,
+		Capabilities:    &specs.LinuxCapabilities{},
+	}
+	got, err := GuestProcess(dropped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.NoNewPrivileges {
+		t.Fatal("NoNewPrivileges was cleared")
+	}
+	if got.Capabilities == nil || len(got.Capabilities.Bounding) != 0 || len(got.Capabilities.Effective) != 0 || len(got.Capabilities.Ambient) != 0 {
+		t.Fatalf("dropped capabilities were not honoured: %+v", got.Capabilities)
+	}
+
+	// Non-root user with bounded capabilities and empty effective/ambient sets
+	nonRoot := &specs.Process{
+		Args: []string{"/app"},
+		User: specs.User{UID: 1000, GID: 1000},
+		Capabilities: &specs.LinuxCapabilities{
+			Bounding: []string{"CAP_NET_BIND_SERVICE"},
+		},
+	}
+	gotNR, err := GuestProcess(nonRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(gotNR.Capabilities.Bounding, []string{"CAP_NET_BIND_SERVICE"}) || len(gotNR.Capabilities.Effective) != 0 || len(gotNR.Capabilities.Ambient) != 0 {
+		t.Fatalf("non-root capabilities were not honoured: %+v", gotNR.Capabilities)
 	}
 }
 
