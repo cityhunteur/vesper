@@ -6,7 +6,7 @@ page_type: how-to
 audience: operators
 ---
 
-# macOS Packaging and Entitlements
+# macOS packaging and entitlements
 
 This repository includes a baseline packaging workflow for local macOS development:
 

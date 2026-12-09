@@ -61,7 +61,7 @@ rewrite), other IP protocols (GRE, ESP, SCTP) and other ICMP types.
 to the System VM's IPv4 resolver, read from `/etc/resolv.conf` at launch, and that one `address:53` is the only
 private destination either layer accepts. A `nat` launch fails closed when no IPv4 resolver is configured. The
 macOS resolver sees the guest's queries, including names that resolve to private addresses; the address filter
-still blocks those addresses. That disclosure is an accepted risk, recorded in `docs/SECURITY.md`.
+still blocks those addresses. That disclosure is an accepted risk, recorded in `docs/security/threat-model.md`.
 
 **Limits per lease.** At most 1024 tracked flows from one lease (`connlimit`, in both layers), so one guest cannot
 fill the System VM's connection table.
@@ -168,7 +168,7 @@ VPN-only API). A wider policy would be a separate, owner-approved decision.
 
 ## References
 
-- D-027, D-028, CE-0010 (closed), TD-058; `docs/SECURITY.md`, "Egress for `vesperd` microVMs".
+- D-027, D-028, CE-0010 (closed), TD-058; `docs/security/threat-model.md`, "Egress for `vesperd` microVMs".
 - `systemvm/overlay/usr/local/bin/vesper-vesperd` (`netns_up`, `nat_up`, `nat_root_rules`, `teardown`, `reap_pass`).
 - Firecracker v1.16.0 network setup guide:
   <https://github.com/firecracker-microvm/firecracker/blob/d83d72b710361a10294480131377b1b00b163af8/docs/network-setup.md>.

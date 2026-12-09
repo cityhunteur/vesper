@@ -6,7 +6,7 @@ page_type: explanation
 audience: security-reviewers
 ---
 
-# Vesper Security Review Map
+# Security model
 
 Vesper's security model is part of its parity contract. Treat this page as the entry point for security-sensitive work, alongside [Threat model](threat-model.md) and [Entitlements and sandbox](entitlements-and-sandbox.md).
 
@@ -49,7 +49,7 @@ Treat these as security-sensitive:
 - filesystem boundary changes,
 - sandbox or process-lifecycle changes,
 - proxy target parsing,
-- any change that widens host ↔ System VM reachability.
+- any change that widens reachability between the host and the System VM.
 
 ## Required checks
 
