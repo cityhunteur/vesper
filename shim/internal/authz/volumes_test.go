@@ -155,3 +155,36 @@ func TestVolumeChecksFailClosed(t *testing.T) {
 		t.Error("a vesper volume allowed with an unreadable store")
 	}
 }
+
+func TestRefusesDockerInternalVolumeBindsAndExistingDriveCP(t *testing.T) {
+	store(t)
+	oldMissing := MissingSourceOK
+	MissingSourceOK = func(string) (bool, bool) { return true, false }
+	t.Cleanup(func() { MissingSourceOK = oldMissing })
+
+	// SEC-04 (TD-108 item 9): binding dockerd's internal volume path directly is refused on every runtime.
+	for _, src := range []string{
+		"/var/lib/docker/volumes/db/_data",
+		"/var/lib/docker/100000.100000/volumes/db/_data",
+		"/var/lib/docker/100000.100000/volumes/db/_data/sub",
+	} {
+		if d := decide("POST", create, fmt.Sprintf(`{"HostConfig":{"Runtime":"vesper-runc","Binds":[%q]}}`, src+":/x")); d.Allow || !strings.Contains(d.Reason, "internal volume storage") {
+			t.Errorf("bind %s: allow=%v reason=%q", src, d.Allow, d.Reason)
+		}
+	}
+
+	// COR-03: docker cp into an unstarted vesper container whose root drive already exists is refused.
+	id := strings.Repeat("d", 64)
+	withVolume(t, id, "stuck-vesper", "vesper", "", false)
+	// Strip volume so only DriveExists triggers refusal.
+	cfgPath := filepath.Join(StoreRoots()[0], id, "config.v2.json")
+	if err := os.WriteFile(cfgPath, []byte(fmt.Sprintf(`{"ID":%q,"Name":"/stuck-vesper","State":{"StartedAt":"0001-01-01T00:00:00Z"}}`, id)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldDrive := DriveExists
+	DriveExists = func(got string) bool { return got == id }
+	t.Cleanup(func() { DriveExists = oldDrive })
+	if d := decide("PUT", "/containers/stuck-vesper/archive?path=/tmp", ""); d.Allow || !strings.Contains(d.Reason, "root drive already exists") {
+		t.Errorf("docker cp with existing drive: allow=%v reason=%q", d.Allow, d.Reason)
+	}
+}

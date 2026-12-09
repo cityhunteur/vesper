@@ -298,7 +298,7 @@ func (s *Service) createDocker(ctx context.Context, r *taskAPI.CreateTaskRequest
 	netnsAt := time.Now()
 	var holder int
 	var warmClaimed bool
-	if len(plan.Shares) == 0 && len(vols) == 0 && !bundle.WantsDockerAPI(spec) && size.VCPUs == 1 && !size.Reserved {
+	if len(plan.Shares) == 0 && len(vols) == 0 && !bundle.WantsDockerAPI(spec) && size.VCPUs == 1 && !size.Reserved && dockerWarmNetworkEligible(r.ID) {
 		holder, warmClaimed, err = claimNetns(ctx, r.ID, size.MemMiB, func() { s.holderGone(r.ID) })
 		if err != nil {
 			log.G(ctx).WithError(err).Warn("warm standby claim failed; falling back to cold start")
@@ -322,7 +322,7 @@ func (s *Service) createDocker(ctx context.Context, r *taskAPI.CreateTaskRequest
 	// TD-099: one line for each stage of a start; scripts/systemvm/launch-stages.sh reads them.
 	log.G(ctx).WithFields(log.Fields{"task": r.ID, "drive": image, "built": built, "warm_claimed": warmClaimed,
 		"drive_ms": netnsAt.Sub(driveAt).Milliseconds(), "netns_ms": time.Since(netnsAt).Milliseconds()}).Info("docker drive ready")
-	t.Image, t.Docker, t.Holder = image, true, holder
+	t.Image, t.Docker, t.builtDrive, t.Holder = image, true, built, holder
 	t.SetCreatedPid(holder)
 	t.LaunchArgs, t.SizeArgs = append(append([]string{"--ctrns"}, plan.LaunchArgs()...), volumeArgs...), size.LaunchArgs()
 	if bundle.WantsDockerAPI(spec) {
@@ -390,6 +390,7 @@ func (s *Service) Start(ctx context.Context, r *taskAPI.StartRequest) (*taskAPI.
 		pid, err = s.backend.Launch(ctx, t.ID, t.Image, append(append([]string(nil), t.LaunchArgs...), t.SizeArgs...))
 		if err != nil {
 			_ = s.backend.Cleanup(context.Background(), r.ID, false)
+			discardUnusedDrive(t)
 			return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "launch microVM: %v", err)
 		}
 	} else {
@@ -413,6 +414,7 @@ func (s *Service) Start(ctx context.Context, r *taskAPI.StartRequest) (*taskAPI.
 		relay, err := s.backend.RelayDockerAPI(r.ID)
 		if err != nil {
 			_ = s.backend.Cleanup(context.Background(), r.ID, false)
+			discardUnusedDrive(t)
 			return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "the read-only view of Docker's API: %v", err)
 		}
 		t.setDockerAPI(relay)
@@ -428,6 +430,7 @@ func (s *Service) Start(ctx context.Context, r *taskAPI.StartRequest) (*taskAPI.
 		if r.ExecID == "" {
 			t.closeDockerAPI()
 			_ = s.backend.Cleanup(context.Background(), r.ID, false)
+			discardUnusedDrive(t)
 		} else {
 			_ = s.backend.Abort(context.Background(), r.ID, t.Port)
 			t.MarkExited(137, time.Now())
@@ -435,6 +438,9 @@ func (s *Service) Start(ctx context.Context, r *taskAPI.StartRequest) (*taskAPI.
 		return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "guest session p%d: %v (console: %s)", t.Port, err, s.backend.LogPath(r.ID))
 	}
 	t.Session = session
+	if r.ExecID == "" {
+		t.builtDrive = false
+	}
 	if r.ExecID == "" && t.Docker {
 		// The holder's pid stays the task's: a pid or ipc join that races the plugin's check lands in the holder's
 		// empty namespaces, not in Firecracker's, which are the System VM's (council SEC-1). The VMM's pid is kept
@@ -967,6 +973,53 @@ func (s *Service) CloseIO(ctx context.Context, r *taskAPI.CloseIORequest) (*empt
 }
 func (s *Service) Update(context.Context, *taskAPI.UpdateTaskRequest) (*emptypb.Empty, error) {
 	return nil, notImplemented("update")
+}
+
+// discardUnusedDrive removes a newly-built container drive when its very first Start fails before any guest process
+// runs, so subsequent `docker cp` + retry `docker start` rebuilds from dockerd's updated rootfs (COR-03).
+func discardUnusedDrive(t *Task) {
+	if t == nil || !t.Docker || !t.builtDrive || t.Image == "" {
+		return
+	}
+	_ = os.Remove(t.Image)
+	t.builtDrive = false
+}
+
+// dockerStoreRoots finds dockerd's container state directories; overridable in tests.
+var dockerStoreRoots = func() []string {
+	if roots, _ := filepath.Glob("/var/lib/docker/[0-9]*.[0-9]*/containers"); len(roots) > 0 {
+		return roots
+	}
+	return []string{"/var/lib/docker/containers"}
+}
+
+// dockerWarmNetworkEligible reports whether container id's dockerd network configuration fits the warm standby
+// single-eth0 topology (`--network=none` and multi-network containers fall back to cold start at Start anyway, so
+// skipping claimNetns avoids burning and refilling a warm slot unnecessarily; PERF-02).
+func dockerWarmNetworkEligible(id string) bool {
+	if id == "" || strings.Contains(id, "/") {
+		return true
+	}
+	for _, root := range dockerStoreRoots() {
+		dir := filepath.Join(root, id)
+		if raw, err := os.ReadFile(filepath.Join(dir, "hostconfig.json")); err == nil {
+			var hc struct{ NetworkMode string }
+			if json.Unmarshal(raw, &hc) == nil && hc.NetworkMode == "none" {
+				return false
+			}
+		}
+		if raw, err := os.ReadFile(filepath.Join(dir, "config.v2.json")); err == nil {
+			var cfg struct {
+				NetworkSettings struct {
+					Networks map[string]json.RawMessage
+				}
+			}
+			if json.Unmarshal(raw, &cfg) == nil && len(cfg.NetworkSettings.Networks) > 1 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 var _ types.Mount

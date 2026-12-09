@@ -55,6 +55,7 @@ type Task struct {
 	LaunchArgs   []string // vesper-microvm launch arguments for the task's host shares (GH #160 M5)
 	SizeArgs     []string // vesper-microvm launch arguments for the machine the spec's resources ask for (TD-048)
 	Docker       bool     // a dockerd task: its own drive and network namespace (ADR 0011)
+	builtDrive   bool     // true when Create built a fresh container drive that has not yet started a workload (COR-03)
 	Holder       int      // pid of the namespace holder of a Docker task
 	holderDead   bool
 	vmmPid       int // a Docker task's Firecracker pid; its pid is the holder's (ADR 0011 §2)
