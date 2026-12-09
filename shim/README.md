@@ -23,5 +23,5 @@ make shim-build
 ## Documentation
 
 - Shim contracts and guest session protocol: [docs/internals/shim-and-guest.md](../docs/internals/shim-and-guest.md)
-- Operational runbook: [docs/process/shim-operations.md](../docs/process/shim-operations.md)
+- Operational runbook: [docs/operate/shim-operations.md](../docs/operate/shim-operations.md)
 - Decision records: [ADR 0004](../docs/design-docs/adr/0004-containerd-shim-in-go.md), [ADR 0006](../docs/design-docs/adr/0006-guest-exec-via-runc-delegation.md), [ADR 0011](../docs/design-docs/adr/0011-docker-containers-in-microvms.md)

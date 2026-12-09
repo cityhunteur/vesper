@@ -32,7 +32,7 @@ Read these before you change a claim. `git log --since=<data-source-date> -- <pa
 | Rust binaries and modules | `docs/internals/control-plane.md`, `docs/internals/api-state-machine.md`, `docs/reference/cli.md` |
 | Launcher and bridge | `docs/internals/launcher-and-bridge.md`, `src/systemvm/bridge.rs` (`bridge_allowed_ports`) |
 | System VM services, agent, jailer, data disk, shares | `docs/internals/systemvm-overlay.md` |
-| Shim, share server, authorisation plugin | `docs/internals/shim-and-guest.md`, `docs/SECURITY.md` |
+| Shim, share server, authorisation plugin | `docs/internals/shim-and-guest.md`, `docs/security/threat-model.md` |
 | Egress policy | `docs/design-docs/adr/0008-vesperd-microvm-egress.md` |
 | Status of each component | `docs/exec-plans/tech-debt-tracker.md` and the suite named in the component's text |
 | Layer view (`LAYER_DEPS.allowed`) | `RULES` in `scripts/harness/check_structure.py` and the layer table in `ARCHITECTURE.md` |

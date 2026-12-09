@@ -2,7 +2,7 @@
 # Read by: src/systemvm.rs (load_image_lock, verify_image, launch_config_from_lock) via
 #          systemvmctl lock-env / verify-image / launch-config --from-lock,
 #          scripts/systemvm/fetch-image.sh, .github/workflows/systemvm-image.yml.
-# Change procedure: docs/process/systemvm-bringup.md, "Bumping the pinned image".
+# Change procedure: docs/operate/systemvm-bringup.md, "Bumping the pinned image".
 schema_version: 6
 distribution: alpine
 branch: v3.22

@@ -4,7 +4,7 @@
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT="${ROOT_DIR}/build/shim/containerd-shim-vesper-v2"
-command -v go >/dev/null || { echo "build-shim: go toolchain not found (see docs/DEVELOPMENT.md)" >&2; exit 2; }
+command -v go >/dev/null || { echo "build-shim: go toolchain not found (see docs/contribute/development.md)" >&2; exit 2; }
 mkdir -p "${ROOT_DIR}/build/shim"
 VERSION="$(git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo dev)"
 cd "${ROOT_DIR}/shim"

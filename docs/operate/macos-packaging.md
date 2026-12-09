@@ -1,7 +1,9 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-09
+page_type: how-to
+audience: operators
 ---
 
 # macOS Packaging and Entitlements

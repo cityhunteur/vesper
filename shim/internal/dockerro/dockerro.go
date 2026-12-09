@@ -7,7 +7,7 @@
 // What a reader still learns is the configuration of every container (its environment, the paths of its binds, the
 // output of its health checks), the daemon's events, which carry the command line of each exec, the daemon's own
 // configuration, and the lists of images, networks and volumes: the owner accepted a read-only view with D-127, and
-// docs/SECURITY.md lists what it shows.
+// docs/security/security-model.md lists what it shows.
 package dockerro
 
 import (

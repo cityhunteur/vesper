@@ -7,7 +7,7 @@
 #                                 it as an artifact, and warns when it is old)
 # CYCLES (default 10) sets the reliability suite's boot cycles; NIGHTLY_SUITES replaces the suite list. It stops
 # Docker and the System VM first, and leaves both running with the snapshot share (make systemvm-up-snapshot).
-# A scheduled run is documented in docs/process/nightly-evidence.md (a launchd agent; not installed by anything).
+# A scheduled run is documented in docs/operate/nightly-evidence.md (a launchd agent; not installed by anything).
 set -uo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${ROOT_DIR}"

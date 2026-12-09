@@ -1,7 +1,9 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-09
+page_type: reference
+audience: contributors
 ---
 
 # Testing
@@ -65,7 +67,7 @@ the broader suite. `cargo test` was run successfully on 2026-11-05.
 | ctr conformance | Yes | `make ctr-conformance` (shim 22 + bundle 15 + restart 18 + exec 19 steps, as recorded in `docs/specs/ctr-conformance-baseline.json` through `ctr`, incl. `task metrics`, assembled with the baseline revisions and the GH #26 checklist); `make ctr-conformance-check` validates the committed capture | Rust + guest shell + Python | `make systemvm-up && make ctr-conformance` | macOS on an M3 or later; the check runs anywhere |
 | Reliability | Yes | `make systemvm-reliability` runs N probed boots (default 50) under the threshold, then the control, services and Docker suites on a kept-up VM, checks for leaked processes, sockets and pid files and for boot-time drift, and writes `run/systemvm/reliability-report.json` with actionable `failures[]` | bash, Python | `make systemvm-reliability` (`CYCLES=200 …`); `python3 -I scripts/systemvm/reliability_report.py --self-test` (CI) | macOS on Apple silicon for the run |
 | Image reproducibility | Yes | `systemvmctl verify-image` checks the unpacked kernel, initramfs and ISO digests and the `expected_image_id` against `docs/specs/systemvm-image.lock.yaml`; `verify-packages` checks every guest package against `systemvm-packages.lock.yaml`; the derived initramfs must start with the pinned one | Rust, bash, Python | `make systemvm-fetch`, `make systemvm-overlay` (CI: `systemvm-image.yml`, Linux) | network on first run (ISO and packages cached afterwards); `bsdtar` |
-| Documentation | Yes | `harness/tests/`, `harness/check_docs.py` | unittest | `python3 harness/check_docs.py --strict`, `python3 -m unittest discover -s harness/tests`, `python3 scripts/harness/check_docs.py --root .` | Python 3.11+ |
+| Documentation | Yes | `harness/tests/`, `harness/check_docs.py` | unittest | `python3 harness/check_docs.py --strict`, `python3 -m unittest discover -s harness/tests`, `python3 harness/check_docs.py --root .` | Python 3.11+ |
 
 Suite sizes on 2026-11-05: `tests/api_contract.rs` 115 tests, `tests/contract_golden.rs` 1, `src/api/tests.rs` 67 (now `src/api/tests/`, 80 on 2026-11-22),
 plus smaller unit modules in `api_matrix`, `api_behavior_matrix`, `proxy`, `baseline`, `compat`, `spec`, `platform`
@@ -105,7 +107,7 @@ runs on `macos-15`; all are reproducible locally:
   `launcher-build` on `macos-15` builds and signs the launcher and runs `make share-watch-selftest`. No job boots
   a VM, so `make binds-suite`, `make data-disk-suite` and the other System VM suites run only on developer hardware
   (TD-005). `make nightly` runs the reliability suite and eight of them as one evidence bundle
-  ([nightly-evidence.md](process/nightly-evidence.md)).
+  ([nightly-evidence.md](../operate/nightly-evidence.md)).
 - `shim-tests.yml` (`shim/**`, `build-shim.sh`, `systemvm/overlay/usr/local/bin/vesper-microvm`): `go vet`, `go test -count=1` (one test of `shim/internal/unfs` reads `vesper-microvm`, which the Go test cache does not look at), cross-build, artifact upload.
 - `ctr-conformance.yml` (the committed ctr capture, lock, assembler): self-test, `--validate`, artifact upload.
 - `nightly-evidence.yml` (every pull request, a daily schedule, manual dispatch): `scripts/ci/nightly_evidence.py`
@@ -135,7 +137,7 @@ runs on `macos-15`; all are reproducible locally:
 - There is no randomness to seed and no known flaky-test list (**Unknown** whether any test is flaky; none was
   observed).
 - Runtime-sensitive work (proxy, System VM) must also leave artifacts under `run/<ISSUE-ID>/` and
-  `.symphony/runs/<ISSUE-ID>/current/`; see [RELIABILITY.md](RELIABILITY.md).
+  `.symphony/runs/<ISSUE-ID>/current/`; see [RELIABILITY.md](../operate/reliability.md).
 
 ## Definition of done
 
@@ -150,4 +152,74 @@ A change is complete when:
 5. `python3 harness/check_docs.py` passes, and the owning docs are
    updated.
 6. The linked GitHub issue records the commit SHA, local verification, CI result and remaining gaps
-   ([CLAUDE.md](../CLAUDE.md), [harness-engineering.md](process/harness-engineering.md)).
+   ([CLAUDE.md](../../CLAUDE.md), [harness-engineering.md](harness-engineering.md)).
+
+## System VM verification suites
+
+### Developer workflow suite (GH #31)
+
+`make workflow-suite` (`scripts/systemvm/workflow-suite.sh`) runs the everyday Docker workflow from macOS through
+the ingress: the compose stack from `fixtures/dns-stack.yml`, `docker build` of `fixtures/wf-build/` (BuildKit,
+RUN and COPY layers) and a run of the result, `docker logs -f` streaming, an interactive `docker exec -it`
+driven by `expect` through a pty, HUP/TERM/KILL signal delivery, and a `--platform linux/amd64` probe that
+records the cross-architecture gap until GH #39 (`WF_REQUIRE_AMD64=1` makes it required). The report
+`run/systemvm/workflow-report.json` embeds the `baselinectl` metadata so a regression is tied to the baseline
+revisions. The suite first makes sure the test image is the native arm64 variant, because an amd64 pull
+re-tags the same reference.
+
+
+### Docker API conformance (GH #27)
+
+`make docker-conformance` (`scripts/systemvm/docker-conformance.sh`) runs 22 checks from macOS through the
+ingress: protocol (`/_ping`, `/version`), a named Docker context, images (import, list, inspect), `run` with
+exit code and separated streams, `ps`, `exec`, `stop` (SIGTERM reaches the process), `kill`, `rm`, `pull` from
+Docker Hub through the System VM's NAT, dockerd's own errors for `login` to an unknown registry, `checkpoint`
+and an unknown runtime passing through intact, and the boundary (socket mode 600, no TCP listener, no other
+host sockets, guest ports without a listener refused). The proxy stays a byte-level forwarder; Vesper-specific
+unsupported behaviours (published ports from macOS, bind mounts) are GH #28 and #29 (TD-036).
+
+
+## Reliability suite (GH #16)
+
+`make systemvm-reliability` (`scripts/systemvm/reliability-suite.sh [CYCLES]`, default 50, `CYCLES=200 make
+systemvm-reliability`) stops anything running, snapshots host resources (launcher and proxy processes, sockets and
+pid files under `run/`), runs `CYCLES` probed boots through `boot-smoke.sh` under the lock's threshold, then brings
+the VM up once and runs the control suite, the services suite, `docker-up`, the Docker smoke and the tear-down,
+snapshots again, and assembles `run/systemvm/reliability-report.json` with
+`scripts/systemvm/reliability_report.py`. The report records per-section status, boot statistics with a drift check
+(last five cycles may not exceed the first five by more than 1.5×), the leak snapshots, and `failures[]` entries of
+`{step, reason, evidence}`; `passed` is true only when every section is ok and nothing leaked. The transcript is in
+`run/systemvm/reliability.log`. The assembler's `--self-test` runs in CI; the suite itself needs Apple silicon.
+
+
+## Parity and performance baseline (GH #21)
+
+`vesper-fcparity` (overlay, `usr/local/bin`) talks to a jailed microVM's Firecracker API socket with `socat`
+(`api ID METHOD PATH [BODY|-] [TIMEOUT]`; the request side is a FIFO kept open until the response is complete,
+because Firecracker resets a half-closed connection). `conformance ID` launches a microVM and runs 19 checks
+(version equals the binary's, instance state and id, machine and VM config, deterministic 400 faults, pause, full
+snapshot while paused, resume, SIGTERM stop, clean jail), printing `CHECK <name> ok|fail <detail>` lines and
+`CONFORMANCE passed=N failed=M firecracker_version=V`. `perf N` runs N launch/exit/cleanup cycles and prints
+`PERF n= boot_p50_ms= boot_p95_ms= boot_max_ms= cycle_p50_ms= create_rate_per_min= wall_ms= failures=`. From the
+host, `systemvmctl control parity-suite --perf-cycles N` turns these into a suite report (one step per check,
+`perf_run_1`, `perf_run_2`, `perf_comparable`: no failures and boot p50 within 20 %). `make systemvm-parity-baseline`
+(`scripts/systemvm/parity-baseline.sh [PERF_CYCLES] [--publish]`) brings the VM up if needed, runs the suite,
+`baselinectl --mode generate` and `compatexctl`, and assembles `run/systemvm/parity-baseline-report.json` with
+`parity_baseline_report.py`: the exact lock revisions, the Firecracker release, archive digest and API version, the
+parity metadata, the compat exception summary (open ids and entries), the conformance checks, both performance
+runs and `passed`. `--publish` copies a passing report to `docs/specs/backend-a-parity-baseline.json`; the `Parity
+Baseline` workflow re-validates that capture against the lock, `systemvm/archives.yaml` and the registry
+(`make parity-baseline-check`) and uploads it as a CI artifact, since runners cannot boot the System VM (TD-005).
+The gaps to the design bar are compat exceptions CE-0001 (upstream pytest suite not run), CE-0002 (release
+binary vs pinned commit, TD-029) and CE-0003 (no Linux baseline on the same host class).
+
+
+## ctr conformance (GH #26)
+
+`make ctr-conformance` runs the shim, bundle, restart and exec suites on a booted System VM and assembles
+`run/systemvm/ctr-conformance-report.json` (`scripts/systemvm/ctr_conformance_report.py`: baseline lock revisions,
+`baselinectl` metadata, every step per suite, the GH #26 checklist mapping and the open gaps). `CTR_FLAGS=--publish`
+copies a passing report to `docs/specs/ctr-conformance-baseline.json`, which the `ctr Conformance` workflow
+validates against the lock (`make ctr-conformance-check`) and uploads. The shim's `Stats` reads the microVM's
+cgroup v2 files so `ctr task metrics` answers. Operations are in [shim-operations.md](../operate/shim-operations.md).
+

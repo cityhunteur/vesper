@@ -56,6 +56,6 @@ ExecPlan: [2026-11-06-WOR-27-systemvm-image-pipeline.md](../../exec-plans/comple
 ## References
 
 - [design-v0.md](../../specs/design-v0.md), "Phase 1" and "Rust preferred; Swift allowed only as FFI shim".
-- [systemvm-bringup.md](../../process/systemvm-bringup.md).
+- [systemvm-bringup.md](../../operate/systemvm-bringup.md).
 - [launcher/README.md](../../../launcher/README.md), [src/systemvm.rs](../../../src/systemvm.rs).
 - GitHub #12, #74; Linear WOR-27; tech debt TD-005.

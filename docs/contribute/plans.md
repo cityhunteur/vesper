@@ -1,7 +1,9 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-05
+last_reviewed: 2026-12-09
+page_type: reference
+audience: contributors
 ---
 
 # Execution plans (ExecPlans)
@@ -18,7 +20,7 @@ Write an ExecPlan in `docs/exec-plans/active/` when:
 - the task spans multiple commits or issue slices,
 - runtime evidence is required (proxy, System VM, boot smoke),
 - the task mixes code and harness changes,
-- the task touches architecture boundaries in [ARCHITECTURE.md](../ARCHITECTURE.md),
+- the task touches architecture boundaries in [ARCHITECTURE.md](../../ARCHITECTURE.md),
 - the task is likely to be resumed across sessions or agents.
 
 A small one-file fix may rely on the issue description alone, but any parity or runtime-sensitive change should
@@ -27,12 +29,12 @@ usually have a plan.
 ## Lifecycle in this repository
 
 1. Create `docs/exec-plans/active/<YYYY-MM-DD>-<issue-id>-<short-name>.md` from the skeleton below and add a row to
-   [exec-plans/active/index.md](exec-plans/active/index.md). Include the Linear ticket or GitHub issue in the name.
+   [exec-plans/active/index.md](../exec-plans/active/index.md). Include the Linear ticket or GitHub issue in the name.
 2. Keep the plan current while working. It must always be possible to restart from the plan alone.
 3. When the outcome is reached and every Progress item is checked, write Outcomes & Retrospective, move the file to
-   `docs/exec-plans/completed/`, and move its row to [exec-plans/completed/index.md](exec-plans/completed/index.md).
-   Link the milestone entry in [progress/symphony-milestones.md](progress/symphony-milestones.md).
-4. Record leftover work in the [tech-debt tracker](exec-plans/tech-debt-tracker.md) or a new plan.
+   `docs/exec-plans/completed/`, and move its row to [exec-plans/completed/index.md](../exec-plans/completed/index.md).
+   Link the milestone entry in [progress/symphony-milestones.md](../progress/symphony-milestones.md).
+4. Record leftover work in the [tech-debt tracker](../exec-plans/tech-debt-tracker.md) or a new plan.
 
 Do not delete completed plans; their Decision Logs explain why the code looks the way it does.
 
@@ -43,7 +45,7 @@ Do not delete completed plans; their Decision Logs explain why the code looks th
 - Every ExecPlan produces demonstrably working behaviour, with evidence, not just code that meets a definition.
 - Every ExecPlan names the guides to consult and the sensors to run. For Vesper that means at minimum the relevant
   spec sections, the EGM contract README of each touched directory, and the commands in
-  [TESTING.md](TESTING.md#definition-of-done).
+  [TESTING.md](testing.md#definition-of-done).
 - Define each term of art in plain language or avoid it. Use full repository-relative paths and exact symbol names.
 - Anchor acceptance on observable outcomes: a request and its envelope, a test that fails before and passes after,
   an artifact under `run/` or `.symphony/runs/`.

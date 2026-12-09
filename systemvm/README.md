@@ -21,5 +21,5 @@ python3 -m unittest discover -s harness/tests
 ## Documentation
 
 - Overlay services, guest tools, and invariants: [docs/internals/systemvm-overlay.md](../docs/internals/systemvm-overlay.md)
-- Bring-up procedure: [docs/process/systemvm-bringup.md](../docs/process/systemvm-bringup.md)
+- Bring-up procedure: [docs/operate/systemvm-bringup.md](../docs/operate/systemvm-bringup.md)
 - Image and package locks: [docs/reference/formats-and-locks.md](../docs/reference/formats-and-locks.md)

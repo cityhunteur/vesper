@@ -2,7 +2,7 @@
 //!
 //! The channel is a vsock port inside the guest, reached from macOS through the launcher's bridge:
 //! a Unix socket that takes the Firecracker-style `CONNECT <port>\n` preface and then relays bytes
-//! to the guest port (`docs/process/systemvm-bringup.md`, "Proxy bridge convention"). The guest
+//! to the guest port (`docs/internals/launcher-and-bridge.md`, "Proxy bridge convention"). The guest
 //! agent (`systemvm/overlay/usr/local/bin/vesper-agent`) speaks a line protocol, version 1.
 
 mod launchapi;

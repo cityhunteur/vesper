@@ -92,17 +92,17 @@ No description provided.
      - `docs/specs/design-v0.md`
      - `docs/specs/firecracker-feature-parity.md`
      - `ARCHITECTURE.md`
-     - `docs/RELIABILITY.md`
+     - `docs/operate/reliability.md`
    - governance / policy work:
-     - `docs/process/baseline-governance.md`
-     - `docs/process/compat-exceptions.md`
-     - `docs/SECURITY.md`
+     - `docs/contribute/baseline-governance.md`
+     - `docs/contribute/compat-exceptions.md`
+     - `docs/security/security-model.md`
    - system VM or proxy work:
-     - `docs/process/systemvm-bringup.md`
-     - `docs/RELIABILITY.md`
-     - `docs/SECURITY.md`
+     - `docs/operate/systemvm-bringup.md`
+     - `docs/operate/reliability.md`
+     - `docs/security/security-model.md`
    - planning / progress work:
-     - `docs/PLANS.md`
+     - `docs/contribute/plans.md`
      - `docs/progress/symphony-milestones.md`
 4. The latest verification bundle for this issue, if it exists.
 

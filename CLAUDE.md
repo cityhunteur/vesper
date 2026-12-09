@@ -20,9 +20,9 @@ src/
   proxy.rs       Unix/TCP/vsock forwarding
   spec.rs        Firecracker OpenAPI loading
   systemvm.rs    System VM manifests, launch config, boot smoke helpers
-  bin/           vesperd, vesper-proxy, baselinectl, compatexctl, contractgen, systemvmctl
+  bin/           vesper, vesperd, vesper-proxy, baselinectl, compatexctl, contractgen, systemvmctl
 tests/           Contract and regression suites
-docs/            Specs, process docs, devlog
+docs/            Diátaxis guides (start, concepts, operate, security, internals, reference, contribute), specs, ADRs, ExecPlans
 scripts/         CI, macOS, and System VM helper scripts
 third_party/     Vendored Firecracker OpenAPI
 ```

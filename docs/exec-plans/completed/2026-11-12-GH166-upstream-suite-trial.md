@@ -89,7 +89,7 @@ covers it.
 
 - CE-0001 and CE-0003 in [compat-exceptions.yaml](../../specs/compat-exceptions.yaml); decisions D-014, D-017 and
   D-023 in the [decision log](../../design-docs/decision-log.md).
-- The System VM and its data disk: [systemvm-bringup.md](../../process/systemvm-bringup.md).
+- The System VM and its data disk: [systemvm-bringup.md](../../operate/systemvm-bringup.md).
 - Upstream: `tools/devtool`, `tests/README.md` and `tests/pytest.ini` at `d83d72b`.
 
 ## Plan of Work

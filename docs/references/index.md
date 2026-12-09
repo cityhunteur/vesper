@@ -27,6 +27,7 @@ Nothing current links to them, and no check keeps them true.
 
 | Note | Covers |
 |---|---|
+| [devlog.md](devlog.md) | Dated development log (Rust rewrite, eval orchestration) |
 | [harness-engineering-adaptation.md](archive/harness-engineering-adaptation.md) | How the bundle mapped OpenAI's harness-engineering ideas onto Vesper |
 | [vesper-review.md](archive/vesper-review.md) | Repository review framed around agent-first delivery and parity truth |
 | [testing.md](archive/testing.md) | Smoke-test plan for the installed harness overlay |

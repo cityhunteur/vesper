@@ -10,7 +10,7 @@ guide is short; the detail lives in the documents it links.
 - For anything larger than a small fix, open or find an issue first and say what you plan. Releases, packaging,
   new host-visible sockets or entitlements, spend, licence changes and a new runtime dependency that crosses a
   trust boundary always need the maintainer's agreement before work starts (the list in AGENTS.md; D-115).
-- Set up your machine with [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Runtime suites need an Apple silicon Mac,
+- Set up your machine with [docs/contribute/development.md](docs/contribute/development.md). Runtime suites need an Apple silicon Mac,
   M3 or later.
 
 ## How a change is made
@@ -31,13 +31,13 @@ guide is short; the detail lives in the documents it links.
 
    Runtime-sensitive changes (the System VM, the shim, the proxy) also need the matching `make systemvm-*`,
    `make docker-conformance` or `make ctr-conformance` suite, with its output in the pull request.
-   [docs/TESTING.md](docs/TESTING.md) says which suite covers what.
+   [docs/contribute/testing.md](docs/contribute/testing.md) says which suite covers what.
 4. **Parity claims cite the pinned revision** in
    [docs/specs/design-v0.baselines.lock.yaml](docs/specs/design-v0.baselines.lock.yaml). A difference from
    Firecracker is never silent: record it as a compatibility exception
-   ([process](docs/process/compat-exceptions.md)).
+   ([compat exceptions](docs/contribute/compat-exceptions.md)).
 5. **Keep knowledge in the repository.** Decisions go in the [decision log](docs/design-docs/decision-log.md) or an
-   ADR, multi-step work in an [ExecPlan](docs/PLANS.md), and new debt in the
+   ADR, multi-step work in an [ExecPlan](docs/contribute/plans.md), and new debt in the
    [tech-debt tracker](docs/exec-plans/tech-debt-tracker.md).
 6. **CI must be green.** Local green is not remote green.
 

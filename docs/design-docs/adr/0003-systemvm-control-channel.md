@@ -55,5 +55,5 @@ write (`control::Session::echo` does).
 ## References
 
 - [ADR 0001](0001-systemvm-launcher-swift-helper.md), [ADR 0002](0002-systemvm-overlay-via-initramfs.md).
-- [systemvm-bringup.md](../../process/systemvm-bringup.md) "Proxy bridge convention" and "Control channel".
+- [systemvm-bringup.md](../../operate/systemvm-bringup.md) "Proxy bridge convention" and "Control channel".
 - GitHub #13, #15; Linear WOR-25, WOR-23.

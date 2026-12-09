@@ -17,11 +17,11 @@ CORE_DOCS = [
     "WORKFLOW.md",
     "docs/README.md",
     "ARCHITECTURE.md",
-    "docs/QUALITY_SCORE.md",
-    "docs/RELIABILITY.md",
-    "docs/SECURITY.md",
-    "docs/PLANS.md",
-    "docs/process/harness-engineering.md",
+    "docs/contribute/quality-score.md",
+    "docs/operate/reliability.md",
+    "docs/security/security-model.md",
+    "docs/contribute/plans.md",
+    "docs/contribute/harness-engineering.md",
 ]
 
 HARNESS_WORKFLOWS = [

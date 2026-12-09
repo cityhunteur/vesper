@@ -26,5 +26,5 @@ requirements. No business rules are inferred here; write a local spec only for k
 | Firecracker upstream at the pinned revision (`docs/design.md`, `SPECIFICATION.md`, snapshot docs) | Expected status codes and error messages captured in `docs/specs/firecracker-api-*-captures.yaml` | public GitHub, revision in the lock file |
 | [docs/specs/compat-exceptions.yaml](../specs/compat-exceptions.yaml) | Every allowed deviation from upstream behaviour before GA | in repo |
 | GitHub issues `cityhunteur/vesper` #1 to #41 | Issue-level acceptance and the eval audit in the parity matrix; the per-phase parity checklist is appended to #1 to #40 by `scripts/update-issue-checklists.sh` | `gh issue view <n>` |
-| Linear project (tickets `WOR-*`) | Planning state only, never evidence ([harness-engineering.md](../process/harness-engineering.md)) | **Unknown**: access is outside the repository |
+| Linear project (tickets `WOR-*`) | Planning state only, never evidence ([harness-engineering.md](../contribute/harness-engineering.md)) | **Unknown**: access is outside the repository |
 | containerd and Apple Containerization at pinned revisions | Future shim v2 and native backend contracts (phases 3 and 5) | revisions in the lock file; no code yet |

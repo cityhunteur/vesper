@@ -46,6 +46,8 @@ CONNECT <port>\n
 - If `<port>` is not in `bridge_allowed_ports` (default `1024`, `2375`, `2400`, `2401`), the launcher logs `bridge: port <n> is not allowed` and closes the client before contacting the guest.
 - Otherwise it opens `<port>` through `VZVirtioSocketDevice` and relays bytes bidirectionally with 64 KiB buffers, forwarding half-closes via `shutdown(SHUT_WR)` and ignoring `SIGPIPE` (`SO_NOSIGPIPE`). No reply line is sent by the bridge itself.
 
+On the client side, `vesper-proxy` resolves `vsock://<cid>:<port>` upstreams through `<vsock_socket_dir>/<cid>.sock` (`--vsock-socket-dir`, default `/tmp/vesper/vsock`, `--upstream`, default `vsock://3:2375`, and `--dial-timeout-seconds`, default `5`) and writes the `CONNECT <port>\n` preface after connecting. `make dev-up` points the proxy at a Unix upstream and does not use the bridge.
+
 ## Host share watcher
 
 When any `shared_directories` entry has `watch: true`, `ShareWatcher.swift` starts one FSEvents stream (50 ms latency, no-defer) over watched shares, connects to guest vsock port `2401` (`vesper-share notify`), and writes one absolute guest path per line.

@@ -143,7 +143,7 @@ func (m *MicroVM) PrepareDocker(ctx context.Context, id, root string, uids, gids
 		return image, false, nil
 	}
 	if !DataDiskInUse() {
-		return "", false, diagnose("place the drive", fmt.Errorf("the vesper runtime needs the System VM's data disk"), "start the System VM with its data disk (docs/process/systemvm-bringup.md)")
+		return "", false, diagnose("place the drive", fmt.Errorf("the vesper runtime needs the System VM's data disk"), "start the System VM with its data disk (docs/operate/systemvm-bringup.md)")
 	}
 	// microvm/ and drives/ can be passed through but not listed; drives are root-only files. The build, which runs
 	// as the mapping's root, writes under a random name in drives/.build, which only it owns (ADR 0011 §5).
@@ -304,7 +304,7 @@ func (m *MicroVM) PrepareVolume(ctx context.Context, name, source string, uids, 
 		return "", diagnose("place the volume", fmt.Errorf("%s is not the data directory of a named volume %q", source, name), "")
 	}
 	if !DataDiskInUse() {
-		return "", diagnose("place the volume", fmt.Errorf("the vesper runtime needs the System VM's data disk"), "start the System VM with its data disk (docs/process/systemvm-bringup.md)")
+		return "", diagnose("place the volume", fmt.Errorf("the vesper runtime needs the System VM's data disk"), "start the System VM with its data disk (docs/operate/systemvm-bringup.md)")
 	}
 	for _, dir := range []string{DriveDir, volumes.Dir} {
 		if err := os.MkdirAll(dir, 0o711); err != nil {

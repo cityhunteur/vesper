@@ -1,7 +1,9 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-08
+last_reviewed: 2026-12-09
+page_type: how-to
+audience: contributors
 ---
 
 # Compat Exception Lifecycle

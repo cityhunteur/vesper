@@ -101,11 +101,12 @@ macOS paths. A runc container gets a bind mount straight from that mount; a micr
 
 ## Components
 
-**Verified.** The "Source" column names the library module that implements the component. The first six rows are
+**Verified.** The "Source" column names the library module that implements the component. The first seven rows are
 the Rust binaries, then the Swift launcher, then what runs inside the System VM.
 
 | Component | Responsibility | Entry point | Owns data | Source |
 |---|---|---|---|---|
+| `vesper` | Operator lifecycle CLI: `start`, `stop`, `status`, `doctor`, `logs`, `config` for the System VM, Docker ingress proxy, Docker CLI context, and optional BuildKit builder ([CLI reference](docs/reference/cli.md)) | [src/bin/vesper.rs](src/bin/vesper.rs) | `run/vesper/`, `run/systemvm/`, Docker context `vesper` | [src/systemvm.rs](src/systemvm.rs), [src/control.rs](src/control.rs), [src/platform.rs](src/platform.rs) |
 | `vesperd` | Firecracker-compatible HTTP API: a byte relay to one jailed Firecracker in the System VM (`--backend systemvm`, the default, ADR 0007 and D-063), or the in-memory VM state machine (`--backend model`, for development and tests), to which it also stages files (`--stage`, `vesperd stage`), whose snapshot store it manages (`vesperd store list\|rm`), and to which it can give taps and NAT egress (`--tap`, `--network nat`, ADR 0008) (internals: [docs/internals/control-plane.md](docs/internals/control-plane.md), [docs/internals/api-state-machine.md](docs/internals/api-state-machine.md); CLI: [docs/reference/cli.md](docs/reference/cli.md)) | [src/bin/vesperd.rs](src/bin/vesperd.rs), [src/bin/vesperd/systemvm.rs](src/bin/vesperd/systemvm.rs), [src/bin/vesperd/stage.rs](src/bin/vesperd/stage.rs) | Model: in-memory `AppState`; may create log and metrics files and open drive, pmem, kernel and initrd paths during validation. System VM: none on macOS beyond its socket and `<socket>.lock`; the microVM lives as long as the process | [src/api.rs](src/api.rs); [src/proxy.rs](src/proxy.rs) and [src/control.rs](src/control.rs) for the relay |
 | `vesper-proxy` | Forward a Unix socket to a unix, tcp or vsock upstream; with `--publish-ports`, publish containers' `-p` ports on macOS loopback through guest vsock 2400 (ADR 0005) | [src/bin/vesper-proxy.rs](src/bin/vesper-proxy.rs) | The ports status file (`--ports-status`, `run/vesper/ports.json` under `make docker-up`) | [src/proxy.rs](src/proxy.rs), [src/ports.rs](src/ports.rs) |
 | `baselinectl` | Parity metadata, surface stub matrix, behavior matrix; the upstream-suite pins and the comparison of an upstream-suite run (`upstream-pins`, `upstream-compare`) | [src/bin/baselinectl.rs](src/bin/baselinectl.rs) | The two matrix files under `docs/generated/`, `artifacts/parity-metadata.json`, the `upstream-compare` report | [src/baseline.rs](src/baseline.rs) (+ `baseline/upstream`), [src/spec.rs](src/spec.rs), [src/api_matrix.rs](src/api_matrix.rs), [src/api_behavior_matrix.rs](src/api_behavior_matrix.rs) |
@@ -118,7 +119,7 @@ the Rust binaries, then the Swift launcher, then what runs inside the System VM.
 | `vesper-unfs` | The share server of one microVM: opens the task's bind sources beneath the shares, runs the patched `unfsd` in a sandbox, keeps read-only binds read-only, attaches a file that macOS replaced, and sends host edits to the guests (`fanout`) (ADR 0009) | `shim/cmd/vesper-unfs`; `unfsd` is built from [third_party/unfs3/](third_party/unfs3/README.md) | The record of read-only objects and the server's list, under `/run/vesper/microvm/unfs` | Go: `shim/internal/{unfs,nfsprobe,shares}` |
 | `vesper-authz`, `vesper-runc` | `vesper-authz` is dockerd's authorisation plugin: an allow-list of Docker API routes and rules for container and volume create; with dockerd's user-namespace remap it keeps every container from being root on the System VM (ADR 0010). `vesper-runc` is dockerd's default runtime: it runs runc, and after a create it makes the System VM read each bind source's owner as the container's user sees it (TD-062) | `shim/cmd/vesper-authz`, `shim/cmd/vesper-runc` | `vesper-runc`: one line in `/run/vesper/runc-refresh` | Go: `shim/internal/{authz,runcwrap}` |
 
-The Rust binaries are discovered by Cargo from `src/bin/*.rs`; see [docs/reference/cli.md](docs/reference/cli.md). The
+The seven Rust binaries are discovered by Cargo from `src/bin/*.rs`; see [docs/reference/cli.md](docs/reference/cli.md). The
 launcher is a separate Swift package built by `make vmlauncher-build`. The five Go binaries are one module in `shim/`,
 built static for Linux arm64 by `make shim-build`; `make systemvm-overlay` puts them, `unfsd` and the guest tools in
 the System VM's initramfs.
@@ -189,11 +190,11 @@ runtime or control-plane modules.
   `src/api.rs` holds `AppState`, the dispatch table and the handlers of the families not moved yet (drives, network
   interfaces, memory hotplug, snapshots, the serial, entropy and vsock devices); `src/api/` holds the extracted
   route families and the error surface ([docs/internals/api-state-machine.md](docs/internals/api-state-machine.md)).
-- `src/bin/`: the Rust binaries ([docs/reference/cli.md](docs/reference/cli.md)).
+- `src/bin/`: the seven Rust binaries ([docs/reference/cli.md](docs/reference/cli.md)).
 - `tests/`: integration suites: `api_contract.rs`, `contract_golden.rs`, `api_replay.rs` (the behaviour replay on
   the model backend), `upstream_compare.rs` (starts `baselinectl`), `vesperd_socket.rs` and `vesperd_systemvm.rs`
   (start the `vesperd` binary), and `bounds_helpers.rs`, `sharenet_helpers.rs` and `vsock_peer.rs`, which run guest
-  shell helpers ([docs/TESTING.md](docs/TESTING.md)).
+  shell helpers ([docs/contribute/testing.md](docs/contribute/testing.md)).
 - `shim/`: the Go module of the five binaries that run in the System VM ([shim/README.md](shim/README.md),
   [Components](#components)); `go vet` and `go test` run in `shim-tests.yml`.
 - `scripts/`: CI lint (`ci/`), the macOS dev loop (`macos/`), the System VM scripts (`systemvm/`: image and overlay
@@ -385,7 +386,7 @@ One microVM runs one task. The shim sizes it from the task's memory and CPU limi
 source lies in a macOS share becomes an export of that microVM's share server; nothing else reaches the server, and
 the microVM's share network has no route out ([ADR 0009](docs/design-docs/adr/0009-shares-into-microvms-over-nfs.md)). What is
 bound read-only stays read-only by any name, and a bound file that macOS replaces is bound again within seconds
-([docs/SECURITY.md](docs/SECURITY.md), [docs/RELIABILITY.md](docs/RELIABILITY.md)). Host edits reach the guests
+([docs/security/threat-model.md](docs/security/threat-model.md), [docs/operate/reliability.md](docs/operate/reliability.md)). Host edits reach the guests
 through `vesper-unfs fanout`. Suites: `make systemvm-shim-suite`, `systemvm-bundle-suite`, `systemvm-restart-suite`,
 `systemvm-exec-suite`, `systemvm-microvm-size-suite`, `systemvm-sharenet-suite`, `systemvm-unfs-suite`,
 `systemvm-microvm-shares-suite` and `systemvm-microvm-binds-suite`.
@@ -402,7 +403,7 @@ loop ([src/ports.rs](src/ports.rs)). A
 `/tmp/vesper/vsock`) with a `CONNECT <port>\n` preface. The launcher serves that bridge socket for the System VM
 (`run/systemvm/vsock/3.sock`), and `make docker-up` uses it; the transport on the macOS side is a Unix socket, not a
 vsock (TD-004; [src/proxy.rs](src/proxy.rs), [launcher/README.md](launcher/README.md),
-[docs/process/systemvm-bringup.md](docs/process/systemvm-bringup.md)).
+[docs/operate/systemvm-bringup.md](docs/operate/systemvm-bringup.md)).
 
 ## Governance tooling
 
@@ -411,7 +412,7 @@ run in `rust-tests.yml` via `make surface-matrix-check` and `make behavior-matri
 invoked directly in `baseline-governance.yml` and have no Make target, as is `--mode upstream-pins`; `--mode
 upstream-compare` judges an upstream-suite run (`make systemvm-upstream-suite`, GH #172); `compatexctl` runs only in
 `compat-exceptions.yml` and by hand. Together they keep these
-artefacts in step with the pinned baseline ([docs/process/baseline-governance.md](docs/process/baseline-governance.md)):
+artefacts in step with the pinned baseline ([docs/contribute/baseline-governance.md](docs/contribute/baseline-governance.md)):
 
 | Artefact | Path | Purpose | Read by |
 |---|---|---|---|
@@ -493,7 +494,7 @@ System VM (`make crossarch-suite`, `vesper-arch mode` for native/emulated/unsupp
 has no network (TD-032), apart from the share network a shim microVM can be given: one tap in a namespace of its
 own, with no route out (ADR 0009, GH #160, `make systemvm-sharenet-suite`). A `vesperd` microVM can have taps and,
 with `--network nat`, egress to public IPv4 (ADR 0008, `make systemvm-egress-suite`). Other suites that need the
-System VM are listed in [docs/TESTING.md](docs/TESTING.md).
+System VM are listed in [docs/contribute/testing.md](docs/contribute/testing.md).
 
 **Intended:** design-v0 describes a packaged macOS host process plus a Linux System VM running containerd and
 Firecracker.
@@ -508,18 +509,18 @@ or parity documents.
 | # | Invariant | Status | Enforced by | Verify with | See |
 |---|---|---|---|---|---|
 | 1a | `vesperd` is the only binary that serves the control-plane API. The other listeners on macOS are `vesper-proxy`'s socket, which only relays bytes (plus the vsock `CONNECT` preface); the launcher's owner-only bridge socket; and, with `--publish-ports`, loopback TCP listeners for containers' published ports, for which the proxy also reads the Docker API | Verified | `tests/listeners.rs` (TD-008): only `src/bin/vesperd.rs` serves the API router, and every listener outside test code is on its list with a reason; a new one fails the test | `cargo test --test listeners` | [src/bin/vesperd.rs](src/bin/vesperd.rs), [src/proxy.rs](src/proxy.rs) |
-| 1b | Raw Firecracker and containerd sockets stay private to the System VM | Partly verified | The guest listens on vsock 1024 (agent), 2375 (Docker relay), 2400 (port relay) and 2401 (share notification sink), none of which is a raw Firecracker or containerd socket; the agent on 1024 does reach jailed Firecracker API sockets through `FCPARITY api` and `FCAPI`, and starts `vesperd` microVMs with `LAUNCHAPI` (ADR 0007 slice 3), so 1024 is a control surface that the bridge allow-list (1024, 2375, 2400, 2401; TD-027) keeps reachable; each guest listener turns away a peer that is not the Mac, and no process in the System VM can connect to its own vsock listeners; `make docker-smoke` enumerates host sockets and expects a refused `CONNECT`, and `make docker-conformance` proves the allow-list | `make systemvm-up && make docker-up && make docker-smoke` (steps `no_raw_host_sockets`, `raw_guest_port_denied`); `make docker-conformance` (steps `bridge_allow_list_enforced`, `no_containerd_relay`) | [design-v0](docs/specs/design-v0.md#security-model), [docs/SECURITY.md](docs/SECURITY.md) |
+| 1b | Raw Firecracker and containerd sockets stay private to the System VM | Partly verified | The guest listens on vsock 1024 (agent), 2375 (Docker relay), 2400 (port relay) and 2401 (share notification sink), none of which is a raw Firecracker or containerd socket; the agent on 1024 does reach jailed Firecracker API sockets through `FCPARITY api` and `FCAPI`, and starts `vesperd` microVMs with `LAUNCHAPI` (ADR 0007 slice 3), so 1024 is a control surface that the bridge allow-list (1024, 2375, 2400, 2401; TD-027) keeps reachable; each guest listener turns away a peer that is not the Mac, and no process in the System VM can connect to its own vsock listeners; `make docker-smoke` enumerates host sockets and expects a refused `CONNECT`, and `make docker-conformance` proves the allow-list | `make systemvm-up && make docker-up && make docker-smoke` (steps `no_raw_host_sockets`, `raw_guest_port_denied`); `make docker-conformance` (steps `bridge_allow_list_enforced`, `no_containerd_relay`) | [design-v0](docs/specs/design-v0.md#security-model), [docs/security/security-model.md](docs/security/security-model.md) |
 | 2 | Intra-crate single-path references in the 43 `RULES` files follow the layer table | Verified | `RULES` in `check_structure.py`, run by `harness-structure.yml` on `src/**` changes; a new module needs a `RULES` row (TD-018) | `python3 scripts/harness/check_structure.py --root .` | [scripts/harness/check_structure.py](scripts/harness/check_structure.py) |
 | 3 | On the model backend, every error response produced by `handle_all` is an `ErrorEnvelope` with the pinned baseline revision; on the System VM backend (ADR 0007 slice 4; `tests/vesperd_systemvm.rs`, `make systemvm-vesperd-suite` step `firecracker_error_byte_for_byte`) HTTP errors are Firecracker's own, `vesperd`'s own failures are refused or closed connections, and its startup and command-line errors are deterministic. Exceptions before extraction: a body over axum's default 2 MiB limit gets a plain `413`, a body-read failure gets a plain `400`, and a poisoned `RwLock` panics the task (TD-019) | Verified | `AppState::new_with_matrix` rejects a blank revision; `tests/api_contract.rs` asserts envelopes; `rust-tests.yml` runs `cargo test` for every `src/**` change | `make contract-test` | [tests/api_contract.rs](tests/api_contract.rs) |
 | 4 | The golden route list equals `contractgen`'s serialisation of the pinned swagger | Verified | `contractgen --mode check` and `tests/contract_golden.rs` in `contract-tests.yml`; `tests/**` changes are covered by `rust-tests.yml` | `make contract-check` | [tests/contract_golden.rs](tests/contract_golden.rs) |
-| 5 | Generated surface stub and behavior matrices are complete and fresh | Verified | `baselinectl --mode validate-api-matrix` and `validate-api-behavior-matrix` in `rust-tests.yml`; the `validates_repo_generated_*` unit tests also fail under `cargo test` | `make surface-matrix-check`, `make behavior-matrix-check` | [docs/process/baseline-governance.md](docs/process/baseline-governance.md) |
-| 6 | Compat exceptions carry required fields, and none is open past expiry | Verified | On change only: `compatexctl` in `compat-exceptions.yml` when the registry or its code changes; no scheduled run (TD-016) | `cargo run --bin compatexctl -- --registry docs/specs/compat-exceptions.yaml` | [docs/process/compat-exceptions.md](docs/process/compat-exceptions.md) |
+| 5 | Generated surface stub and behavior matrices are complete and fresh | Verified | `baselinectl --mode validate-api-matrix` and `validate-api-behavior-matrix` in `rust-tests.yml`; the `validates_repo_generated_*` unit tests also fail under `cargo test` | `make surface-matrix-check`, `make behavior-matrix-check` | [docs/contribute/baseline-governance.md](docs/contribute/baseline-governance.md) |
+| 6 | Compat exceptions carry required fields, and none is open past expiry | Verified | On change only: `compatexctl` in `compat-exceptions.yml` when the registry or its code changes; no scheduled run (TD-016) | `cargo run --bin compatexctl -- --registry docs/specs/compat-exceptions.yaml` | [docs/contribute/compat-exceptions.md](docs/contribute/compat-exceptions.md) |
 | 7 | Inputs are parsed into typed structs once where they enter the crate (request bodies, registries, lock file, proxy targets, launch config); internal code never re-probes raw JSON or YAML. Exceptions: the MMDS data store is schemaless JSON by contract and is handled as `serde_json::Value`; `spec` probes the swagger as untyped `serde_yaml::Value` at load ([src/README.md](src/README.md)) | Verified | Per module: unit tests in each module; no cross-cutting lint (TD-008) | `cargo test --lib` | [src/README.md](src/README.md), [core beliefs](docs/design-docs/core-beliefs.md) |
 | 8 | Library modules stay under their error budgets; warn budgets are advisory and none is exceeded (2026-11-22, TD-015, TD-023) | Verified | Budgets in `check_structure.py` for the files with a `RULES` row (`src/api.rs` warn 2500 / error 3200; others warn 800 / error 1200) and `janitor_scan.py` (top-level `src/*.rs` only, no 800 tier: `api.rs` over 2500 warns, any other file over 1200 errors) | `python3 scripts/harness/check_structure.py --root .` | [Hotspots](#hotspots-and-decomposition-queue) |
 | 9 | On macOS `vesperd`, `vesper-proxy` and `vesper-vmlauncher` apply their seatbelt profile before any thread starts (the launcher: before the VM is built) and refuse to start if it cannot be applied or its self-check fails; only `--no-sandbox` skips it, with a warning (ADR 0012) | Verified | `src/sandbox.rs`; `tests/vesperd_sandbox.rs`, `tests/proxy_sandbox.rs` and `scripts/macos/launcher-sandbox-probe.sh` on macOS CI (`systemvm-image.yml`), which also checks each hardened-runtime signature; `make validate-entitlements` checks each plist's exact key set | `cargo test --test vesperd_sandbox --test proxy_sandbox` | [ADR 0012](docs/design-docs/adr/0012-sandbox-and-signing.md), [src/sandbox.rs](src/sandbox.rs) |
 | 10 | Having a dispatch arm in `src/api.rs`, or answering `501`, does not count as parity with upstream Firecracker at the pinned revision | Verified | `tests/route_parity.rs` (TD-003): every pinned route has behaviour cases captured in the repository, which `tests/api_replay.rs` replays on the model and `make systemvm-replay-suite` on Backend A, and no API source answers `501`; the structure sensor counts dispatch arms and early bypasses | `cargo test --test route_parity` | [docs/specs/firecracker-feature-parity.md](docs/specs/firecracker-feature-parity.md), TD-003 |
-| 11 | No container is root on the System VM: dockerd remaps users, and the authorisation plugin refuses the Docker API requests that would undo it | Verified | `vesper-authz` (allow-list), `userns-remap`, `vesper-containers prepare`; `go test ./internal/authz` in `shim-tests.yml` | `make systemvm-confine-suite` | [ADR 0010](docs/design-docs/adr/0010-no-container-is-systemvm-root.md), [docs/SECURITY.md](docs/SECURITY.md) |
-| 12 | A microVM's share server serves only that task's bind sources, to that microVM only, and what was bound read-only stays read-only by any name | Verified, with the limits stated in [docs/SECURITY.md](docs/SECURITY.md) | The sandbox of `vesper-unfs run`, the share network's rules, the server's list of read-only objects and anchors (unfs3 patch 0006) | `make systemvm-unfs-suite`, `make systemvm-microvm-binds-suite` | [ADR 0009](docs/design-docs/adr/0009-shares-into-microvms-over-nfs.md) |
+| 11 | No container is root on the System VM: dockerd remaps users, and the authorisation plugin refuses the Docker API requests that would undo it | Verified | `vesper-authz` (allow-list), `userns-remap`, `vesper-containers prepare`; `go test ./internal/authz` in `shim-tests.yml` | `make systemvm-confine-suite` | [ADR 0010](docs/design-docs/adr/0010-no-container-is-systemvm-root.md), [docs/security/threat-model.md](docs/security/threat-model.md) |
+| 12 | A microVM's share server serves only that task's bind sources, to that microVM only, and what was bound read-only stays read-only by any name | Verified, with the limits stated in [docs/security/threat-model.md](docs/security/threat-model.md) | The sandbox of `vesper-unfs run`, the share network's rules, the server's list of read-only objects and anchors (unfs3 patch 0006) | `make systemvm-unfs-suite`, `make systemvm-microvm-binds-suite` | [ADR 0009](docs/design-docs/adr/0009-shares-into-microvms-over-nfs.md) |
 | 13 | A `vesperd` microVM reaches nothing unless it was given taps, and with `--network nat` it reaches public IPv4 and DNS only | Verified | The network namespace and rules that `vesper-vesperd` makes for each microVM | `make systemvm-egress-suite` | [ADR 0008](docs/design-docs/adr/0008-vesperd-microvm-egress.md) |
 
 ## Known limits
@@ -546,7 +547,7 @@ or parity documents.
   or the System VM restarts (TD-057).
 - A shim microVM reaches at most 40 directories below a bind's root and no path longer than 1,024 bytes (TD-067). A
   directory bind stays with the directory that was bound when macOS replaces it, as on Docker on Linux, and gives
-  "Stale file handle" after its share server started again (D-062, [RELIABILITY.md](docs/RELIABILITY.md)).
+  "Stale file handle" after its share server started again (D-062, [reliability.md](docs/operate/reliability.md)).
 - On the model backend error bodies carry four fields that Firecracker does not send (CE-0006, closed:
   the model is no longer the default, D-063); on the System VM
   backend every path in an API request names a file in the microVM's jail (CE-0009).
@@ -559,7 +560,7 @@ or parity documents.
 - Prefer small, testable repo-local abstractions over opaque helper libraries.
 - When a rule is repeated in review, promote it into a doc, a template, a script, or a workflow.
 - Tracker automation (GitHub Actions that move issues) must never become a source of truth. The retired promotion
-  workflows are TD-002; the protocol is in [harness-engineering.md](docs/process/harness-engineering.md).
+  workflows are TD-002; the protocol is in [harness-engineering.md](docs/contribute/harness-engineering.md).
 
 ## Hotspots and decomposition queue
 
@@ -577,8 +578,8 @@ shared helpers in `mod.rs` (TD-015).
 ## See also
 
 - [Core beliefs](docs/design-docs/core-beliefs.md): the principles behind these rules.
-- [Reliability](docs/RELIABILITY.md) and [Security](docs/SECURITY.md): cross-cutting requirements.
-- [Quality score](docs/QUALITY_SCORE.md): how well the code currently follows this architecture.
-- [Harness engineering](docs/process/harness-engineering.md): how the boundaries are kept honest in practice.
+- [Reliability](docs/operate/reliability.md) and [Security](docs/security/security-model.md): cross-cutting requirements.
+- [Quality score](docs/contribute/quality-score.md): how well the code currently follows this architecture.
+- [Harness engineering](docs/contribute/harness-engineering.md): how the boundaries are kept honest in practice.
 - [design-v0](docs/specs/design-v0.md), [parity matrix](docs/specs/firecracker-feature-parity.md),
   [ADRs](docs/design-docs/adr/index.md): the normative design and decision records.

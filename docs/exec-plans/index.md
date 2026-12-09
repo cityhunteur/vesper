@@ -7,7 +7,7 @@ last_reviewed: 2026-11-05
 # Execution plans
 
 Plans are first-class artifacts. They are versioned next to the code, so an agent can pick up work without any
-outside context. [PLANS.md](../PLANS.md) defines the format and the lifecycle.
+outside context. [PLANS.md](../contribute/plans.md) defines the format and the lifecycle.
 
 | Location | Contents |
 |---|---|

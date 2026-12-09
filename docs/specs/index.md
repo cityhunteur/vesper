@@ -28,6 +28,6 @@ commit `9c5a865`. After that date the status is kept in the parity matrix and in
 | [systemvm-image.lock.yaml](systemvm-image.lock.yaml) | Pinned System VM boot image (Alpine virt ISO): URL and SHA-256, kernel and initramfs members with unpack method and digests, boot media, kernel command line, console ready pattern, 5 s boot threshold, nested-virtualization policy (`auto`), guest probe (NAT proof, installed packages, agent up, KVM presence, power-off), overlay section (ADR 0002), control channel (bridge dir, cid, agent port; ADR 0003), expected `image_id` | `systemvmctl lock-env` / `verify-image` / `launch-config --from-lock` (`src/systemvm/image_lock.rs`), `scripts/systemvm/fetch-image.sh`, `systemvm-image.yml` |
 | `assets/` | Mermaid sources and PNG renders of the design-v0 component and lifecycle diagrams. Both show the as-built flow of 2026-11-11; regenerate a PNG with `mmdc -i <name>.mmd -o <name>.png -b white -s 2` after changing its source | design-v0.md |
 
-Changing any YAML file follows [baseline-governance.md](../process/baseline-governance.md),
-[compat-exceptions.md](../process/compat-exceptions.md) or, for the image lock,
-[systemvm-bringup.md](../process/systemvm-bringup.md).
+Changing any YAML file follows [baseline-governance.md](../contribute/baseline-governance.md),
+[compat-exceptions.md](../contribute/compat-exceptions.md) or, for the image lock,
+[systemvm-bringup.md](../operate/systemvm-bringup.md).
