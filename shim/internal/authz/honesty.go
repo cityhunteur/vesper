@@ -5,8 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 )
+
+// DriveExists reports whether a vesper container already has a built root drive on disk (COR-03). Tests may override.
+var DriveExists = func(id string) bool {
+	if id == "" || strings.Contains(id, "/") {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join("/var/lib/vesper/state/microvm/drives", id+".ext4"))
+	return err == nil
+}
 
 // ADR 0011 slice 5: routes whose answer would be silently wrong for a vesper container are refused for one. dockerd
 // keeps its own copy of the container's root filesystem, which never sees the guest's writes, so `docker cp`,
@@ -33,10 +44,13 @@ func vesperContainer(op, ref string, filesOnly bool) string {
 		return ""
 	}
 	if filesOnly && !c.started {
-		// Before its first start the tree is the container's own, but a named volume's files are in its image, which
-		// dockerd does not see (D-120).
+		// Before its first start the tree is the container's own, unless a named volume is attached (D-120) or a
+		// root drive already exists from a prior Create attempt (COR-03).
 		if len(c.volumes) > 0 {
 			return fmt.Sprintf("%s is refused for a vesper container with a named volume: dockerd's copy of the volume is not the volume", op)
+		}
+		if DriveExists(c.id) {
+			return fmt.Sprintf("%s is refused for a vesper container whose root drive already exists: dockerd's tree would not reach the microVM", op)
 		}
 		return ""
 	}

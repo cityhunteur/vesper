@@ -191,9 +191,9 @@ func denyVesper(format string, a ...any) Decision {
 
 // checkVesperCreate refuses what a vesper container cannot honour (ADR 0011 §1). A bind reaches a vesper container
 // only from a shared macOS directory, through its microVM's share server (slice 4); a named volume reaches it as a
-// drive of its own (D-120); a bind of dockerd's socket gives the read-only view of Docker's API (D-127); tmpfs mounts
-// and binds of the System VM's other files stay refused. The shim decides again
-// after resolving links (CheckDocker).
+// drive of its own (D-120); a bind of dockerd's socket gives the read-only view of Docker's API (D-127); --tmpfs
+// works via HostConfig.Tmpfs and the guest's runc (SEC-06), while --mount type=tmpfs and binds of the System VM's
+// other files stay refused. The shim decides again after resolving links (CheckDocker).
 func checkVesperCreate(c *createBody) Decision {
 	h := c.HostConfig
 	switch {
@@ -518,12 +518,17 @@ var MissingSourceOK = func(path string) (exists, creatable bool) { return false,
 // plugin's main sets it; the default says no, so every vesper bind is refused.
 var OnShare = func(path string) bool { return false }
 
+var dockerVolumePathRe = regexp.MustCompile(`^/var/lib/docker/(?:[0-9]+\.[0-9]+/)?volumes(?:/|$)`)
+
 func bindProblem(src string) string {
 	if !strings.HasPrefix(src, "/") {
 		return "" // a named volume
 	}
 	if path.Clean(src) != src {
 		return fmt.Sprintf("bind source %q is not a canonical path", src)
+	}
+	if dockerVolumePathRe.MatchString(src) {
+		return fmt.Sprintf("bind source %s targets dockerd's internal volume storage; mount the named volume instead (TD-108)", src)
 	}
 	if dockersock.IsDockerd(src) {
 		return "" // dockerd's own socket: the runtime gives the container the read-only view in its place (D-127)
