@@ -6,7 +6,7 @@ page_type: reference
 audience: contributors
 ---
 
-# Vesper Quality Score
+# Quality score
 
 This file tracks the quality dimensions that matter most for agent-driven work on Vesper. It is updated from the
 sensor output, not intuition. Run:
@@ -27,16 +27,23 @@ then copy the stable numbers here, summarise the deltas, and link the artifact f
 | Architectural coherence | 15 | Boundaries stay clear and hotspots shrink over time | `src/api.rs` line count against the 1200 / 2500 / 3200 budgets |
 | Truthful delivery process | 15 | Tracker state and milestones match the real code and evidence | Absence of the retired optimistic promotion workflows |
 
-## Current signals (sensor run on 2026-11-21)
+## Current signals (sensor run on 2026-12-09)
 
 | Dimension | Score | Signal |
 |---|---:|---|
-| Knowledge base and docs map | 20 / 20 | 9 / 9 core docs present |
+| Knowledge base and docs map | 20 / 20 | 9 / 9 core docs present (`docs/contribute/`, `docs/operate/`, `docs/security/`, plus Diátaxis sections and code-coupled checks) |
 | Harness sensors | 25 / 25 | 14 / 14 workflows, scripts and templates present |
-| Parity surface coverage | 25 / 25 | 38 / 38 golden routes dispatched explicitly (behaviour-level parity is still unproven against a real VM; the parity matrix has no ticked rows) |
-| Architectural coherence | 11 / 15 | `src/api.rs` is 1958 lines, under the 2500 warning budget and above the 1200 mark of the full score |
+| Parity surface coverage | 25 / 25 | 38 / 38 golden routes dispatched explicitly |
+| Architectural coherence | 11 / 15 | `src/api.rs` is under the 2500 warning budget and above the 1200 mark of the full score |
 | Truthful delivery process | 15 / 15 | no optimistic promotion workflows remain |
 | **Total** | **96 / 100 (A)** | |
+
+## History
+
+| Date | Score | Notes |
+|---|---:|---|
+| 2026-12-09 | 96 / 100 (A) | Docs and README overhaul (`#319`, `D-138`): Diátaxis layout, thin subsystem READMEs, code-coupled doc checks (`make`, CLI, registry IDs, threat fact boxes); 9/9 `CORE_DOCS` preserved |
+| 2026-11-21 | 96 / 100 (A) | `src/api.rs` reduced to 1958 lines under `TD-001`; 38/38 golden routes dispatched |
 
 The sensor measures route dispatch presence and file presence; it does not measure behaviour parity, runtime evidence
 or CI coverage. Read it together with the [parity matrix](../specs/firecracker-feature-parity.md) and the

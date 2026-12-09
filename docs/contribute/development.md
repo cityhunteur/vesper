@@ -216,17 +216,11 @@ These need Python 3.11 or later, and nothing outside the standard library. See [
 
 ## Troubleshooting
 
-- **`check_docs` reports "document is not reachable from AGENTS.md"**: link the file from its directory `index.md`
-  (or `README.md`); every `docs/` directory needs one.
-- **`make validate-entitlements` fails on Linux**: `plutil` is absent, so the Python path runs and also checks the
-  required keys. Reproduce on macOS with `VALIDATE_ENTITLEMENTS_FORCE_PYTHON=1`.
-- **`vesperd` or `vesper-proxy` exits with "cannot apply the sandbox profile"**: its parent process is sandboxed (an
-  IDE or agent sandbox). Start it from a normal shell; `--no-sandbox` runs it without the profile, for diagnosis
-  only (ADR 0012).
-- **A model-backend request gets "Operation not permitted (os error 1)" for a host path**: the path is outside the
-  `--host-root` directories (default: the working directory and the per-user temporary directory macOS assigns (`confstr`, not `$TMPDIR`)). Pass `--host-root DIR` (CE-0013). From
-  a working directory over your home directory, such as `~` or `/`, the model backend needs `--host-root`.
-- **Duplicate `vesperd` processes after `make dev-up`**: the pid files were overwritten. Kill the strays by hand, then
-  `make dev-down` and `make dev-up`.
-- **`baselinectl --mode validate-api-matrix` says the matrix is stale**: regenerate with the printed command and
-  commit the JSON.
+| Symptom | Cause and recovery |
+|---|---|
+| `check_docs` reports "document is not reachable from AGENTS.md" | Link the file from its directory `index.md` (or `README.md`); every `docs/` directory needs one. |
+| `make validate-entitlements` fails on Linux | `plutil` is absent, so the Python path runs and also checks the required keys. Reproduce on macOS with `VALIDATE_ENTITLEMENTS_FORCE_PYTHON=1`. |
+| `vesperd` or `vesper-proxy` exits with "cannot apply the sandbox profile" | Its parent process is sandboxed (an IDE or agent sandbox). Start it from a normal shell; `--no-sandbox` runs it without the profile for diagnosis only (`ADR 0012`). |
+| Model-backend request gets "Operation not permitted (os error 1)" for a host path | The path is outside the `--host-root` directories (default: the working directory and the per-user temporary directory macOS assigns via `confstr`, not `$TMPDIR`). Pass `--host-root DIR` (`CE-0013`). From a working directory over your home directory (`~` or `/`), the model backend needs `--host-root`. |
+| Duplicate `vesperd` processes after `make dev-up` | The pid files were overwritten. Kill the strays by hand, then run `make dev-down` and `make dev-up`. |
+| `baselinectl --mode validate-api-matrix` says the matrix is stale | Regenerate with the printed command and commit the JSON. |

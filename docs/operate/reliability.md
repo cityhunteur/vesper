@@ -6,7 +6,7 @@ page_type: explanation
 audience: operators
 ---
 
-# Vesper Reliability and Legibility
+# Reliability
 
 Harness engineering for Vesper means making runtime behavior legible to the agent and durable for reviewers.
 

@@ -41,7 +41,7 @@ every dockerd restart and every future rule change could break. This is the fail
 two layers.
 
 Who can attack the server. This table is derived from the threat model in `design-v0.md` for this design; M7
-updates `design-v0.md` and `docs/SECURITY.md`, which still say shim microVMs have no network device.
+updates `design-v0.md` and `docs/security/threat-model.md`, which still say shim microVMs have no network device.
 
 | Actor | Must not |
 |---|---|
@@ -130,7 +130,7 @@ M3 proves the sandbox with an escape test. Until M3 passes, the blast-radius sta
 
 ### What is bound read-only, as built
 
-This section states the design after D-053, D-055, D-056, D-057, D-058 and D-059. `docs/SECURITY.md` gives the limits and the tests.
+This section states the design after D-053, D-055, D-056, D-057, D-058 and D-059. `docs/security/threat-model.md` gives the limits and the tests.
 
 **The rule.** The server refuses (`ROFS`) a request that changes an object when the object, or a directory above
 it with symbolic links resolved, is in the server's set of protected objects. The set is known by device and inode
@@ -142,7 +142,7 @@ rename onto it and a removal of it, by any name. For a read-only directory sourc
 path is an anchor too: a directory source is attached once, so a directory that macOS puts there later is otherwise
 an ordinary one. The supervisor finds the anchors by identity, tells the server (`a` lines), holds them, and tells
 the server of all of them again when macOS replaced one (D-058). So the object at the path is the one the user, on
-macOS, put there, but in the windows that macOS opens and `docs/SECURITY.md` names. A directory that macOS puts at a
+macOS, put there, but in the windows that macOS opens and `docs/security/threat-model.md` names. A directory that macOS puts at a
 read-only directory source's path while the server runs is not attached: the source keeps the old directory until
 the server starts again, and the guest's mount of it is stale from then until the next launch (a stated limit: D-062). The supervisor tells the server of the new directory as a read-only object (an `s` line, told
 again after every other object), so the task cannot write in it through the read-write source that holds its path;
@@ -340,7 +340,7 @@ The milestones are in `docs/exec-plans/completed/2026-11-13-GH160-shares-into-mi
 4. The guest client.
 5. The shim mapping and the kill path.
 6. The event hop.
-7. The binds-suite variant, and updates to `design-v0.md`, `docs/SECURITY.md`, TD-032, TD-049 and the decision log.
+7. The binds-suite variant, and updates to `design-v0.md`, `docs/security/threat-model.md`, TD-032, TD-049 and the decision log.
 
 Existing tasks are unaffected: a task without share-backed bind mounts gets no namespace, no server and no network
 device. Rollback is the removal of the shim mapping, after which shares again reach runc containers only.

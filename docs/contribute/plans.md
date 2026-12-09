@@ -42,10 +42,10 @@ Do not delete completed plans; their Decision Logs explain why the code looks th
 
 - Every ExecPlan is fully self-contained: a reader with no prior knowledge of Vesper can implement it end to end.
 - Every ExecPlan is a living document. Revise it as work progresses and record each change of course in the Decision Log.
-- Every ExecPlan produces demonstrably working behaviour, with evidence, not just code that meets a definition.
+- Every ExecPlan produces demonstrably working behaviour, with evidence, not only code that meets a definition.
 - Every ExecPlan names the guides to consult and the sensors to run. For Vesper that means at minimum the relevant
-  spec sections, the EGM contract README of each touched directory, and the commands in
-  [TESTING.md](testing.md#definition-of-done).
+  spec sections, the subsystem pointer README and `docs/internals/` page of each touched directory, and the commands in
+  [testing.md](testing.md#definition-of-done).
 - Define each term of art in plain language or avoid it. Use full repository-relative paths and exact symbol names.
 - Anchor acceptance on observable outcomes: a request and its envelope, a test that fails before and passes after,
   an artifact under `run/` or `.symphony/runs/`.
@@ -68,7 +68,7 @@ discarded. Progress tracks the granular work; a plan needs both.
 
     This ExecPlan is a living document. The sections Progress, Surprises & Discoveries, Decision Log, and
     Outcomes & Retrospective must be kept up to date as work proceeds. It is maintained in accordance with
-    docs/PLANS.md.
+    docs/contribute/plans.md.
 
     ## Purpose / Big Picture
 

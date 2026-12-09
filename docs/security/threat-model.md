@@ -239,18 +239,18 @@ interfaces and `isolation` reports `netns_ok`.
 `vesperd --network nat` (opt-in; `none` is the default) gives a microVM egress; [ADR 0008](../design-docs/adr/0008-vesperd-microvm-egress.md)
 is the normative policy and this section the summary. No new port, socket, share, package or entitlement is added.
 
-- **Path.** One veth pair per lease, `vpd<N>` in the System VM and `up.<N>` in the lease's namespace, a /30 from
+- Path. One veth pair per lease, `vpd<N>` in the System VM and `up.<N>` in the lease's namespace, a /30 from
   `198.18.0.0/16`; the namespace masquerades out of `up.<N>` and the System VM out of `eth0`. Tap gateways
   (`--tap NAME:ADDR/PREFIX`) are RFC 1918, prefix length 16 to 30, clear of `eth0`'s subnet, `docker0`, the pool and
   the resolver, checked by `vesperd` and again by the guest helper.
-- **Allowed.** Public unicast IPv4 over TCP, UDP and ICMP echo, and replies; DNS to the tap gateway, DNATed to the
+- Allowed. Public unicast IPv4 over TCP, UDP and ICMP echo, and replies; DNS to the tap gateway, DNATed to the
   System VM's IPv4 resolver (a `nat` launch fails without one). At most 1024 tracked flows per lease, in both layers.
-- **Denied.** RFC 6890's special-purpose IPv4 table (loopback, RFC 1918, CGNAT, link-local and metadata, the
+- Denied. RFC 6890's special-purpose IPv4 table (loopback, RFC 1918, CGNAT, link-local and metadata, the
   benchmarking pool, documentation ranges, multicast, reserved, broadcast) and `eth0`'s subnet: so the System VM,
   the Mac's vmnet gateway (other than DNS), containers, other leases and the LAN. `INVALID` packets, other IP
   protocols and other ICMP types are dropped. Nothing can open a connection to a lease, and nothing in a lease's
   namespace (Firecracker included) can open one either: its `INPUT` and `OUTPUT` accept only `lo` and replies.
-- **Two layers.** The lease's namespace (`iptables` and `ip6tables` policies `DROP`; gone with the namespace) and
+- Two layers. The lease's namespace (`iptables` and `ip6tables` policies `DROP`; gone with the namespace) and
   static root rules: `raw PREROUTING` drops sources outside the pool, `mangle PREROUTING -i vpd+` runs the policy
   before routing (so it also covers the System VM's own addresses), `mangle POSTROUTING -o vpd+` drops anything
   that is not a reply, and `ip6tables` drops all IPv6 on `vpd+`. Docker owns `FORWARD`; Vesper only adds accepts to
@@ -258,12 +258,12 @@ is the normative policy and this section the summary. No new port, socket, share
   drop anything from `vpd+` that is for the System VM itself or not bound for `eth0`. `make systemvm-egress-suite`
   shows each root table holding alone: `mangle` with the namespace filter opened after dockerd was killed and
   respawned under a running microVM, `raw` with the namespace's masquerade and reverse-path check removed too.
-- **Limits.** The 1024-flow limit comes before every accept, DNS included, and the egress suite floods it in each layer; tap names may not start with `veth` or
+- Limits. The 1024-flow limit comes before every accept, DNS included, and the egress suite floods it in each layer; tap names may not start with `veth` or
   `vpd`; every lease's namespace, `none` included, has IPv6, redirects and loose reverse-path filtering off.
-- **Accepted risks** (TD-058): a VPN on the Mac that routes a public prefix is reachable, because address filtering
+- Accepted risks (TD-058): a VPN on the Mac that routes a public prefix is reachable, because address filtering
   cannot see macOS routes; guests' DNS queries, including names that resolve to private addresses, reach the macOS
   resolver (the addresses themselves stay blocked); DNS can carry data out (tunnelling), as any egress can.
-- **Inspection.** `VESPERD net <id>` prints the policy, the veth addresses and both layers' drop counters;
+- Inspection. `VESPERD net <id>` prints the policy, the veth addresses and both layers' drop counters;
   `isolation` adds `ipv6_off`, `egress` and `egress_ok`; `list`, `status` and the reaper cover `veth` (the record
   `/run/vesper/vesperd/net/<id>` outlives the lease until the link is gone).
 
@@ -273,7 +273,7 @@ Built: the network (M2), the server (M3), the guest's mounts (M4), the shim's ma
 events (M6) and the failure suite (M7). A containerd task on the Vesper shim whose bind mount comes from a macOS share gets it as an NFS mount
 from its own microVM's server. Docker containers do not use the shim and still get virtio-fs binds through runc.
 
-- **Mapping (shim):** a bind mount whose source, with symbolic links followed in the System VM, lies under a
+- Mapping (shim): a bind mount whose source, with symbolic links followed in the System VM, lies under a
   virtio-fs share mount becomes one export (`--unfs-src`), and the guest mounts it at the bind's destination; a
   source that holds another share mount (JDG-1) is refused with an error naming the mount; other bind mounts keep
   today's behaviour (ignored by the microVM path). Binds from several shares are one server's sources, each opened
@@ -281,14 +281,14 @@ from its own microVM's server. Docker containers do not use the shim and still g
   nests stay within one share (GH #207, D-047). A source bound both read-write and read-only is one read-write
   export, read-only in the guest at its read-only destinations: two exports of one directory give identical handles,
   and the task holds write access to it anyway (D-049).
-- **Single-file binds** (GH #208, D-050): a file source is opened with `openat2` without `O_DIRECTORY`, no symbolic
+- Single-file binds (GH #208, D-050): a file source is opened with `openat2` without `O_DIRECTORY`, no symbolic
   link on the way, and must be a regular file (a FIFO or socket would hang the single-threaded server). It is
   attached on an empty file `f`, a fixed name, in `/s/N`, a small read-only tmpfs of its own (D-052), so the guest
   cannot add entries next to it, rename or remove it, or change `/s/N` (`EROFS`); a hard link out of it fails
   (`EXDEV`). A read-only file inside a read-write directory source is nested like a directory. The guest mounts `/s/N`
   at a hidden directory of its session, outside the task's root, and binds `f` onto the destination (made as an
   empty file when missing; a directory there is refused), read-only and `nosuid,nodev` as asked.
-- **A file source that macOS replaces** (D-052): the supervisor looks at a file source's path once a second and,
+- A file source that macOS replaces (D-052): the supervisor looks at a file source's path once a second and,
   when another file is there, attaches it in the sandbox in place of the old one and tells the guest, which binds it
   again. This is the one place a source path is used after the server has started, and a task can change what a
   path names: with a read-write directory bind it can rename directories until the path of one of its file binds
@@ -311,7 +311,7 @@ from its own microVM's server. Docker containers do not use the shim and still g
   source is attached or nested again at most 20 times at a stretch, then once in 15 s. It writes one line to the
   microVM's vsock socket, as the event fanout does, and reads back at most 64 bytes, of which it keeps one of four
   words.
-- **Read-only nests are placed again, but a window stays** (D-052, TD-074): when macOS replaces a read-only file
+- Read-only nests are placed again, but a window stays (D-052, TD-074): when macOS replaces a read-only file
   that lies inside a read-write source, the kernel drops the server's read-only nest with the old name, and the
   guest's bind with it, as Linux does for any bind whose name is renamed over. The supervisor reads the sandbox's
   mounts every second and places a nest that is gone again, and the guest binds again. In between, about a second
@@ -321,7 +321,7 @@ from its own microVM's server. Docker containers do not use the shim and still g
   to it or a descriptor held open no longer helps: once the new file is attached the server refuses by its number
   (D-053). Only a macOS process can open the window; a task cannot rename over a nested file
   (the server refuses it). Docker on Linux drops the read-only bind for good in the same case.
-- **What is bound read-only stays read-only under every name** (TD-073, D-053, unfs3 patch 0006). A read-only nest
+- What is bound read-only stays read-only under every name (TD-073, D-053, unfs3 patch 0006). A read-only nest
   is a mount on one name in one export, and a task reached the object under other names: in another letter case on
   a macOS volume that ignores case (the default), by moving its directory into a second read-write bind inside the
   first, or after a server restart that followed its renames. So the server knows each read-only source by its
@@ -332,9 +332,9 @@ from its own microVM's server. Docker containers do not use the shim and still g
     `/s/N/f` for a file) as a place, and objects by number. An object once at such a place stays protected while
     that server runs, also after the task moved it aside and another file took its place, or macOS made it the
     backup of a newer file.
-  - **The server is told of an object before the object is at a place** (TD-078, D-056). The list is the
+  - The server is told of an object before the object is at a place (TD-078, D-056). The list is the
     supervisor's own file (`unfs/ID.prot.list`, mode 0644 in a directory only root can enter), attached read-only
-    in the sandbox. It starts with what is at each place. Just before the supervisor attaches a file that replaced
+    in the sandbox. It starts with what is at each place. Immediately before the supervisor attaches a file that replaced
     a read-only file (D-052), it adds the file's number to the list, and it attaches only the file whose number
     it added. The server reads what was added to its list before it judges a request. So what the server knows
     does not depend on when it looked: a task can keep its server from looking, by keeping it in one request that
@@ -352,7 +352,7 @@ from its own microVM's server. Docker containers do not use the shim and still g
   - The server also looks at the places themselves: before every request that changes something, at every
     request, and on every turn of its main loop. That is a second layer, for an object that came to a place some
     other way.
-  - **A task cannot change what the path of a read-only bind names** (TD-080, D-058). A read-only bind that lies
+  - A task cannot change what the path of a read-only bind names (TD-080, D-058). A read-only bind that lies
     inside a read-write bind is reached by a chain of directories from the read-write bind's root. Before, a task
     renamed one of them aside and put a decoy at the name (`mv /d/hy /d/t; mkdir /d/hy; echo x > /d/hy/secret`):
     the supervisor then attached the decoy, the task could fill the server's memory with such attaches, and the
@@ -412,7 +412,7 @@ from its own microVM's server. Docker containers do not use the shim and still g
       keeps what it last told, and logs that once. The supervisor holds a descriptor of each anchor; a start
       raises its limit of open files to what the server can need, or fails (measured with 1,008 anchors: 1,149
       open, limit 4,095).
-  - **The directory that macOS puts at a read-only directory bind's path is read-only, with what lies in it**
+  - The directory that macOS puts at a read-only directory bind's path is read-only, with what lies in it
     (TD-081, D-059). A directory source is attached once. When the user replaces the directory on macOS while the
     task runs (`mv conf conf.old; mkdir conf`, or a checkout that removes the directory and makes it again), the
     bind's own mount point does not show the new directory (it shows the old one, or an error when that is gone),
@@ -475,12 +475,12 @@ from its own microVM's server. Docker containers do not use the shim and still g
     it by a hard link. This holds for one object bound read-only under one spelling and read-write under another
     on a volume that ignores case: it is read-only through both. (The same path bound both ways is one read-write
     source, as before.)
-  - **The number is the object's only while something holds the object.** The System VM gives a file another
+  - The number is the object's only while something holds the object. The System VM gives a file another
     inode number when it has forgotten the file and looks it up again (measured after a cache drop:
     `run/TD-073/notes.txt` 8); it did not give a used number to another file in 300 tries. While a server runs,
     what it serves is held: the sources by the sandbox's mounts, and a replaced read-only file by the supervisor
     (the newest 256). Each recorded object also has a hold of its own (next item).
-  - **Across a restart of the server** the supervisor keeps the numbers in `unfs/ID.prot` (root only). A restart
+  - Across a restart of the server the supervisor keeps the numbers in `unfs/ID.prot` (root only). A restart
     opens sources by path again, and the task may have renamed directories since. The new server gets the recorded
     numbers, and the supervisor serves read-only a read-write source whose path, or a directory above it, is a
     recorded object; it does the same when it attaches a file again for a read-write file source. Each recorded
@@ -498,7 +498,7 @@ from its own microVM's server. Docker containers do not use the shim and still g
     - A hold that cannot be made is logged and the server starts: that object is then known only while the System
       VM does not forget it.
   - Not covered:
-    - **A new launch of the task** starts with an empty record: nothing of the earlier versions of a read-only
+    - A new launch of the task starts with an empty record: nothing of the earlier versions of a read-only
       file carries over. (The path itself is the user's again: since TD-080 a task cannot put a decoy there, but
       in the windows that macOS opens, named above; and since TD-081 a task cannot write in a directory that macOS
       put at a read-only directory bind's path, but in the second after it came there.)
@@ -528,19 +528,19 @@ from its own microVM's server. Docker containers do not use the shim and still g
   `reattached_under_a_recorded_object_is_read_only`, `recorded_object_known_after_restart_and_cache_drop` and
   `earlier_version_stays_read_only_for_an_idle_task` (with the server stopped across two saves) run these ways. With the server of `main` 14 of the 24 changes
   of the first step and 3 of the second went through (`run/TD-073/notes.txt` 9).
-- **One inode through two exports** (TD-072, D-049): unfs3 keys its handle cache on the handle's path hashes too
+- One inode through two exports (TD-072, D-049): unfs3 keys its handle cache on the handle's path hashes too
   (patch 0004), so a handle from one export resolves only into that export; a handle whose object was renamed into
   another directory still resolves within its own export. Before, a read through a read-only export made writes
   through a read-write export of the same file fail with `ROFS`, silently for a shell redirection.
-- **The server record** (`/run/vesper/microvm/unfs/ID.args`, version 2: `squash`, then `mount` lines each followed
+- The server record (`/run/vesper/microvm/unfs/ID.args`, version 2: `squash`, then `mount` lines each followed
   by its `src` lines) is what `vesper-unfs run --args` starts from on every respawn, what the selfcheck starts from,
   and what the fanout maps host paths with, all through one Go parser (`unfs.ParseArgs`; council SEC-6). A record
   with a line that does not parse is refused whole (COR-9).
-- **Guest:** `vesper-console shares mount` probes the server for 3 s, then mounts each share under the task's root,
+- Guest: `vesper-console shares mount` probes the server for 3 s, then mounts each share under the task's root,
   resolving the destination with `openat2(RESOLVE_IN_ROOT)`, so a symbolic link in the image cannot place a mount
   outside it, and mounting on the descriptor; a link whose target is missing fails the mount. Shares are synced and
   unmounted, deepest first, before the session reports `EXIT`.
-- **Events (M6):** the share notification sink passes each path it replays to `vesper-unfs fanout`, a root process
+- Events (M6): the share notification sink passes each path it replays to `vesper-unfs fanout`, a root process
   that queues it (bounded, coalescing, 10,000 paths per microVM) for each microVM whose server exports it and sends
   `N<TAB>rest` lines to the guest's vsock port 1026 through the jail's `v.sock`. The guest's replay resolves each
   path beneath the task's root with no link leaving it and sets its mtime to its own value (read-only sources get
@@ -548,17 +548,17 @@ from its own microVM's server. Docker containers do not use the shim and still g
   macOS mtime in the System VM and sends it rounded up to the next second (`N:MTIME<TAB>rest`, D-043); the guest sets
   that, so the macOS mtime moves forward by less than a second, never back, and the change comes back once (TD-066). Only the System VM can reach that port; the guest is
   the task's own.
-- **Replay identity:** the sink waits for the boot's container mode before choosing its uid, and refuses without it;
+- Replay identity: the sink waits for the boot's container mode before choosing its uid, and refuses without it;
   it used to decide at connection time, and a launcher that connected early made the whole session replay as root
   (TD-062's fault). It logs `replay uid=` to syslog.
-- **Bounds at session start:** a 3 s probe of the server, then each mount in a child process killed after 5 s, so a
+- Bounds at session start: a 3 s probe of the server, then each mount in a child process killed after 5 s, so a
   server that accepts the connection but does not answer fails the `RUN` with an error naming the export.
-- **Accepted deviations (D-038):** TD-065, TD-066, TD-067's depth limit, and no host-edit events on read-only binds.
+- Accepted deviations (D-038): TD-065, TD-066, TD-067's depth limit, and no host-edit events on read-only binds.
   Fixed by the patched server (D-044): an `O_CREAT` open (`>>`, `fopen(…, "a")`) of an existing file the guest had
   not looked up truncated it (TD-068).
   The host-edit events are best effort: a batch the guest's replay has not finished, and an event offered while
   its microVM's sender stops, are lost (council REL-6).
-- **Kill and stop:** a `SIGKILL` to the init process gets 10 s to report `EXIT` (the guest's unmount flushes its
+- Kill and stop: a `SIGKILL` to the init process gets 10 s to report `EXIT` (the guest's unmount flushes its
   writes); after that the shim stops the VMM, so a dead server cannot hold a task. The wait starts even when the
   guest refuses the signal, as it does once the workload has exited and the session is stuck in that unmount
   (council REL-1). The server stops when the task stops; `Delete` cleans up again.
@@ -568,11 +568,11 @@ from its own microVM's server. Docker containers do not use the shim and still g
   `share0`, owned by uid 10000 (user `vesper-shim-jail`), with `169.254.77.1/30` on the System VM side and
   `169.254.77.2` for the guest. There is no veth, no route out and no forwarding. Every namespace uses the same
   address pair, because none can see another.
-- **What can reach `169.254.77.1` in a namespace:** that microVM's guest, on TCP 2049 and 2050 only (an `INPUT` rule
+- What can reach `169.254.77.1` in a namespace: that microVM's guest, on TCP 2049 and 2050 only (an `INPUT` rule
   in the namespace; both policies are `DROP`). Nothing listens in the root namespace, so a container, on the Docker
   bridge or on the host network, privileged or not, has no route to it; nor has another microVM. The rule is defence
   in depth for a later uplink (TD-032), not what isolation rests on.
-- **Lifecycle:** `launch` writes `records/<id>` (its pid, start time and the time) under a lock before it makes the
+- Lifecycle: `launch` writes `records/<id>` (its pid, start time and the time) under a lock before it makes the
   namespace, and undoes the launch on `INT`, `TERM` or `HUP`. `cleanup` removes the namespace and the record.
   `vesper-microvm-reaper` (every 10 s, under the same lock) runs `cleanup` for a record older than 30 s whose launch,
   shim and Firecracker are all gone, and removes a namespace that has no record. Every launch holds that lock from
@@ -581,21 +581,21 @@ from its own microVM's server. Docker containers do not use the shim and still g
   namespaces and records. These directories are the shim's own: `vesperd`'s namespaces and reaper use
   `/run/vesper/vesperd`, and the helpers they share (`/usr/local/lib/vesper/netns.sh`) take the directory and the
   tap's owner as parameters.
-- **Who counts as the owner of a microVM:** the reaper and `cleanup` find a Firecracker by uid 10000, its command
+- Who counts as the owner of a microVM: the reaper and `cleanup` find a Firecracker by uid 10000, its command
   line and its cgroup (`/firecracker/<id>`), and a shim by its binary's device and inode and an exact `-id` argument.
   A container process with a look-alike command line, or one run as uid 10000, passes for neither, so it cannot
   keep an orphan's namespace alive.
-- **A container started with any flags Docker accepts** cannot enter this namespace, reach the address or touch a
+- A container started with any flags Docker accepts cannot enter this namespace, reach the address or touch a
   process in it, because no container is root on the System VM
   ([Container confinement](#container-confinement-adr-0010-gh-194); D-034). `make systemvm-confine-suite` starts a
   container with every capability, no seccomp filter and the System VM bound at `/host`, and shows that `setns` into
   the namespace, a connect to `169.254.77.1:2049` and a read of the launch record all fail. The one exception is the
   upstream suite's unmapped boot, described in that section.
-- **Guest:** `vesper_share_net=169.254.77.2/30` makes the init configure `eth0` with that address and no gateway.
-- **Test hooks**, for `make systemvm-sharenet-suite` only: `launch --share-probe`, `test-share-listen`,
+- Guest: `vesper_share_net=169.254.77.2/30` makes the init configure `eth0` with that address and no gateway.
+- Test hooks, for `make systemvm-sharenet-suite` only: `launch --share-probe`, `test-share-listen`,
   `test-share-reach`, `test-age`, `test-abort-launch`, `test-drop-record` and `test-impostor`. They need root in the System VM, like every `vesper-microvm`
   command.
-- **Test hooks of the share server**, for the unfs, binds and shares suites only: `test-unfs-probe` (a raw NFS
+- Test hooks of the share server, for the unfs, binds and shares suites only: `test-unfs-probe` (a raw NFS
   client that calls as the guest; with `--hold-remove` or `--hold-create` it holds one request unfinished for up
   to 28 s, in which that task's server answers nothing), `test-unfs-selfcheck`, `test-unfs-kill`,
   `test-unfs-giveup`, `test-unfs-pause` and `test-unfs-resume`, `test-unfs-list-break` and
@@ -611,7 +611,7 @@ from its own microVM's server. Docker containers do not use the shim and still g
   sandbox or the rules, and `test-unfs-slow-next none` takes the order back. Three act more widely: `test-unfs-stall-next` stops
   the next server that starts, of any task, `test-share-rate` sets the rate limit of the share network for later launches, `test-net-fail` makes the guests of later Docker tasks report a failed link (the start is then refused), `test-thp`, `test-vm` and `test-balloon` change the System VM's huge page and memory settings and the balloon of later launches (root in the System VM already can; they take a fixed list of keys and numbers only), and `test-drop-caches` makes the
   whole System VM forget the files it does not hold. They all need root in the System VM.
-- **Evidence:** `make systemvm-sharenet-suite` (12 steps, `run/GH-160/m2-sharenet-suite.json`).
+- Evidence: `make systemvm-sharenet-suite` (12 steps, `run/GH-160/m2-sharenet-suite.json`).
 
 ### Shares for `vesper` containers (ADR 0011 slice 4, D-086)
 
@@ -621,7 +621,7 @@ from its own microVM's server. Docker containers do not use the shim and still g
   advice, and the shim decides after resolving links
   (`bundle.CheckDocker`, `shares.MakePlan`). A share the guest's runc would mount over (`/proc`, `/sys`, `/dev`, a
   `tmpfs`) is refused, so a write never lands in a cover.
-- **A named volume is a drive** (D-120, ADR 0011 "Named volumes"). Its ext4 image is made from dockerd's data
+- A named volume is a drive (D-120, ADR 0011 "Named volumes"). Its ext4 image is made from dockerd's data
   directory by `mke2fs` and `debugfs` in a user namespace with the container's mapping; no tool of the System VM's
   root reads the image after a guest has written it, and the System VM never mounts it. The image directory is
   root's alone (0700); a launch links the image into the jail, where the jail user owns it. The guest gets a block
@@ -633,7 +633,7 @@ from its own microVM's server. Docker containers do not use the shim and still g
   directory for the volume by its path into a container of another runtime; a guest can leave a crafted ext4 for the
   next guest's kernel to mount (as with any volume, the next container trusts what the last one wrote); a guest can fill its volume up to the image's size, and
   volumes are not reserved on the data disk.
-- **The share link** is not the `ctr` tap: the share namespace holds `lo`, `vh0` (`169.254.77.1/30`) and the
+- The share link is not the `ctr` tap: the share namespace holds `lo`, `vh0` (`169.254.77.1/30`) and the
   server; `vh1` moves into the container's namespace through its holder, checked by start time and namespace, and
   `tc` mirrors it with tap `vs0`, so the namespace's own stack never handles the frames. From the guest only the
   share MAC (`06:00:a9:fe:4d:02`) and `169.254.77.2` pass; the server's `INPUT` rules accept only its NFS ports on
@@ -652,7 +652,7 @@ from its own microVM's server. Docker containers do not use the shim and still g
   `third_party/unfs3`, D-044), in its namespace, before the jailer. `DIR` must be a virtio-fs mount whose name holds no newline (white
   space and backslashes are matched in `/proc/mounts`'s escaped form). The server exports each source as `/s/0`, `/s/1`, ... to `169.254.77.2` only, so no source path reaches
   its exports file. It listens on `169.254.77.1` (TCP 2049 and 2050, through an IPv4-mapped IPv6 socket).
-- **Sources** are read once and their attributes fetched afresh before serving, and opened again while the System
+- Sources are read once and their attributes fetched afresh before serving, and opened again while the System
   VM still sees a directory macOS deleted and remade under the same name (up to 15 s, TD-071). They are opened by
   `vesper-unfs run` with `openat2` beneath the share mount, with no symbolic link on the way
   and no crossing to another mount, then cloned into detached mount trees (`open_tree`) with their final attributes
@@ -662,7 +662,7 @@ from its own microVM's server. Docker containers do not use the shim and still g
   to a read-only source inside a read-write one are opened again each second, by the same rules, only to learn
   their numbers (TD-080, below). A symbolic link, a
   `..` component or a mount that is not virtio-fs is refused, and the launch fails.
-- **Sandbox:** new mount, pid, ipc and uts namespaces; `pivot_root` into a 1 MiB tmpfs that is then read-only, with the
+- Sandbox: new mount, pid, ipc and uts namespaces; `pivot_root` into a 1 MiB tmpfs that is then read-only, with the
   old root detached. It holds only the exports, a read-only `/usr` and `/lib` (for `unfsd` and its libraries),
   `/dev/null` (read-only: it still opens for writing, but its mode and owner, the System VM's own, cannot change;
   council SEC-1), and `/etc` with the exports file, libtirpc's tables and the list of protected objects, which is
@@ -675,19 +675,19 @@ from its own microVM's server. Docker containers do not use the shim and still g
   with `CLONE_NEWUSER`), `setns`, and `clone3` (D-037), and the calls an exploited server could use against the System
   VM and `unfsd` never makes: the keyrings, `io_uring`, `userfaultfd`, `perf_event_open`, `bpf`, `ptrace` and other
   processes' memory, module and kexec loading, and the mount API (council SEC-3). `--unfs-squash` runs it as 65534 with no capabilities instead.
-- **Supervision:** `supervise-daemon` (service `vesper-unfs-ID`, respawn after 1 s, at most 30 in 60 s), in
+- Supervision: `supervise-daemon` (service `vesper-unfs-ID`, respawn after 1 s, at most 30 in 60 s), in
   `/sys/fs/cgroup/vesper-unfs/ID` with `memory.max` 32 MiB, `pids.max` 32 and `cpu.max` one CPU. A server whose
   supervisor gave up is named in HEALTH's `share_servers_down` (TD-070). The memory is admitted with the
   microVM's ceiling as one entry. The log is `/var/log/vesper-unfs-ID.log` (bounded, 256 KiB). `cleanup` stops the
   supervisor, kills what is left in the cgroup and removes it; `DIRTY` names `unfs` or `unfs-cgroup` otherwise.
-- **Inspection:** `vesper-microvm unfs ID` (state, listening, memory), `unfs-isolation ID` (ids, capabilities,
+- Inspection: `vesper-microvm unfs ID` (state, listening, memory), `unfs-isolation ID` (ids, capabilities,
   `no_new_privs`, seccomp, namespaces and every mount in the server's root, and for the supervisor its limit of open
   files and how many it has open), `unfs-log ID`.
-- **A guest could end its own server by the timing of its connections** (TD-075, fixed by unfs3 patch 0005,
+- A guest could end its own server by the timing of its connections (TD-075, fixed by unfs3 patch 0005,
   D-054): unfs3 0.10.0 read freed memory when two descriptors were ready in one round of its main loop and one of
   them was a new connection. Only that guest's own shares were at stake, and the server came back, within its 30
   restarts a minute. The supervisor now records each end of a server that it sees in the System VM's log.
-- **What remains:** unfs3 follows a symbolic link in the middle of a path, so a guest that makes a link in a
+- What remains: unfs3 follows a symbolic link in the middle of a path, so a guest that makes a link in a
   read-write export can read what the sandbox's root holds: `/usr`, `/lib` and `/etc` (System VM binaries, the
   exports file, libtirpc tables and the list of protected objects, which holds places and numbers only; no secret). The mount view, not unfs3's path checks, is what confines it; the
   probe sets `/dev/null`'s mode through such a link and must be refused (SEC-2). The cgroup bounds memory, pids and
@@ -698,16 +698,16 @@ from its own microVM's server. Docker containers do not use the shim and still g
   `nosuid,nodev` besides (SEC-4). A malformed file handle is answered with STALE; unpatched unfs3 0.10.0 aborted on
   an assertion, so a guest could stop its own shares (TD-065, fixed by D-044). `..` at an export's
   root returns a handle of the sandbox's `/s` with its attributes; every operation on it is refused.
-- **A nested read-only source** is bound only on the directory that was opened as that source (same device and
+- A nested read-only source is bound only on the directory that was opened as that source (same device and
   inode); a directory renamed and replaced on macOS before the bind is placed makes the server refuse to start.
-- **Access is the export check, not the handle.** unfs3 resolves a handle by (device, inode) from its cache or by its
+- Access is the export check, not the handle. unfs3 resolves a handle by (device, inode) from its cache or by its
   path hashes from `/`, then decides access by the longest export that prefixes the resolved path (`exports_options`,
   a prefix match with no `/` boundary, so `/s/1` also matches `/s/10`). That is harmless while every export belongs to
   the same guest address and the longest match wins; export names must keep it so (council SEC-1, 2026-11-17).
-- **Nested macOS shares.** A source is cloned without its submounts, so a share mounted inside another share's source
+- Nested macOS shares. A source is cloned without its submounts, so a share mounted inside another share's source
   is not part of that source: the guest would see and write the outer share's view of that directory, even when the
   inner share is read-only. The planner refuses a source that holds another share mount (council JDG-1, ARC-9).
-- **Evidence:** `make systemvm-unfs-suite` (13 steps, `run/GH-160/m3/unfs-report.json`; the two-share step in
+- Evidence: `make systemvm-unfs-suite` (13 steps, `run/GH-160/m3/unfs-report.json`; the two-share step in
   `run/council-open/`).
 
 ## Container confinement (ADR 0010, GH #194)
@@ -715,12 +715,12 @@ from its own microVM's server. Docker containers do not use the shim and still g
 No container is root on the System VM, whatever flags started it. This is what keeps a container out of a microVM's
 share namespace (ADR 0009, D-034) and away from Vesper's own state.
 
-- **Remapping:** dockerd runs with `userns-remap`. Container root is uid 100000 on the System VM
+- Remapping: dockerd runs with `userns-remap`. Container root is uid 100000 on the System VM
   (`vesper-containers prepare`, called by `vesper-services` before dockerd starts). Capabilities a container is
   given hold only inside its own user namespace.
-- **Refused by dockerd under remapping:** `--privileged`, `--pid=host`, `--network=host`. `--ipc=host` fails to
+- Refused by dockerd under remapping: `--privileged`, `--pid=host`, `--network=host`. `--ipc=host` fails to
   start.
-- **The authorisation plugin** (`vesper-authz`, `shim/internal/authz`) closes the switch that turns remapping off,
+- The authorisation plugin (`vesper-authz`, `shim/internal/authz`) closes the switch that turns remapping off,
   and it is default-deny:
   - A request whose method and cleaned, version-stripped path are not on its list is refused. Swarm, managed
     plugins, checkpoints and BuildKit (`/session`, `/grpc`, `/build?version=2`) are not on the list. A BuildKit
@@ -735,7 +735,7 @@ share namespace (ADR 0009, D-034) and away from Vesper's own state.
   - dockerd refuses every request while the plugin does not answer. The plugin runs under `supervise-daemon`,
     starts before dockerd, and logs each refusal (method, path, reason; no query or body) to the bounded
     `/var/log/vesper-authz.log`.
-- **Owner-only state.** dockerd can bind any single file into a container whatever its parent directory allows, so
+- Owner-only state. dockerd can bind any single file into a container whatever its parent directory allows, so
   the files themselves are closed, not only their directories:
   - console logs (`vesper-boundlog`, also after rotation), launch records, leases, the memory ledger;
   - workload records and images, the rootfs store and the shim's rootfs cache, bundle metadata;
@@ -743,20 +743,20 @@ share namespace (ADR 0009, D-034) and away from Vesper's own state.
   - snapshot store files, now `root:vesperd-jail` mode 0440 instead of world-readable 0444;
   - the logs of dockerd and containerd.
   `/var/log/messages` stays world-readable; it holds reaper lines with task ids.
-- **Before the first container** (`vesper-containers prepare`, every boot; a failure refuses the boot): every
+- Before the first container (`vesper-containers prepare`, every boot; a failure refuses the boot): every
   state directory a root tool would otherwise make lazily exists, root-owned and 0700, and files that a build
   before this change left on the data disk get their modes (images and records 0600, snapshots
   `root:vesperd-jail` 0440). `vesper-microvm prepare`, `vesper-memadmit` and `vesper-ctr` also refuse a state
   directory that root does not own.
-- **vsock:** the agent, the Docker relay, the port relay and the share notifier refuse a peer that is not the macOS
+- vsock: the agent, the Docker relay, the port relay and the share notifier refuse a peer that is not the macOS
   host (CID 2), or a socat handler with no peer address (`tests/vsock_peer.rs`), and
   `vsock_loopback` is blacklisted. A container without a seccomp filter can still make a vsock socket. Its connects
   to CIDs 1 and 2 go to the macOS host, which has no listener and resets them; a connect to the System VM's own CID
   fails with "no such device". The Docker and port relays each hold at most 256 connections (`max-children`);
   past that socat waits for one to end (council finding 20).
-- **Data disk:** a disk records the container mode of the first dockerd that used it
+- Data disk: a disk records the container mode of the first dockerd that used it
   (`/var/lib/vesper/state/containers-mode`). A boot in the other mode does not start dockerd.
-- **The one unmapped boot.** `vesper.containers=unmapped` on the kernel command line starts dockerd without
+- The one unmapped boot. `vesper.containers=unmapped` on the kernel command line starts dockerd without
   remapping and without the plugin. Only the launch config on macOS carries that line. The upstream Firecracker
   suite sets it in its temporary config, with a data disk of its own (`run/systemvm/upstream-data.img`), and keeps
   the saved normal config outside every shared directory. **In that boot a container can be root on the System VM
@@ -764,10 +764,10 @@ share namespace (ADR 0009, D-034) and away from Vesper's own state.
   the System VM's mode differs from the launch config's, and refuses an unmapped boot altogether unless the
   upstream runner started it (`VESPER_ALLOW_UNMAPPED=1`), so a run that was killed cannot leave Docker served
   unmapped. A refused boot writes a dockerd configuration that names a plugin that does not exist.
-- **What is not guaranteed:** isolation between containers. They share one mapping and one kernel: a container
+- What is not guaranteed: isolation between containers. They share one mapping and one kernel: a container
   given `/` reads other containers' volumes and every macOS share (virtio-fs does not check uids), and a kernel
   exploit is out of scope here. A microVM per container (GH #53) answers both.
-- **Ownership on shares (TD-062, resolved).** The share reports every file as owned by whoever asks, and the System
+- Ownership on shares (TD-062, resolved). The share reports every file as owned by whoever asks, and the System
   VM caches the answer for about a second for all uids. Container root is not the System VM's root, so a look by
   root left a container seeing the file as owned by `nobody`, unable to `chmod` or `touch` it, for up to a second.
   Two lookups by root did this, and neither does now:
@@ -782,7 +782,7 @@ share namespace (ADR 0009, D-034) and away from Vesper's own state.
   own root for up to a second; two containers with different users on one bind see each other's uid for up to a
   second after the other looked; `docker exec -u` gets no refresh; `--runtime runc` gets none; and no uid can
   change the attributes of a share's root directory (TD-038).
-- **Docker data from before this change** stays in `/var/lib/docker` on the data disk, unused. dockerd's mapped
+- Docker data from before this change stays in `/var/lib/docker` on the data disk, unused. dockerd's mapped
   store is `/var/lib/docker/100000.100000`. `HEALTH` and `make docker-up` report the old store. Only `vesper-data legacy delete --yes` deletes it (owner
   decision D-041; the store on this host was deleted on 2026-11-17): it refuses while the old store has a container,
   while anything is mounted under it outside a remapped store, or during an import, and never touches a remapped
@@ -797,10 +797,10 @@ share namespace (ADR 0009, D-034) and away from Vesper's own state.
   hard-link marker it cannot make, or a `find` that fails, fails the import. What remains: an entry that was a
   hard link, in the old volume, to a root-only file elsewhere on the data disk is copied and becomes the
   container's (TD-064).
-- **Test hooks:** `vesper-containers test-authz stop|start`, `vesper-data test-relabel`, `vesper-data test-import`
+- Test hooks: `vesper-containers test-authz stop|start`, `vesper-data test-relabel`, `vesper-data test-import`
   (imports from a scratch store under `/run/vesper/legacy-test`), `vesper-data test-delete` (deletes a scratch
   store under `/run/vesper/legacy-delete-test`). All need the agent.
-- **Evidence:** `make systemvm-confine-suite` (16 steps, `run/GH-194/m5-confine-report.json`; the delete step in `run/D-041/`; the import step in
+- Evidence: `make systemvm-confine-suite` (16 steps, `run/GH-194/m5-confine-report.json`; the delete step in `run/D-041/`; the import step in
   `run/GH-194/m6/`); `cd shim && go test
   ./internal/authz ./internal/runcwrap`; 23 other System VM and Docker suites from the same overlay
   (`run/GH-194/td062/battery/summary.txt`). `make binds-suite` checks ownership in a container's first command
@@ -812,25 +812,25 @@ share namespace (ADR 0009, D-034) and away from Vesper's own state.
 A container that binds `/var/run/docker.sock` gets a read-only view of Docker's API, by the owner's decision
 (D-127); ADR 0010 has the design. What it changes in the trust picture:
 
-- **A second process reads bytes a container chose.** `vesper-docker-ro` parses each request with Go's `net/http`
+- A second process reads bytes a container chose. `vesper-docker-ro` parses each request with Go's `net/http`
   server (headers at most 16 KiB, 10 s to send them) and passes only the requests on its list: lists, inspects and
   events of containers, networks and volumes, the image list, `/version`, `/info`, `/_ping`. It builds the request to
   dockerd itself, from a path it has checked byte for byte and the query, so no header, body or second request of
   the client's reaches dockerd. Every other request gets `403` from the view.
-- **It runs with dockerd's group and nothing else.** A user of its own (10040, so no other service of the System VM
+- It runs with dockerd's group and nothing else. A user of its own (10040, so no other service of the System VM
   can trace or signal it), not dumpable, no capability, one group: the one that opens dockerd's socket, and never
   group 0. A fault in the view that let a request through would give a container Docker's API as the plugin limits
   it (the plugin still sees every request), and that API can start a container, so the list above is a boundary and
   changes to it need the owner: a longer list widens what a container can do across the boundary of ADR 0010.
-- **What a container with the bind can read.** Every container's configuration on this daemon, with environment
+- What a container with the bind can read. Every container's configuration on this daemon, with environment
   variables, labels, the Mac paths of binds and the output of health checks; the events stream, which carries the
   command line of every `docker exec`; and the daemon's configuration. It cannot read a container's logs or files,
   and cannot change anything. Do not put secrets in the environment, a health check's output or an exec command
   line of containers that share a daemon with one that has the bind.
-- **The socket is world-connectable in the System VM** (`0666`), because a container's root is a remapped uid there.
+- The socket is world-connectable in the System VM (`0666`), because a container's root is a remapped uid there.
   Nothing in the System VM is less trusted than a container, and a container reaches the socket only through the
   bind, which the plugin allows by the two exact paths of dockerd's socket.
-- **A `vesper` microVM gets one more host listener**, only when its container has the bind: the Unix socket
+- A `vesper` microVM gets one more host listener, only when its container has the bind: the Unix socket
   `v.sock_1040` in its jail, owned by the jail's user with mode `0600`, served by the shim, which connects each
   connection to the view and passes bytes. A guest whose container has no bind has no listener for that port, so a
   workload that opens a vsock socket itself reaches nothing, as before. At most 8 connections for a microVM and 64

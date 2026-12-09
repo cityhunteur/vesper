@@ -12,7 +12,7 @@ Date: 2026-11-14. Supersedes: none. Superseded by: none. Revised the same day af
 ## Context and problem
 
 On 2026-11-14 the owner put one more actor inside ADR 0009's threat model (D-034): a container that is given the
-System VM's root, for example `docker run --privileged --pid=host -v /:/host …`. Until then `docs/SECURITY.md`
+System VM's root, for example `docker run --privileged --pid=host -v /:/host …`. Until then `docs/security/threat-model.md`
 called that container "outside the boundary".
 
 Today dockerd in the System VM grants what the client asks for. Such a container is root on the System VM. It can
@@ -109,7 +109,7 @@ the System VM, and we will refuse every Docker API request that is not known to 
      read-write into the suite's boot.
    - The launcher prints the mode it booted with; `HEALTH` repeats it from inside as a cross-check. A test shows
      that `make systemvm-up` after a suite run is remapped.
-   - `docs/SECURITY.md` states that ADR 0009's host-root row does not hold in that boot.
+   - `docs/security/threat-model.md` states that ADR 0009's host-root row does not hold in that boot.
 
 6. **Private state is not readable by other uids.** The work inventories what Vesper writes under `/run/vesper`,
    `/var/lib/vesper` and `/var/log` (console logs, workload records, leases, launch records) and creates each as
@@ -281,7 +281,7 @@ The ExecPlan is `docs/exec-plans/completed/2026-11-14-GH194-no-container-is-syst
 4. The four callers, the unmapped boot and its disk, and the saved-config move.
 5. `make systemvm-confine-suite`: the rows of the table above, the body-size and path cases against the live
    plugin, plugin loss, and the ADR 0009 step.
-6. The legacy-store verbs; rerun every Docker suite; record deviations; update `design-v0.md`, `docs/SECURITY.md`
+6. The legacy-store verbs; rerun every Docker suite; record deviations; update `design-v0.md`, `docs/security/threat-model.md`
    and the conformance notes.
 
 GH #160 milestones 3 to 7 do not depend on this work. GH #160 closes only after GH #194.
@@ -292,6 +292,6 @@ GH #160 milestones 3 to 7 do not depend on this work. GH #160 closes only after 
 - `run/GH-194/spike2/` (script and output), `run/GH-160/spike-userns-remap/` (first spike),
   `run/GH-194/council-adr0010.md` (the review).
 - moby v28.3.3 `pkg/authorization/authz.go` (when a plugin is given the body).
-- `docs/specs/design-v0.md` (threat table), `docs/SECURITY.md`.
+- `docs/specs/design-v0.md` (threat table), `docs/security/threat-model.md`.
 - `systemvm/overlay/usr/local/bin/vesper-microvm` (`test_share_reach`), `scripts/systemvm/data-disk-suite.sh`,
   `scripts/systemvm/upstream-suite/run.sh`, `systemvm/overlay/etc/init.d/vesper-services`.

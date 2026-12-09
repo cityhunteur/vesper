@@ -6,7 +6,7 @@ page_type: explanation
 audience: contributors
 ---
 
-# Harness Engineering for Vesper
+# Harness engineering
 
 This document adapts harness-engineering practices to Vesper’s repository and runtime constraints.
 

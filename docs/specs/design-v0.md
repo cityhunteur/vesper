@@ -239,7 +239,7 @@ Backend A runs stock Firecracker on Linux, so its parity depends on the System V
   stays stale, a guest write to the old file in that time is lost, and a read-only file inside a read-write bind can
   be written through that bind for about a second, which a hostile task can use to keep the access (TD-074); what
   is bound read-only is read-only through every bind of the task, also where a read-write bind reaches it by another
-  name, a hard link or a symbolic link (D-053), with limits that `docs/SECURITY.md` states: a file in a read-only directory that has a hard link made on
+  name, a hard link or a symbolic link (D-053), with limits that `docs/security/threat-model.md` states: a file in a read-only directory that has a hard link made on
   macOS outside it; a directory that macOS puts at a read-only directory bind's path while the task runs is
   read-only to the task, with what lies in it, from about a second after it came there, but for a file that the
   task hard-linked to another name before; the task's own mount point of that bind does not follow, and shows
