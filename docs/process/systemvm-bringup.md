@@ -112,7 +112,8 @@ To add a package: run `python3 -I scripts/systemvm/resolve-apks.py` with the thr
   `make systemvm-boot-smoke`, `make systemvm-build`.
 
 Each wraps a script under `scripts/systemvm/` or `scripts/macos/`. `make` does not forward arguments, so invoke the
-script directly to override. The scripts must be run from inside the crate tree; see `scripts/systemvm/README.md`.
+script directly to override. The scripts must be run from inside the crate tree; see
+[docs/reference/scripts-and-make-targets.md](../reference/scripts-and-make-targets.md).
 
 ## Reproducibility
 
@@ -149,7 +150,7 @@ writes `run/systemvm/vmlauncher.pid` and `run/systemvm/vmlauncher.log`, and retu
 the bridge socket exists (about 3 s). The launcher serves the lock's `control` bridge at
 `run/systemvm/vsock/3.sock` (mode 0600): a client writes `CONNECT <port>\n` and is relayed to that guest vsock
 port. In the guest, OpenRC supervises `socat -t 86400 VSOCK-LISTEN:1024,fork,max-children=64 EXEC:/usr/local/bin/vesper-agent`
-(`systemvm/overlay/README.md` documents protocol version 1).
+([docs/internals/systemvm-overlay.md](../internals/systemvm-overlay.md) documents protocol version 1).
 
 `cargo run --bin systemvmctl -- control [--config build/systemvm/launch-config.json] <handshake|ping|version|
 health|echo --bytes N|keepalive --interval S --seconds S|shutdown|suite>` talks to the agent; `make

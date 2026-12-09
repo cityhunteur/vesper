@@ -35,7 +35,7 @@ No one-time setup beyond the toolchain. `cargo build` fetches dependencies from 
 ## Configuration
 
 There is no `.env` file. The binaries take flags, not environment variables; see
-[src/bin/README.md](../src/bin/README.md) for every flag and default. Environment variables that do exist:
+[docs/reference/cli.md](reference/cli.md) for every flag and default. Environment variables that do exist:
 
 | Variable | Purpose | Required | Local default |
 |---|---|---|---|
@@ -161,7 +161,7 @@ make dev-down         # stop them
 `dev-up` listens on `run/vesperd.sock` (API) and `run/docker.sock` (proxy), writes `run/*.pid` and `run/*.log`, and
 prints `vesperd listening on <socket>` into `run/vesperd.log` when up. Paths derive from the repository root, so one
 instance per git worktree is isolated automatically. `dev-up` has no idempotency guard: run `dev-down` first.
-Details: [scripts/macos/README.md](../scripts/macos/README.md).
+Details: [docs/reference/scripts-and-make-targets.md](reference/scripts-and-make-targets.md).
 
 To run `vesperd` by hand with explicit inputs:
 

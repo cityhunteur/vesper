@@ -27,7 +27,8 @@ This repository includes a baseline packaging workflow for local macOS developme
    Runs `cargo build --bin vesperd --bin vesper-proxy`, signs both (`scripts/macos/sign.sh`), starts `vesperd --backend model` (the in-memory model; the default backend needs the System VM, D-063) on `run/vesperd.sock` with the baseline lock,
    swagger and `--entitlements-file packaging/macos/vesperd.entitlements` (the surface stub matrix uses its default
    path), starts `vesper-proxy` on `run/docker.sock` with upstream `unix://run/vesperd.sock`, and writes
-   `run/{vesperd,vesper-proxy}.{pid,log}`. Details: `scripts/macos/README.md`.
+   `run/{vesperd,vesper-proxy}.{pid,log}`. Details:
+   [docs/reference/scripts-and-make-targets.md](../reference/scripts-and-make-targets.md).
 4. Stop services:
    `make dev-down`
 

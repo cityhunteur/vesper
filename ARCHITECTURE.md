@@ -106,19 +106,19 @@ the Rust binaries, then the Swift launcher, then what runs inside the System VM.
 
 | Component | Responsibility | Entry point | Owns data | Source |
 |---|---|---|---|---|
-| `vesperd` | Firecracker-compatible HTTP API: a byte relay to one jailed Firecracker in the System VM (`--backend systemvm`, the default, ADR 0007 and D-063), or the in-memory VM state machine (`--backend model`, for development and tests), to which it also stages files (`--stage`, `vesperd stage`), whose snapshot store it manages (`vesperd store list\|rm`), and to which it can give taps and NAT egress (`--tap`, `--network nat`, ADR 0008) (contracts: [src/README.md](src/README.md), [src/bin/README.md](src/bin/README.md); route families in [src/api/README.md](src/api/README.md)) | [src/bin/vesperd.rs](src/bin/vesperd.rs), [src/bin/vesperd/systemvm.rs](src/bin/vesperd/systemvm.rs), [src/bin/vesperd/stage.rs](src/bin/vesperd/stage.rs) | Model: in-memory `AppState`; may create log and metrics files and open drive, pmem, kernel and initrd paths during validation. System VM: none on macOS beyond its socket and `<socket>.lock`; the microVM lives as long as the process | [src/api.rs](src/api.rs); [src/proxy.rs](src/proxy.rs) and [src/control.rs](src/control.rs) for the relay |
+| `vesperd` | Firecracker-compatible HTTP API: a byte relay to one jailed Firecracker in the System VM (`--backend systemvm`, the default, ADR 0007 and D-063), or the in-memory VM state machine (`--backend model`, for development and tests), to which it also stages files (`--stage`, `vesperd stage`), whose snapshot store it manages (`vesperd store list\|rm`), and to which it can give taps and NAT egress (`--tap`, `--network nat`, ADR 0008) (internals: [docs/internals/control-plane.md](docs/internals/control-plane.md), [docs/internals/api-state-machine.md](docs/internals/api-state-machine.md); CLI: [docs/reference/cli.md](docs/reference/cli.md)) | [src/bin/vesperd.rs](src/bin/vesperd.rs), [src/bin/vesperd/systemvm.rs](src/bin/vesperd/systemvm.rs), [src/bin/vesperd/stage.rs](src/bin/vesperd/stage.rs) | Model: in-memory `AppState`; may create log and metrics files and open drive, pmem, kernel and initrd paths during validation. System VM: none on macOS beyond its socket and `<socket>.lock`; the microVM lives as long as the process | [src/api.rs](src/api.rs); [src/proxy.rs](src/proxy.rs) and [src/control.rs](src/control.rs) for the relay |
 | `vesper-proxy` | Forward a Unix socket to a unix, tcp or vsock upstream; with `--publish-ports`, publish containers' `-p` ports on macOS loopback through guest vsock 2400 (ADR 0005) | [src/bin/vesper-proxy.rs](src/bin/vesper-proxy.rs) | The ports status file (`--ports-status`, `run/vesper/ports.json` under `make docker-up`) | [src/proxy.rs](src/proxy.rs), [src/ports.rs](src/ports.rs) |
 | `baselinectl` | Parity metadata, surface stub matrix, behavior matrix; the upstream-suite pins and the comparison of an upstream-suite run (`upstream-pins`, `upstream-compare`) | [src/bin/baselinectl.rs](src/bin/baselinectl.rs) | The two matrix files under `docs/generated/`, `artifacts/parity-metadata.json`, the `upstream-compare` report | [src/baseline.rs](src/baseline.rs) (+ `baseline/upstream`), [src/spec.rs](src/spec.rs), [src/api_matrix.rs](src/api_matrix.rs), [src/api_behavior_matrix.rs](src/api_behavior_matrix.rs) |
 | `compatexctl` | Compat exception registry validation | [src/bin/compatexctl.rs](src/bin/compatexctl.rs) | None | [src/compat.rs](src/compat.rs) |
 | `contractgen` | Golden route contract generate/check | [src/bin/contractgen.rs](src/bin/contractgen.rs) | `testdata/contracts/firecracker-routes.golden.json` | [src/spec.rs](src/spec.rs) |
 | `systemvmctl` | System VM image and package lock verification, manifest, launch config, boot smoke (repeated launcher runs with timing), backend selection (`backend-select`), and `control`: the client of the guest agent and the runner of every suite that needs the System VM | [src/bin/systemvmctl.rs](src/bin/systemvmctl.rs), [src/bin/systemvmctl/replay.rs](src/bin/systemvmctl/replay.rs) | `build/systemvm/*.json`, `run/systemvm/*`, `docs/generated/backend-a-behavior-replay.json` (`control replay-suite --publish`) | [src/systemvm.rs](src/systemvm.rs), [src/control.rs](src/control.rs), [src/platform.rs](src/platform.rs), [src/api_replay.rs](src/api_replay.rs) |
 | `vesper-vmlauncher` | Boot one launch config on Virtualization.framework (NAT, virtio console, virtio socket, an entropy device, virtio block devices including the persistent data disk, the virtio-fs shares), run the config's console probe, serve the vsock bridge socket, watch the shares with FSEvents and send their events to guest vsock 2401, report ready, probe, running and stop status (contract: [launcher/README.md](launcher/README.md); decision: [ADR 0001](docs/design-docs/adr/0001-systemvm-launcher-swift-helper.md)) | [launcher/Sources/vesper-vmlauncher/](launcher/Sources/vesper-vmlauncher/main.swift) (`main.swift`, `ShareWatcher.swift`) | `run/systemvm/console.log`, the bridge socket `run/systemvm/vsock/3.sock`; the guest writes the data disk image (default `run/systemvm/data.img`) | Swift, not part of the crate |
-| Guest agent and tools | `vesper-agent` answers the control channel on vsock 1024; `vesper-microvm` (shim microVMs, the share network, the share server's launch) and `vesper-vesperd` (`vesperd`'s microVMs) run the jailer; `vesper-data`, `vesper-share`, `vesper-containers`, `vesper-rootfs`, `vesper-workload`, `vesper-ctr`, `vesper-fcparity`, `vesper-memadmit` and the relays do the rest (contract: [systemvm/overlay/README.md](systemvm/overlay/README.md); ADR 0002, ADR 0003) | [systemvm/overlay/usr/local/bin/](systemvm/overlay/README.md), services in `systemvm/overlay/etc/init.d/` | State on the data disk under `/var/lib/vesper`; run state under `/run/vesper` | POSIX shell, in the guest overlay |
+| Guest agent and tools | `vesper-agent` answers the control channel on vsock 1024; `vesper-microvm` (shim microVMs, the share network, the share server's launch) and `vesper-vesperd` (`vesperd`'s microVMs) run the jailer; `vesper-data`, `vesper-share`, `vesper-containers`, `vesper-rootfs`, `vesper-workload`, `vesper-ctr`, `vesper-fcparity`, `vesper-memadmit` and the relays do the rest (internals: [docs/internals/systemvm-overlay.md](docs/internals/systemvm-overlay.md); ADR 0002, ADR 0003) | `systemvm/overlay/usr/local/bin/` ([docs/internals/systemvm-overlay.md](docs/internals/systemvm-overlay.md)), services in `systemvm/overlay/etc/init.d/` | State on the data disk under `/var/lib/vesper`; run state under `/run/vesper` | POSIX shell, in the guest overlay |
 | `containerd-shim-vesper-v2` | The containerd runtime v2 shim: one jailed microVM for each task of the runtime `io.containerd.vesper.v2`; exec, terminals and stdin through `vesper-console` in the guest (ADR 0004, ADR 0006; contract: [shim/README.md](shim/README.md)) | `shim/cmd/containerd-shim-vesper-v2`, `shim/cmd/vesper-console` | `vesper-task.json` and `vesper-rootfs.json` in each bundle; the rootfs cache | Go: `shim/internal/{manager,task,bundle,backend,shares}` |
 | `vesper-unfs` | The share server of one microVM: opens the task's bind sources beneath the shares, runs the patched `unfsd` in a sandbox, keeps read-only binds read-only, attaches a file that macOS replaced, and sends host edits to the guests (`fanout`) (ADR 0009) | `shim/cmd/vesper-unfs`; `unfsd` is built from [third_party/unfs3/](third_party/unfs3/README.md) | The record of read-only objects and the server's list, under `/run/vesper/microvm/unfs` | Go: `shim/internal/{unfs,nfsprobe,shares}` |
 | `vesper-authz`, `vesper-runc` | `vesper-authz` is dockerd's authorisation plugin: an allow-list of Docker API routes and rules for container and volume create; with dockerd's user-namespace remap it keeps every container from being root on the System VM (ADR 0010). `vesper-runc` is dockerd's default runtime: it runs runc, and after a create it makes the System VM read each bind source's owner as the container's user sees it (TD-062) | `shim/cmd/vesper-authz`, `shim/cmd/vesper-runc` | `vesper-runc`: one line in `/run/vesper/runc-refresh` | Go: `shim/internal/{authz,runcwrap}` |
 
-The six Rust binaries are discovered by Cargo from `src/bin/*.rs`; see [src/bin/README.md](src/bin/README.md). The
+The Rust binaries are discovered by Cargo from `src/bin/*.rs`; see [docs/reference/cli.md](docs/reference/cli.md). The
 launcher is a separate Swift package built by `make vmlauncher-build`. The five Go binaries are one module in `shim/`,
 built static for Linux arm64 by `make shim-build`; `make systemvm-overlay` puts them, `unfsd` and the guest tools in
 the System VM's initramfs.
@@ -185,11 +185,11 @@ runtime or control-plane modules.
 
 **Verified.**
 
-- `src/`: the `vesper` library crate. Public modules and their contracts are listed in [src/README.md](src/README.md).
+- `src/`: the `vesper` library crate. Public modules and their contracts are listed in [docs/internals/control-plane.md](docs/internals/control-plane.md).
   `src/api.rs` holds `AppState`, the dispatch table and the handlers of the families not moved yet (drives, network
   interfaces, memory hotplug, snapshots, the serial, entropy and vsock devices); `src/api/` holds the extracted
-  route families and the error surface ([src/api/README.md](src/api/README.md)).
-- `src/bin/`: the six binaries ([src/bin/README.md](src/bin/README.md)).
+  route families and the error surface ([docs/internals/api-state-machine.md](docs/internals/api-state-machine.md)).
+- `src/bin/`: the Rust binaries ([docs/reference/cli.md](docs/reference/cli.md)).
 - `tests/`: integration suites: `api_contract.rs`, `contract_golden.rs`, `api_replay.rs` (the behaviour replay on
   the model backend), `upstream_compare.rs` (starts `baselinectl`), `vesperd_socket.rs` and `vesperd_systemvm.rs`
   (start the `vesperd` binary), and `bounds_helpers.rs`, `sharenet_helpers.rs` and `vsock_peer.rs`, which run guest
@@ -245,7 +245,7 @@ runtime or control-plane modules.
 - `third_party/unfs3/`: the patches, the build script and the shipped `unfsd` binary of the share server, with the
   digests of its sources ([third_party/unfs3/README.md](third_party/unfs3/README.md)).
 - `systemvm/archives.yaml`: digest-pinned binary archives (Firecracker and jailer) appended to the packages lock.
-- `systemvm/overlay/`: Alpine overlay applied to the guest at boot ([systemvm/overlay/README.md](systemvm/overlay/README.md),
+- `systemvm/overlay/`: Alpine overlay applied to the guest at boot ([docs/internals/systemvm-overlay.md](docs/internals/systemvm-overlay.md),
   [ADR 0002](docs/design-docs/adr/0002-systemvm-overlay-via-initramfs.md)); `docs/specs/systemvm-packages.lock.yaml`
   pins the packages it installs; it carries the supervised guest agent (`vesper-agent`, [ADR 0003](docs/design-docs/adr/0003-systemvm-control-channel.md)),
   the guest tools and services of the [Components](#components) table, and, put there by the build, the five Go
@@ -360,7 +360,7 @@ own, and `--network nat` gives them egress to public IPv4 and DNS and to nothing
 
 ### A containerd task as a microVM
 
-**Verified** against [shim/README.md](shim/README.md) and [systemvm/overlay/README.md](systemvm/overlay/README.md),
+**Verified** against [docs/internals/shim-and-guest.md](docs/internals/shim-and-guest.md) and [docs/internals/systemvm-overlay.md](docs/internals/systemvm-overlay.md),
 and by the suites named in each step's line.
 
 ```mermaid
@@ -438,7 +438,7 @@ artefacts in step with the pinned baseline ([docs/process/baseline-governance.md
 its upstream set to `vesperd`'s socket, so `run/docker.sock` is a second path to the API. The dev loop always passes
 `--entitlements-file packaging/macos/vesperd.entitlements`, so the plist must exist, and signs both binaries.
 `vesper-proxy` makes its listener owner-only by default (`--listen-mode`), stops on Ctrl-C or SIGTERM, and has no
-entitlement check (TD-017; [scripts/macos/README.md](scripts/macos/README.md)). Entitlement
+entitlement check (TD-017; [docs/reference/scripts-and-make-targets.md](docs/reference/scripts-and-make-targets.md)). Entitlement
 plists live in `packaging/macos/`. No installer, launchd or packaging manifests exist. The System VM path is
 `make systemvm-fetch` (pinned Alpine ISO, verified), `make systemvm-launch-config`, `make vmlauncher-build`
 (ad-hoc signed Swift helper; `make systemvm-prepare` runs all of these plus `make systemvm-overlay`, which packs
@@ -533,9 +533,9 @@ or parity documents.
 - The proxy relay has no size or idle limits (TD-021); it drops per-client errors silently (TD-007); it has no
   entitlement check (TD-017). Published ports (TCP and UDP) serve loopback peers only; a port below 1024 listens on all addresses, because macOS
   refuses it on a loopback address without privilege, and closes every other peer (D-126). Details in
-  [src/README.md](src/README.md) and [src/bin/README.md](src/bin/README.md).
+  [docs/internals/control-plane.md](docs/internals/control-plane.md) and [docs/reference/cli.md](docs/reference/cli.md).
 - `make dev-up` has no idempotency guard and does not wait for `vesperd`'s socket before starting the proxy
-  ([scripts/macos/README.md](scripts/macos/README.md)).
+  ([docs/reference/scripts-and-make-targets.md](docs/reference/scripts-and-make-targets.md)).
 - `vesper-vmlauncher` is ad-hoc signed (runs only on the building machine); the guest probe is console-scripted
   (password-less root login on the live ISO). The control channel is a shell line protocol over `socat`, not a
   typed RPC (TD-026), and its bridge socket is host-visible and owner-only, and connects only to the guest vsock ports in `bridge_allowed_ports` (TD-027, resolved).

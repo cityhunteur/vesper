@@ -1,7 +1,8 @@
 # Maintain `harness/architecture-viz.html` against the repository
 
-Run this after a change to `ARCHITECTURE.md`, a directory contract (`src/README.md`, `src/bin/README.md`,
-`launcher/README.md`, `shim/README.md`, `systemvm/overlay/README.md`), `scripts/harness/check_structure.py` or the
+Run this after a change to `ARCHITECTURE.md`, an internals doc (`docs/internals/control-plane.md`,
+`docs/internals/api-state-machine.md`, `docs/internals/launcher-and-bridge.md`, `docs/internals/shim-and-guest.md`,
+`docs/internals/systemvm-overlay.md`), `docs/reference/cli.md`, `scripts/harness/check_structure.py` or the
 route and matrix definitions, or as part of a doc-gardening pass ([doc-gardening.md](doc-gardening.md)).
 
 Update this offline architecture explanation after changes to source contracts,
@@ -28,10 +29,10 @@ Read these before you change a claim. `git log --since=<data-source-date> -- <pa
 | Claim in the page | Source |
 | --- | --- |
 | Components, edges, invariants, known limits | `ARCHITECTURE.md`, then the code it names. Where the two disagree, the code is right; record the difference in `docs/exec-plans/tech-debt-tracker.md` |
-| Rust binaries and modules | `src/README.md`, `src/bin/README.md`, `src/api/README.md` |
-| Launcher and bridge | `launcher/README.md`, `src/systemvm/bridge.rs` (`bridge_allowed_ports`) |
-| System VM services, agent, jailer, data disk, shares | `systemvm/overlay/README.md` |
-| Shim, share server, authorisation plugin | `shim/README.md`, `docs/SECURITY.md` |
+| Rust binaries and modules | `docs/internals/control-plane.md`, `docs/internals/api-state-machine.md`, `docs/reference/cli.md` |
+| Launcher and bridge | `docs/internals/launcher-and-bridge.md`, `src/systemvm/bridge.rs` (`bridge_allowed_ports`) |
+| System VM services, agent, jailer, data disk, shares | `docs/internals/systemvm-overlay.md` |
+| Shim, share server, authorisation plugin | `docs/internals/shim-and-guest.md`, `docs/SECURITY.md` |
 | Egress policy | `docs/design-docs/adr/0008-vesperd-microvm-egress.md` |
 | Status of each component | `docs/exec-plans/tech-debt-tracker.md` and the suite named in the component's text |
 | Layer view (`LAYER_DEPS.allowed`) | `RULES` in `scripts/harness/check_structure.py` and the layer table in `ARCHITECTURE.md` |

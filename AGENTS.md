@@ -14,8 +14,8 @@ and `systemvmctl` keep governance honest. Backend A runs Firecracker microVMs in
 | Path | Contents |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Layers, dependency rules, main flows, invariants and how each is enforced |
-| [src/](src/README.md) | Library crate: `api`, `api_matrix`, `baseline`, `compat`, `platform`, `proxy`, `spec`, `systemvm` |
-| [src/bin/](src/bin/README.md) | The six Rust binaries; [launcher/](launcher/README.md) holds `vesper-vmlauncher`, the Swift System VM launcher |
+| [src/](src/README.md) | Rust crate (`vesper`) and seven binaries ([CLI reference](docs/reference/cli.md)) |
+| [systemvm/](systemvm/README.md) | Alpine System VM overlay and guest tools; [launcher/](launcher/README.md) holds `vesper-vmlauncher` |
 | [shim/](shim/README.md) | `containerd-shim-vesper-v2`, the Go containerd runtime v2 shim that runs tasks as jailed microVMs in the System VM |
 | [tests/](docs/TESTING.md) | Contract and golden integration suites |
 | [scripts/](scripts/README.md) | CI, macOS dev loop, System VM wrappers, harness sensors |
@@ -29,7 +29,7 @@ and `systemvmctl` keep governance honest. Backend A runs Firecracker microVMs in
 
 | When you are… | Read |
 |---|---|
-| Orienting in the codebase | [ARCHITECTURE.md](ARCHITECTURE.md), the EGM contract README in each `src/` and `scripts/` directory |
+| Orienting in the codebase | [ARCHITECTURE.md](ARCHITECTURE.md), [docs/internals/](docs/internals/index.md), subsystem `README.md` pointers |
 | Changing API or parity behaviour | [design-v0.md](docs/specs/design-v0.md), [parity matrix](docs/specs/firecracker-feature-parity.md), [product specs](docs/product-specs/index.md) |
 | Touching baseline, compat or generated matrices | [baseline governance](docs/process/baseline-governance.md), [compat exceptions](docs/process/compat-exceptions.md) |
 | Touching the proxy or System VM | [systemvm-bringup.md](docs/process/systemvm-bringup.md), [ADR 0001](docs/design-docs/adr/0001-systemvm-launcher-swift-helper.md), [RELIABILITY.md](docs/RELIABILITY.md), [SECURITY.md](docs/SECURITY.md) |
