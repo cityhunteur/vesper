@@ -278,8 +278,11 @@ async fn handle_client(
     if config.bounds.plain() {
         return relay(client, upstream).await;
     }
-    relay::bounded(client, upstream, &config.bounds).await;
-    Ok(())
+    match relay::bounded(client, upstream, &config.bounds).await {
+        relay::RelayEnd::Closed => Ok(()),
+        relay::RelayEnd::Idle => Err("relay idle timeout reached (CE-0007)".to_string()),
+        relay::RelayEnd::Ceiling => Err("relay request ceiling reached (CE-0007)".to_string()),
+    }
 }
 
 /// Checks the socket's directory, takes `<socket>.lock` and removes a stale socket (TD-050, ADR 0007 §2). Refuses
@@ -730,5 +733,27 @@ mod tests {
                 .all(|e| e.contains("another vesperd holds"))
         );
         assert!(!path.exists(), "the winner removed the stale socket");
+    }
+
+    #[tokio::test]
+    async fn handle_client_surfaces_bounded_idle_timeout_reason() {
+        let dir = tempdir().unwrap();
+        let up_path = dir.path().join("up.sock");
+        let up_listener = UnixListener::bind(&up_path).unwrap();
+        let _up = tokio::spawn(async move {
+            let (_s, _) = up_listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let (client_end, _peer) = UnixStream::pair().unwrap();
+        let target = parse_target(&format!("unix://{}", up_path.display())).unwrap();
+        let mut cfg = ServerConfig {
+            upstream_raw: format!("unix://{}", up_path.display()),
+            ..ServerConfig::default()
+        };
+        cfg.bounds.idle_timeout = Some(Duration::from_millis(40));
+        let err = handle_client(client_end, &target, &cfg)
+            .await
+            .expect_err("idle timeout must return an error reason (REL-14)");
+        assert!(err.contains("idle timeout"), "{err}");
     }
 }

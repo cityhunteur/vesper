@@ -289,6 +289,13 @@ fn cmd_start(
     if !shares.is_empty() {
         envs.push(("VESPER_SHARES", shares.join(",")));
     }
+    let resolved_launcher = find_vmlauncher(root);
+    if resolved_launcher.is_file() {
+        envs.push((
+            "VESPER_VMLAUNCHER",
+            resolved_launcher.to_string_lossy().into_owned(),
+        ));
+    }
 
     if let Err(e) = run_script(root, "scripts/systemvm/generate-launch-config.sh", &envs) {
         eprintln!("vesper start: {e}");
@@ -561,6 +568,27 @@ fn check_command(bin: &str, args: &[&str]) -> Result<String, String> {
         .to_string())
 }
 
+fn find_vmlauncher(root: &Path) -> PathBuf {
+    if let Ok(explicit) = env::var("VESPER_VMLAUNCHER")
+        && !explicit.trim().is_empty()
+    {
+        return PathBuf::from(explicit);
+    }
+    let repo_launcher = root.join("build/vmlauncher/vesper-vmlauncher");
+    if repo_launcher.is_file() {
+        return repo_launcher;
+    }
+    if let Ok(exe) = env::current_exe()
+        && let Some(prefix) = exe.parent().and_then(|p| p.parent())
+    {
+        let libexec = prefix.join("libexec/vesper-vmlauncher");
+        if libexec.is_file() {
+            return libexec;
+        }
+    }
+    repo_launcher
+}
+
 fn cmd_doctor(root: &Path, json: bool) -> i32 {
     let mut checks: Vec<DoctorCheck> = Vec::new();
 
@@ -578,7 +606,7 @@ fn cmd_doctor(root: &Path, json: bool) -> i32 {
     });
 
     // 2. Launcher binary and nested virtualization capability
-    let launcher = root.join("build/vmlauncher/vesper-vmlauncher");
+    let launcher = find_vmlauncher(root);
     if launcher.is_file() {
         match Command::new(&launcher)
             .arg("--host-capabilities")
