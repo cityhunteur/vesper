@@ -429,13 +429,26 @@ func (s *sessionServer) handleRun(conn *os.File, br *bufio.Reader, op string, po
 		writeFail(conn, "start", err.Error())
 		return
 	}
+	var volFDs []volumeSyncFD
 	if op == "RUN" {
 		if stage, err := prepareRun(dir); err != nil {
 			_ = os.WriteFile(filepath.Join(dir, "status"), []byte("137\n"), 0o644)
 			writeFail(conn, stage, err.Error())
 			return
 		}
+		var err error
+		if volFDs, err = openVolumeSyncFDs(dir); err != nil {
+			_ = os.WriteFile(filepath.Join(dir, "status"), []byte("137\n"), 0o644)
+			writeFail(conn, "volumes", err.Error())
+			return
+		}
 	}
+	volFDsOwned := true
+	defer func() {
+		if volFDsOwned {
+			closeVolumeSyncFDs(volFDs)
+		}
+	}()
 
 	// Open all 3 AF_VSOCK stdio listeners (non-blocking for poll+accept, SEC-08) BEFORE
 	// reporting READY so host dials succeed on the very first attempt with zero retries.
@@ -574,6 +587,7 @@ func (s *sessionServer) handleRun(conn *os.File, br *bufio.Reader, op string, po
 	outW.Close()
 	errW.Close()
 
+	volFDsOwned = false
 	type waitRes struct {
 		rc      int
 		syncErr error
@@ -597,8 +611,8 @@ func (s *sessionServer) handleRun(conn *os.File, br *bufio.Reader, op string, po
 				rc = 1
 			}
 		}
-		// Flush rootfs writes to the persistent container drive before reporting exit (ADR 0011 §5, COR-04).
-		serr := syncGuestFS(dir)
+		// Flush rootfs and named-volume writes before reporting exit (ADR 0011 §5, COR-04, REL-03).
+		serr := syncGuestFS(dir, volFDs)
 		if serr != nil {
 			s.logTTY("VESPER-SYNC-ERROR p%d %v", port, serr)
 		}
@@ -773,20 +787,28 @@ func acceptHostVsock(lfd int, stopCh <-chan struct{}, timeout time.Duration) (*o
 	}
 }
 
-func syncGuestFS(dir string) error {
+func syncGuestFS(dir string, volFDs []volumeSyncFD) error {
 	// Always syncfs(/newroot) first so any ext4 writeback error on the persistent root drive
-	// is surfaced explicitly (COR-04). Also run sync() when volumes or shares are mounted.
+	// is surfaced explicitly (COR-04). Also fsync every read-write named-volume block device opened
+	// before runc started so volume writeback errors surface in the exit status (REL-03).
+	var firstErr error
 	fd, err := unix.Open("/newroot", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		unix.Sync()
-		return err
+		firstErr = err
+	} else {
+		if serr := unix.Syncfs(fd); serr != nil {
+			firstErr = serr
+		}
+		_ = unix.Close(fd)
 	}
-	serr := unix.Syncfs(fd)
-	_ = unix.Close(fd)
-	if fileExists(filepath.Join(dir, "shares.mounted")) || fileExists("/dev/vdb") {
+	if verr := syncVolumeFDs(volFDs); verr != nil && firstErr == nil {
+		firstErr = verr
+	}
+	if fileExists(filepath.Join(dir, "shares.mounted")) {
 		unix.Sync()
 	}
-	return serr
+	return firstErr
 }
 
 func readOOMKillCount() int {

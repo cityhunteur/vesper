@@ -86,28 +86,40 @@ func TestSweep(t *testing.T) {
 	old := filepath.Join(ImageDir, "keep@0-0-0.ext4") // an earlier generation of a volume that exists
 	busy := filepath.Join(ImageDir, "busy@0-0-0.ext4")
 	other := filepath.Join(ImageDir, ".admit")
-	for _, p := range []string{keep, gone, old, busy, other} {
+	for _, p := range []string{keep, gone, busy, other} {
 		if err := os.WriteFile(p, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(old, []byte("authoritative-data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Link(busy, filepath.Join(t.TempDir(), "jail-link")); err != nil {
 		t.Skip("no hard links here")
 	}
-	if n := Sweep(); n != 2 {
-		t.Errorf("Sweep removed %d, want 2", n)
+	removed, preserved := Sweep()
+	if removed != 1 {
+		t.Errorf("Sweep removed %d, want 1 (only gone)", removed)
+	}
+	wantPreserved := filepath.Join(PreservedDir(), "keep@0-0-0.ext4")
+	if len(preserved) != 1 || preserved[0] != wantPreserved {
+		t.Fatalf("Sweep preserved = %v, want [%s]", preserved, wantPreserved)
+	}
+	gotData, err := os.ReadFile(wantPreserved)
+	if err != nil || string(gotData) != "authoritative-data" {
+		t.Errorf("preserved image data = %q, err=%v", gotData, err)
 	}
 	for p, want := range map[string]bool{keep: true, gone: false, old: false, busy: true, other: true} {
 		if _, err := os.Lstat(p); (err == nil) != want {
 			t.Errorf("%s: present=%v, want %v", filepath.Base(p), err == nil, want)
 		}
 	}
-	// No readable volume directory: nothing goes.
+	// No readable volume directory: nothing goes or moves.
 	if err := os.WriteFile(gone, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	Roots = func() []string { return []string{filepath.Join(root, "missing")} }
-	if n := Sweep(); n != 0 {
-		t.Errorf("Sweep removed %d with no readable volume directory", n)
+	if n, p := Sweep(); n != 0 || len(p) != 0 {
+		t.Errorf("Sweep removed=%d preserved=%v with no readable volume directory", n, p)
 	}
 }
