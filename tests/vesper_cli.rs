@@ -80,3 +80,40 @@ fn packaging_templates_exist_and_stay_minimal() {
     assert!(formula.contains("vesper-vmlauncher"));
     assert!(formula.contains("bin.install \"target/release/vesper\""));
 }
+
+#[cfg(unix)]
+#[test]
+fn vesper_doctor_honours_vesper_vmlauncher_override() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fake_launcher = dir.path().join("fake-vmlauncher");
+    fs::write(
+        &fake_launcher,
+        "#!/bin/sh\necho '{\"nested_virtualization_supported\":true,\"chip\":\"Apple M4\",\"macos\":\"15.5\"}'\n",
+    )
+    .expect("write fake launcher");
+    fs::set_permissions(&fake_launcher, fs::Permissions::from_mode(0o755))
+        .expect("chmod fake launcher");
+
+    let out = Command::new(vesper_bin())
+        .args(["doctor", "--root", dir.path().to_str().unwrap(), "--json"])
+        .env("VESPER_VMLAUNCHER", &fake_launcher)
+        .output()
+        .expect("run vesper doctor --json");
+    let v: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("doctor --json must emit valid JSON");
+    let checks = v["checks"].as_array().expect("checks array");
+    let virt = checks
+        .iter()
+        .find(|c| c["name"] == "launcher_nested_virt")
+        .expect("launcher_nested_virt check present");
+    assert_eq!(virt["ok"], true, "override launcher should pass: {virt}");
+    assert!(
+        virt["detail"]
+            .as_str()
+            .unwrap_or("")
+            .contains("fake-vmlauncher"),
+        "expected override path in detail: {virt}"
+    );
+}

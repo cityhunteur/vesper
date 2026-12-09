@@ -6,7 +6,10 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-LAUNCHER="${ROOT_DIR}/build/vmlauncher/vesper-vmlauncher"
+LAUNCHER="${VESPER_VMLAUNCHER:-${ROOT_DIR}/build/vmlauncher/vesper-vmlauncher}"
+if [ ! -x "${LAUNCHER}" ] && [ -x "${ROOT_DIR}/../libexec/vesper-vmlauncher" ]; then
+  LAUNCHER="${ROOT_DIR}/../libexec/vesper-vmlauncher"
+fi
 LAUNCH_CONFIG="${ROOT_DIR}/build/systemvm/launch-config.json"
 RUN_DIR="${ROOT_DIR}/run/systemvm"
 PID_FILE="${RUN_DIR}/vmlauncher.pid"
