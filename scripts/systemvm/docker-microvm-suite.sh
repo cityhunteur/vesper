@@ -458,6 +458,15 @@ LIM='echo "files=$(ulimit -n) processes=$(ulimit -u)"'
 lv="$(docker run --rm --runtime vesper "${IMAGE}" sh -c "${LIM}" 2>&1 </dev/null | tr -d '\r' | tail -1)"; lr="$(docker run --rm --runtime vesper-runc "${IMAGE}" sh -c "${LIM}" 2>&1 </dev/null | tr -d '\r' | tail -1)"
 if [ "${lv}" = "files=1048576 processes=unlimited" ] && [ "${lv}" = "${lr}" ]; then record process_limits_match_runc true "${lv}"; else record process_limits_match_runc false "vesper: ${lv}; vesper-runc: ${lr}"; fi
 
+# --- 18. Requested capabilities, no-new-privileges, non-root ambient, and seccomp are honoured (SEC-01, CE-0004) ---
+sec_cap="$(docker run --rm --runtime vesper --cap-drop ALL --security-opt no-new-privileges "${IMAGE}" sh -c 'awk "/^NoNewPrivs:/{n=\$2} /^CapEff:/{e=\$2} /^Seccomp:/{s=\$2} END{printf \"nnp=%s capeff=%s seccomp=%s\", n, e, s}" /proc/self/status' 2>&1 </dev/null | tr -d '\r' | tail -1)"
+sec_nr="$(docker run --rm --runtime vesper --user 1000:1000 "${IMAGE}" sh -c 'awk "/^CapEff:/{e=\$2} /^CapAmb:/{a=\$2} END{printf \"capeff=%s capamb=%s\", e, a}" /proc/self/status' 2>&1 </dev/null | tr -d '\r' | tail -1)"
+case "${sec_cap}|${sec_nr}" in
+  "nnp=1 capeff=0000000000000000 seccomp=2|capeff=0000000000000000 capamb=0000000000000000")
+    record security_posture_is_honoured true "cap-drop/nnp/seccomp: ${sec_cap}; user 1000: ${sec_nr}" ;;
+  *) record security_posture_is_honoured false "cap-drop/nnp/seccomp: ${sec_cap}; user 1000: ${sec_nr}" ;;
+esac
+
 # --- 9. Nothing is left, and the sweep removes the drives ---------------------------------------------------------
 pid_vm_p="$(docker inspect -f '{{.Id}}' vm-p 2>/dev/null)"
 docker rm -f vm-a vm-p peer-a >/dev/null 2>&1; sleep 2

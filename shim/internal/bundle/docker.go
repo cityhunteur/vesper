@@ -310,6 +310,7 @@ func GuestDockerConfig(spec *specs.Spec, files map[string][]byte, resources *spe
 	var netSysctls map[string]string
 	if spec.Linux != nil {
 		linux.MaskedPaths, linux.ReadonlyPaths = spec.Linux.MaskedPaths, spec.Linux.ReadonlyPaths
+		linux.Seccomp = spec.Linux.Seccomp
 		for k, v := range spec.Linux.Sysctl {
 			if strings.HasPrefix(k, "net.") {
 				if netSysctls == nil {

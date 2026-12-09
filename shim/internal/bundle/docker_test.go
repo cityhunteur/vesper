@@ -89,6 +89,9 @@ func TestCheckDockerRefusals(t *testing.T) {
 
 func TestGuestDockerConfig(t *testing.T) {
 	s := dockerSpec()
+	s.Process.NoNewPrivileges = true
+	s.Process.Capabilities = &specs.LinuxCapabilities{Bounding: []string{"CAP_NET_BIND_SERVICE"}, Effective: []string{"CAP_NET_BIND_SERVICE"}}
+	s.Linux.Seccomp = &specs.LinuxSeccomp{DefaultAction: specs.ActErrno}
 	s.Mounts = append(s.Mounts, specs.Mount{Destination: "/sbin/docker-init", Type: "bind", Source: "/usr/bin/docker-init"},
 		specs.Mount{Destination: "/data", Type: "bind", Source: "/var/lib/docker/100000.100000/volumes/abc/_data"})
 	raw, err := GuestDockerConfig(s, map[string][]byte{"hosts": []byte("127.0.0.1 localhost\n")}, nil, "/run/sessions/p1028", map[string]string{"io.vesper.shares": "[]"})
@@ -98,6 +101,12 @@ func TestGuestDockerConfig(t *testing.T) {
 	var g specs.Spec
 	if err := json.Unmarshal(raw, &g); err != nil {
 		t.Fatal(err)
+	}
+	if !g.Process.NoNewPrivileges || len(g.Process.Capabilities.Effective) != 1 || g.Process.Capabilities.Effective[0] != "CAP_NET_BIND_SERVICE" {
+		t.Errorf("guest docker process security posture not preserved: %+v", g.Process)
+	}
+	if g.Linux.Seccomp == nil || g.Linux.Seccomp.DefaultAction != specs.ActErrno {
+		t.Errorf("guest docker seccomp profile not preserved: %+v", g.Linux.Seccomp)
 	}
 	if g.Annotations["io.vesper.shares"] != "[]" {
 		t.Errorf("the share list annotation is missing: %v", g.Annotations)
