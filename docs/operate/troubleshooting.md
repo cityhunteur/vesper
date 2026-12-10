@@ -38,6 +38,22 @@ Symptom-to-remediation tables for common Vesper runtime, Docker microVM, and Sys
 | Bind mount is empty | `systemvmctl control share list` | The host path is not in `VESPER_SHARES`; only configured shares map host paths. |
 | Whole System VM gone | `run/systemvm/vmlauncher.log`, `console.log` | `make systemvm-down && make systemvm-up`; everything in the guest is tmpfs and is rebuilt from the pinned image. |
 
+## Exporting data from a `vesper` named volume
+
+Because a `vesper` named volume is stored in a dedicated ext4 image attached to one microVM at a time (`TD-108`), `docker cp` and `--runtime vesper-runc` cannot read it directly. To copy its contents out to macOS (or migrate into a fresh `vesper-runc` volume), stop any container using the volume and stream a `tar` archive from a short-lived read-only `vesper` container:
+
+```sh
+mkdir -p ./volume-backup
+docker run --rm --runtime vesper -v my-volume:/src:ro alpine:3.22 tar -cf - -C /src . | tar -xf - -C ./volume-backup
+```
+
+To copy directly into a new volume `my-volume-runc` for `--runtime vesper-runc`:
+
+```sh
+docker volume create my-volume-runc
+docker run --rm --runtime vesper -v my-volume:/src:ro alpine:3.22 tar -cf - -C /src . | docker run --rm -i --runtime vesper-runc -v my-volume-runc:/dst alpine:3.22 tar -xf - -C /dst
+```
+
 ## Agent diagnosis loop
 
 1. Start an isolated instance. `make dev-up` in the worktree; sockets, pids and logs land under that worktree's

@@ -3,8 +3,12 @@
 package backend
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAdmitDriveCheckThinSharedGrowthPool(t *testing.T) {
@@ -51,5 +55,37 @@ func TestAdmitDriveCheckThinSharedGrowthPool(t *testing.T) {
 	}
 	if err := admitDriveCheck(100*gib, 1<<55, 0, 0, 0); err == nil {
 		t.Fatal("expected refusal on overflowing needKiB")
+	}
+}
+
+func TestHostFreeBytesClampsAdmission(t *testing.T) {
+	now := time.Unix(1_700_000_200, 0)
+	p := filepath.Join(t.TempDir(), "hostfree")
+
+	// Fresh report within 120 s is accepted.
+	if err := os.WriteFile(p, []byte(fmt.Sprintf("%d %d\n", 1<<30, now.Unix()-30)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, ok := hostFreeBytes(p, now); !ok || b != 1<<30 {
+		t.Fatalf("fresh hostfree: got (%d, %v), want (%d, true)", b, ok, 1<<30)
+	}
+
+	// Stale report older than 120 s is ignored.
+	if err := os.WriteFile(p, []byte(fmt.Sprintf("%d %d\n", 1<<20, now.Unix()-121)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := hostFreeBytes(p, now); ok {
+		t.Fatal("stale hostfree (>120s) should be ignored")
+	}
+
+	// Malformed or missing file is ignored cleanly.
+	if err := os.WriteFile(p, []byte("not-a-number\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := hostFreeBytes(p, now); ok {
+		t.Fatal("malformed hostfree should be ignored")
+	}
+	if _, ok := hostFreeBytes(p+".missing", now); ok {
+		t.Fatal("missing hostfree should be ignored")
 	}
 }

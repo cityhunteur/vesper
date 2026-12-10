@@ -491,6 +491,12 @@ func checkStart(u *url.URL, _ []byte) Decision {
 		}
 		return allow
 	}
+	// Re-check container:<target> namespace joins at start in case a container was renamed onto a vesper one (SEC-04).
+	for _, m := range []struct{ name, value string }{{"--network", c.networkMode}, {"--pid", c.pidMode}, {"--ipc", c.ipcMode}} {
+		if why := joinsVesper(m.name, m.value); why != "" {
+			return denyVesper("container %s is not started: %s", c.name, why)
+		}
+	}
 	if c.runtime == VesperRuntime {
 		// Judged again: a container of another runtime may have started on the volume since this one was created.
 		for _, n := range c.volumes {

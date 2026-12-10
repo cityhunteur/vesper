@@ -187,4 +187,15 @@ func TestRefusesDockerInternalVolumeBindsAndExistingDriveCP(t *testing.T) {
 	if d := decide("PUT", "/containers/stuck-vesper/archive?path=/tmp", ""); d.Allow || !strings.Contains(d.Reason, "root drive already exists") {
 		t.Errorf("docker cp with existing drive: allow=%v reason=%q", d.Allow, d.Reason)
 	}
+
+	// SEC-04: start re-checks container:<target> joins in case target was renamed onto a vesper container.
+	joinID := strings.Repeat("e", 64)
+	withVolume(t, joinID, "joiner-runc", "vesper-runc", "", false)
+	if err := os.WriteFile(filepath.Join(StoreRoots()[0], joinID, "hostconfig.json"),
+		[]byte(`{"Runtime":"vesper-runc","NetworkMode":"container:stuck-vesper"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if d := decide("POST", "/containers/joiner-runc/start", ""); d.Allow || !strings.Contains(d.Reason, "stuck-vesper") {
+		t.Errorf("runc start joining vesper container: allow=%v reason=%q", d.Allow, d.Reason)
+	}
 }
