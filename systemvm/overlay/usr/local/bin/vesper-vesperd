@@ -17,8 +17,8 @@
 #                                             close. After READY the connection is the lease: on its end of file, or when
 #                                             Firecracker exits, the microVM is stopped and its jail, cgroup and record
 #                                             removed, then the connection is closed.
-#        vesper-vesperd connect ID            FCAPI: reply OK, then relay bytes to ID's API socket (socat, chrooted
-#                                             into the jail root); ERR <reason> and close when ID is not a ready
+#        vesper-vesperd connect ID            FCAPI: reply OK, then relay bytes to ID's API socket (vesper-stream-relay,
+#                                             chrooted into the jail root); ERR <reason> and close when ID is not a ready
 #                                             vesperd microVM.
 #        vesper-vesperd stage ID|- SRC DEST   copy SRC (share:/PATH, store:NAME or jail:/PATH in ID's jail) to DEST (a
 #                                             path in ID's jail or store:NAME) while ID runs; jail-side reads and writes
@@ -107,7 +107,6 @@ LAUNCH_WAIT_S=10                  # wait for the API socket after the jailer sta
 STOP_GRACE_S=3                    # SIGTERM to SIGKILL
 LEASE_POLL_S=1                    # lease end of file and Firecracker exit are noticed within this
 GRACE_S=60                        # a jail without a record is spared this long
-SOCAT_T=86400                     # socat -t: keep relaying after a half-close (GH #167)
 MAX_STAGES=16                     # stage= tokens per LAUNCHAPI
 MAX_TAPS=8                        # tap= tokens per LAUNCHAPI
 NETNS=$STATE/netns                # one bound network namespace per lease (tmpfs, so a reboot clears it)
@@ -972,9 +971,10 @@ connect() {
   { [ -n "$F_PID" ] && proc_alive "$F_PID" "$F_START"; } || { echo "ERR $cid not ready"; return 1; }
   [ -S "$JAILS/$cid/root/run/firecracker.socket" ] || { echo "ERR $cid has no API socket"; return 1; }
   echo OK
-  # chroot-early: socat enters the jail root before it connects, so the path is short (sun_path holds 108
-  # bytes) and a symlink planted in the jail cannot lead outside it.
-  exec socat -t "$SOCAT_T" STDIO "UNIX-CONNECT:/run/firecracker.socket,chroot-early=$JAILS/$cid/root"
+  # unix-chroot: enter the jail root before connecting so the path is short (sun_path holds 108 bytes) and a symlink
+  # planted in the jail cannot lead outside it. vesper-stream-relay drains client writes after an early server close
+  # (TD-093, TD-102, TD-103), so Firecracker's 503 connection-limit refusal always reaches the client.
+  exec /usr/bin/vesper-stream-relay unix-chroot "$JAILS/$cid/root" /run/firecracker.socket
 }
 
 # ---- inspection and tests ----------------------------------------------------------------------------------

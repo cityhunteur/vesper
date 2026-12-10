@@ -217,3 +217,37 @@ func TestAnEarlyAnswerReachesAClientThatStillSends(t *testing.T) {
 		t.Fatal("the relay did not end after the client closed")
 	}
 }
+
+// TD-102: Firecracker writes a 503 connection-limit response and closes immediately without reading the client's
+// request. Even when the client sends concurrently, every trial must deliver the full 503 rather than an empty reply.
+func TestImmediateServerCloseWith503ReachesClient(t *testing.T) {
+	const full = "HTTP/1.1 503\r\nServer: Firecracker API\r\nConnection: close\r\nContent-Length: 40\r\n\r\n{ \"error\": \"Too many open connections\" }"
+	for i := range 50 {
+		in, out, toRelay, fromRelay := client(t)
+		tg := target(t, func(c *net.UnixConn) {
+			_, _ = c.Write([]byte(full))
+			c.Close()
+		})
+		done := make(chan error, 1)
+		go func() { done <- Relay(in, out, tg, HalfCloseLimit) }()
+		_, _ = toRelay.Write([]byte("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+		if got := readAll(t, fromRelay, 3*time.Second); got != full {
+			t.Fatalf("trial %d: got %q, want %q", i, got, full)
+		}
+		_ = toRelay.Close()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("trial %d: relay did not end after client closed", i)
+		}
+	}
+}
+
+func TestChrootAndDialUnixValidatesArguments(t *testing.T) {
+	if _, err := ChrootAndDialUnix("", "/run/firecracker.socket"); err == nil {
+		t.Fatal("empty jailRoot was accepted")
+	}
+	if _, err := ChrootAndDialUnix("/tmp", "relative.sock"); err == nil {
+		t.Fatal("relative socketPath was accepted")
+	}
+}
