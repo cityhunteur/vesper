@@ -31,6 +31,8 @@ type storedContainer struct {
 	started bool
 	// volumes: the named volumes it mounts (dockerd's MountPoints), which decide who may use a volume (D-120).
 	volumes []string
+	// namespace join modes from hostconfig.json, re-checked at start in case a target was renamed (SEC-04).
+	networkMode, pidMode, ipcMode string
 }
 
 // readStore lists dockerd's containers. An unreadable store is an error: a caller that guards a boundary refuses.
@@ -72,7 +74,12 @@ func readStore() ([]storedContainer, error) {
 				return nil, fmt.Errorf("parse %s/config.v2.json: %w", dir, err)
 			}
 			// A container whose runtime cannot be read could be a vesper one: refuse rather than guess (council COR-2).
-			var hc struct{ Runtime string }
+			var hc struct {
+				Runtime     string
+				NetworkMode string
+				PidMode     string
+				IpcMode     string
+			}
 			raw, err = os.ReadFile(filepath.Join(dir, "hostconfig.json"))
 			if errors.Is(err, os.ErrNotExist) {
 				continue
@@ -90,7 +97,10 @@ func readStore() ([]storedContainer, error) {
 					vols = append(vols, mp.Name)
 				}
 			}
-			out = append(out, storedContainer{id: cfg.ID, name: strings.TrimPrefix(cfg.Name, "/"), runtime: hc.Runtime, started: started, volumes: vols})
+			out = append(out, storedContainer{
+				id: cfg.ID, name: strings.TrimPrefix(cfg.Name, "/"), runtime: hc.Runtime, started: started, volumes: vols,
+				networkMode: hc.NetworkMode, pidMode: hc.PidMode, ipcMode: hc.IpcMode,
+			})
 		}
 	}
 	if !found {

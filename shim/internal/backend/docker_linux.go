@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/containerd/log"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
@@ -446,12 +447,43 @@ func admitSwept(ctx context.Context, needKiB, extraRoomBytes int64) error {
 // data disk (TD-115). Container drives are thin-admitted like named volumes (D-120): each drive's real allocated
 // blocks already reduce Statfs free space, and the unallocated sparse tails across all container drives share a
 // single growth pool capped at DriveGrowthPoolBytes (4 GiB) rather than reserving 4 GiB per container.
+// HostFreePath is where vesper-agent writes the launcher's periodic macOS volume free-space report
+// (`<bytes> <unix_seconds>`, TD-053, ARC-05). Overridable in tests.
+var HostFreePath = "/run/vesper/hostfree"
+
+const hostFreeMaxAge = 120 * time.Second
+
+// hostFreeBytes parses vesper-agent's HOSTFREE file when present and at most 120 s old, matching vesper-vesperd.
+func hostFreeBytes(path string, now time.Time) (int64, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	fields := strings.Fields(string(raw))
+	if len(fields) < 2 {
+		return 0, false
+	}
+	b, err1 := strconv.ParseInt(fields[0], 10, 64)
+	ts, err2 := strconv.ParseInt(fields[1], 10, 64)
+	if err1 != nil || err2 != nil || b < 0 || ts <= 0 {
+		return 0, false
+	}
+	age := now.Unix() - ts
+	if age < -5 || age > int64(hostFreeMaxAge.Seconds()) {
+		return 0, false
+	}
+	return b, true
+}
+
 func admitDrive(needKiB, extraRoomBytes int64) error {
 	var st unix.Statfs_t
 	if err := unix.Statfs(StateDir, &st); err != nil {
 		return diagnose("check the data disk's free space", err, "")
 	}
 	free := int64(st.Bavail) * int64(st.Bsize)
+	if hf, ok := hostFreeBytes(HostFreePath, time.Now()); ok && hf < free {
+		free = hf
+	}
 	var existingRoom int64
 	entries, _ := os.ReadDir(DriveDir)
 	for _, e := range entries {
