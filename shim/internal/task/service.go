@@ -5,6 +5,7 @@ package task
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -283,6 +284,14 @@ func (s *Service) createDocker(ctx context.Context, r *taskAPI.CreateTaskRequest
 	if err != nil {
 		return nil, errgrpc.ToGRPCf(errdefs.ErrFailedPrecondition, "%v", err)
 	}
+	// ARC-09: if PrepareVolume or netns setup fails before task ownership transfers, unlink the unused
+	// freshly built root drive so it neither leaks disk nor blocks pre-start recovery.
+	keepDrive := false
+	defer func() {
+		if !keepDrive && built && image != "" {
+			_ = os.Remove(image)
+		}
+	}()
 	var volumeArgs []string
 	for _, v := range vols {
 		vi, err := s.backend.PrepareVolume(ctx, v.Name, v.Source, uids, gids)
@@ -322,6 +331,7 @@ func (s *Service) createDocker(ctx context.Context, r *taskAPI.CreateTaskRequest
 	// TD-099: one line for each stage of a start; scripts/systemvm/launch-stages.sh reads them.
 	log.G(ctx).WithFields(log.Fields{"task": r.ID, "drive": image, "built": built, "warm_claimed": warmClaimed,
 		"drive_ms": netnsAt.Sub(driveAt).Milliseconds(), "netns_ms": time.Since(netnsAt).Milliseconds()}).Info("docker drive ready")
+	keepDrive = true
 	t.Image, t.Docker, t.builtDrive, t.Holder = image, true, built, holder
 	t.SetCreatedPid(holder)
 	t.LaunchArgs, t.SizeArgs = append(append([]string{"--ctrns"}, plan.LaunchArgs()...), volumeArgs...), size.LaunchArgs()
@@ -430,7 +440,14 @@ func (s *Service) Start(ctx context.Context, r *taskAPI.StartRequest) (*taskAPI.
 		if r.ExecID == "" {
 			t.closeDockerAPI()
 			_ = s.backend.Cleanup(context.Background(), r.ID, false)
-			discardUnusedDrive(t)
+			// COR-03: only discard a fresh root drive when failure is provably before guest runc execution.
+			// After READY (for example, a lost STARTED acknowledgement), the workload may already have
+			// written to the drive, so preserve it and clear builtDrive.
+			if errors.Is(err, backend.ErrBeforeExec) {
+				discardUnusedDrive(t)
+			} else {
+				t.builtDrive = false
+			}
 		} else {
 			_ = s.backend.Abort(context.Background(), r.ID, t.Port)
 			t.MarkExited(137, time.Now())

@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cityhunteur/vesper/shim/internal/volumes"
 )
 
 func post(t *testing.T, srv *httptest.Server, path, body string) answer {
@@ -76,5 +80,54 @@ func TestProtocol(t *testing.T) {
 	}
 	if len(log) < 4 {
 		t.Errorf("refusals logged: %d", len(log))
+	}
+}
+
+func TestAuthZResSweepsRemovedVolumes(t *testing.T) {
+	volRoot := filepath.Join(t.TempDir(), "volumes")
+	imgDir := filepath.Join(t.TempDir(), "images")
+	for _, d := range []string{volRoot, imgDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldRoots, oldDir := volumes.Roots, volumes.ImageDir
+	volumes.Roots, volumes.ImageDir = func() []string { return []string{volRoot} }, imgDir
+	t.Cleanup(func() { volumes.Roots, volumes.ImageDir = oldRoots, oldDir })
+
+	goneImg := filepath.Join(imgDir, "oldvol@1-2-3.ext4")
+	preservedDir := volumes.PreservedDir()
+	if err := os.MkdirAll(preservedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	preservedImg := filepath.Join(preservedDir, "oldvol@0-0-0.ext4")
+	for _, p := range []string{goneImg, preservedImg} {
+		if err := os.WriteFile(p, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(Handler(func(string, ...any) {}))
+	defer srv.Close()
+
+	resMsg := func(method, uri string, code int) string {
+		b, _ := json.Marshal(map[string]any{"RequestMethod": method, "RequestUri": uri, "ResponseStatusCode": code})
+		return string(b)
+	}
+	// Non-2xx DELETE must not sweep.
+	if a := post(t, srv, "/AuthZPlugin.AuthZRes", resMsg("DELETE", "/v1.51/volumes/oldvol", 409)); !a.Allow {
+		t.Fatalf("AuthZRes refused: %+v", a)
+	}
+	if _, err := os.Lstat(goneImg); err != nil {
+		t.Fatalf("409 DELETE swept image unexpectedly: %v", err)
+	}
+	// 204 DELETE sweeps the gone volume's image and explicit preserved image so same-name recreation starts clean (COR-01).
+	if a := post(t, srv, "/AuthZPlugin.AuthZRes", resMsg("DELETE", "/v1.51/volumes/oldvol", 204)); !a.Allow {
+		t.Fatalf("AuthZRes refused: %+v", a)
+	}
+	if _, err := os.Lstat(goneImg); !os.IsNotExist(err) {
+		t.Fatalf("204 DELETE did not sweep removed volume image: %v", err)
+	}
+	if _, err := os.Lstat(preservedImg); !os.IsNotExist(err) {
+		t.Fatalf("204 DELETE did not clear explicit preserved image: %v", err)
 	}
 }

@@ -704,7 +704,9 @@ func (s *sessionServer) handleRun(conn *os.File, br *bufio.Reader, op string, po
 		return
 	}
 
-	_, _ = fmt.Fprintf(conn, "STARTED %s\n", pidText)
+	if _, err := fmt.Fprintf(conn, "STARTED %s\n", pidText); err != nil {
+		s.logTTY("VESPER-STARTED-WRITE-ERR p%d %v", port, err)
+	}
 
 	var res waitRes
 	if earlyRes != nil {
@@ -789,8 +791,9 @@ func acceptHostVsock(lfd int, stopCh <-chan struct{}, timeout time.Duration) (*o
 
 func syncGuestFS(dir string, volFDs []volumeSyncFD) error {
 	// Always syncfs(/newroot) first so any ext4 writeback error on the persistent root drive
-	// is surfaced explicitly (COR-04). Also fsync every read-write named-volume block device opened
-	// before runc started so volume writeback errors surface in the exit status (REL-03).
+	// is surfaced explicitly (COR-04). Also syncfs and unmount every read-write named-volume
+	// ext4 filesystem mounted before runc started so volume writeback errors surface before
+	// EXIT is emitted (COR-02, REL-03).
 	var firstErr error
 	fd, err := unix.Open("/newroot", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
