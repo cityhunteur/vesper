@@ -114,9 +114,96 @@ func Owned(name string) (bool, error) {
 }
 
 // PreservedDir holds earlier-generation volume images whose volume directory still exists in dockerd (REL-01,
-// TD-108). Moving a mismatched image here instead of unlinking it prevents silent data loss if dockerd's volume
-// root is copied or restored with new inodes, while still letting a recreated volume start clean.
+// COR-01, TD-108). Moving a mismatched image here instead of unlinking it prevents silent data loss if dockerd's
+// volume root is copied or restored with new inodes, and PrepareVolume refuses to silently reseed while a preserved
+// image exists for that volume name.
 func PreservedDir() string { return filepath.Join(ImageDir, ".preserved") }
+
+// PreservedFor returns sorted full paths of preserved earlier-generation images for name in PreservedDir().
+// A missing PreservedDir returns nil, nil.
+func PreservedFor(name string) ([]string, error) {
+	if !Named(name) {
+		return nil, fmt.Errorf("volume name %q is not allowed", name)
+	}
+	entries, err := os.ReadDir(PreservedDir())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	prefix := name + "@"
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		if strings.HasPrefix(e.Name(), prefix) && strings.HasSuffix(e.Name(), ".ext4") {
+			out = append(out, filepath.Join(PreservedDir(), e.Name()))
+		}
+	}
+	return out, nil
+}
+
+// RemovePreserved deletes preserved earlier-generation images for name in PreservedDir() when their link count is 1.
+// Called by vesper-authz only after an explicit 2xx DELETE /volumes/{name} so an operator (or suite) can discard a
+// preserved image via `docker volume rm <name>` and start fresh (COR-01).
+func RemovePreserved(name string) int {
+	paths, err := PreservedFor(name)
+	if err != nil || len(paths) == 0 {
+		return 0
+	}
+	removed := 0
+	for _, p := range paths {
+		if n, err := links(p); err != nil || n != 1 {
+			continue
+		}
+		if os.Remove(p) == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
+// SweepRemoved removes each image whose volume dockerd no longer has, unless a jail still links it. Unlike Sweep, it
+// never touches images for volumes that still exist in dockerd; vesper-authz calls it after a successful DELETE
+// /volumes/{name} or POST /volumes/prune so an intentional remove-and-recreate starts clean without triggering a
+// generation-mismatch preservation (COR-01).
+func SweepRemoved() int {
+	readable := false
+	for _, root := range Roots() {
+		if _, err := os.ReadDir(root); err == nil {
+			readable = true
+		}
+	}
+	entries, err := os.ReadDir(ImageDir)
+	if !readable || err != nil {
+		return 0
+	}
+	removed := 0
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		base, isImage := strings.CutSuffix(e.Name(), ".ext4")
+		name, _, hasGen := strings.Cut(base, "@")
+		if !isImage || !hasGen {
+			continue
+		}
+		path := filepath.Join(ImageDir, e.Name())
+		_, ok, err := ImagePath(name)
+		if err != nil || ok {
+			continue
+		}
+		if n, err := links(path); err != nil || n != 1 {
+			continue
+		}
+		if os.Remove(path) == nil {
+			removed++
+		}
+	}
+	return removed
+}
 
 // Sweep removes each image whose volume dockerd no longer has, unless a jail still links it. When dockerd still
 // has a volume of that name with a different generation (for example after a file-level copy or restore of dockerd's

@@ -1,12 +1,18 @@
 package task
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	taskAPI "github.com/containerd/containerd/api/runtime/task/v3"
 	"github.com/containerd/errdefs"
+
+	"github.com/cityhunteur/vesper/shim/internal/backend"
 )
 
 func TestLifecycle(t *testing.T) {
@@ -122,5 +128,66 @@ func TestDockerWarmNetworkEligible(t *testing.T) {
 	}
 	if !dockerWarmNetworkEligible("missing") {
 		t.Error("missing store entry should default to warm-eligible")
+	}
+}
+
+type startDriveBackend struct {
+	backend.Backend
+	sessionErr error
+}
+
+func (b *startDriveBackend) Launch(context.Context, string, string, []string) (int, error) {
+	return 1234, nil
+}
+func (b *startDriveBackend) Cleanup(context.Context, string, bool) error { return nil }
+func (b *startDriveBackend) LogPath(string) string                       { return "/tmp/console.log" }
+func (b *startDriveBackend) OpenSession(context.Context, string, uint32, []byte, bool, backend.IO) (*backend.Session, error) {
+	return nil, b.sessionErr
+}
+
+func TestStartDriveDiscardBoundary(t *testing.T) {
+	// COR-03: an ambiguous OpenSession error (e.g. lost STARTED ack after runc started) MUST preserve a fresh drive.
+	imgKeep := filepath.Join(t.TempDir(), "keep.ext4")
+	if err := os.WriteFile(imgKeep, []byte("first-start-writes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sKeep, err := NewService(context.Background(), nil, nil, &startDriveBackend{
+		sessionErr: errors.New(`guest control reply "": EOF`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tkKeep := newTask("keep", t.TempDir())
+	tkKeep.Docker, tkKeep.Image, tkKeep.builtDrive, tkKeep.Config = true, imgKeep, true, []byte(`{}`)
+	sKeep.task = tkKeep
+	if _, err := sKeep.Start(context.Background(), &taskAPI.StartRequest{ID: "keep"}); err == nil {
+		t.Fatal("expected Start error on lost STARTED ack")
+	}
+	if _, err := os.Lstat(imgKeep); err != nil {
+		t.Fatalf("fresh drive was deleted on ambiguous OpenSession error: %v", err)
+	}
+	if tkKeep.builtDrive {
+		t.Fatal("builtDrive should be cleared after ambiguous OpenSession failure")
+	}
+
+	// An error provably before guest runc execution (wrapping backend.ErrBeforeExec) discards the unused fresh drive.
+	imgDrop := filepath.Join(t.TempDir(), "drop.ext4")
+	if err := os.WriteFile(imgDrop, []byte("unused"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sDrop, err := NewService(context.Background(), nil, nil, &startDriveBackend{
+		sessionErr: fmt.Errorf("%w: guest start p1028: FAIL volumes bad label", backend.ErrBeforeExec),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tkDrop := newTask("drop", t.TempDir())
+	tkDrop.Docker, tkDrop.Image, tkDrop.builtDrive, tkDrop.Config = true, imgDrop, true, []byte(`{}`)
+	sDrop.task = tkDrop
+	if _, err := sDrop.Start(context.Background(), &taskAPI.StartRequest{ID: "drop"}); err == nil {
+		t.Fatal("expected Start error on pre-exec refusal")
+	}
+	if _, err := os.Lstat(imgDrop); !os.IsNotExist(err) {
+		t.Fatalf("unused fresh drive was not discarded on ErrBeforeExec: err=%v", err)
 	}
 }

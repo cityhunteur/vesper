@@ -81,16 +81,40 @@ func ext4Label(path string) (label string, needsRecovery bool, err error) {
 	return string(name), sb[0x60]&0x4 != 0, nil
 }
 
-// volumeSyncFD holds a read-only fd on a read-write named-volume block device opened before runc starts. Keeping
-// the fd open across the container's lifetime samples Linux errseq_t before any write occurs, so unix.Fsync after
-// runc exits surfaces ext4/virtio-blk writeback errors (REL-03, TD-108).
+// volumeSyncFD holds an open directory fd on a mounted read-write named-volume ext4 filesystem (COR-02, REL-03,
+// TD-108). Mounting the volume before runc starts keeps its ext4 superblock alive across runc's mount-namespace
+// teardown and samples sb->s_wb_err before any workload write; unix.Syncfs after runc exits then flushes dirty
+// ext4 inodes and the journal and returns any writeback error before EXIT is emitted.
 type volumeSyncFD struct {
-	name   string
-	device string
-	fd     int
+	name       string
+	device     string
+	mountPoint string
+	fd         int
+}
+
+type volumeSyncOps struct {
+	mount   func(source, target, fstype string, flags uintptr, data string) error
+	openDir func(path string) (int, error)
+	syncfs  func(fd int) error
+	closeFD func(fd int) error
+	unmount func(target string, flags int) error
+}
+
+var defaultVolumeSyncOps = volumeSyncOps{
+	mount: unix.Mount,
+	openDir: func(p string) (int, error) {
+		return unix.Open(p, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	},
+	syncfs:  unix.Syncfs,
+	closeFD: unix.Close,
+	unmount: unix.Unmount,
 }
 
 func openVolumeSyncFDs(dir string) ([]volumeSyncFD, error) {
+	return openVolumeSyncFDsWith(dir, defaultVolumeSyncOps)
+}
+
+func openVolumeSyncFDsWith(dir string, ops volumeSyncOps) ([]volumeSyncFD, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	if err != nil {
 		return nil, fmt.Errorf("volumes: read config: %w", err)
@@ -104,33 +128,68 @@ func openVolumeSyncFDs(dir string) ([]volumeSyncFD, error) {
 		return nil, fmt.Errorf("volumes: %w", err)
 	}
 	var fds []volumeSyncFD
+	seen := make(map[string]bool)
 	for _, v := range vols {
-		if v.ReadOnly {
+		if v.ReadOnly || seen[v.Device] {
 			continue
 		}
-		fd, err := unix.Open(v.Device, unix.O_RDONLY|unix.O_CLOEXEC, 0)
-		if err != nil {
-			closeVolumeSyncFDs(fds)
-			return nil, fmt.Errorf("volumes: open %s (%s) for sync: %w", v.Name, v.Device, err)
+		seen[v.Device] = true
+		mp := filepath.Join(dir, "volsync", filepath.Base(v.Device))
+		if err := os.MkdirAll(mp, 0o700); err != nil {
+			closeVolumeSyncFDsWith(fds, ops)
+			return nil, fmt.Errorf("volumes: mkdir sync mount for %s (%s): %w", v.Name, v.Device, err)
 		}
-		fds = append(fds, volumeSyncFD{name: v.Name, device: v.Device, fd: fd})
+		if err := ops.mount(v.Device, mp, "ext4", unix.MS_NOSUID|unix.MS_NODEV, ""); err != nil {
+			_ = os.Remove(mp)
+			closeVolumeSyncFDsWith(fds, ops)
+			return nil, fmt.Errorf("volumes: mount %s (%s) for sync: %w", v.Name, v.Device, err)
+		}
+		fd, err := ops.openDir(mp)
+		if err != nil {
+			_ = ops.unmount(mp, 0)
+			_ = os.Remove(mp)
+			closeVolumeSyncFDsWith(fds, ops)
+			return nil, fmt.Errorf("volumes: open mounted %s (%s) for sync: %w", v.Name, v.Device, err)
+		}
+		fds = append(fds, volumeSyncFD{name: v.Name, device: v.Device, mountPoint: mp, fd: fd})
 	}
 	return fds, nil
 }
 
 func closeVolumeSyncFDs(fds []volumeSyncFD) {
+	closeVolumeSyncFDsWith(fds, defaultVolumeSyncOps)
+}
+
+func closeVolumeSyncFDsWith(fds []volumeSyncFD, ops volumeSyncOps) {
 	for _, vf := range fds {
-		_ = unix.Close(vf.fd)
+		if vf.fd >= 0 {
+			_ = ops.closeFD(vf.fd)
+		}
+		if vf.mountPoint != "" {
+			_ = ops.unmount(vf.mountPoint, 0)
+			_ = os.Remove(vf.mountPoint)
+		}
 	}
 }
 
 func syncVolumeFDs(fds []volumeSyncFD) error {
+	return syncVolumeFDsWith(fds, defaultVolumeSyncOps)
+}
+
+func syncVolumeFDsWith(fds []volumeSyncFD, ops volumeSyncOps) error {
 	var firstErr error
 	for _, vf := range fds {
-		err := unix.Fsync(vf.fd)
-		_ = unix.Close(vf.fd)
-		if err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("sync volume %s (%s): %w", vf.name, vf.device, err)
+		serr := ops.syncfs(vf.fd)
+		_ = ops.closeFD(vf.fd)
+		var uerr error
+		if vf.mountPoint != "" {
+			uerr = ops.unmount(vf.mountPoint, 0)
+			_ = os.Remove(vf.mountPoint)
+		}
+		if serr != nil && firstErr == nil {
+			firstErr = fmt.Errorf("sync volume %s (%s): %w", vf.name, vf.device, serr)
+		} else if uerr != nil && firstErr == nil {
+			firstErr = fmt.Errorf("unmount volume %s (%s): %w", vf.name, vf.device, uerr)
 		}
 	}
 	return firstErr

@@ -6,7 +6,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
+
+	"github.com/cityhunteur/vesper/shim/internal/volumes"
 )
 
 // maxMessage bounds one message from dockerd. dockerd passes at most 1 MiB of body, base64-encoded.
@@ -14,9 +17,10 @@ const maxMessage = 4 << 20
 
 // message is the part of dockerd's AuthZReq and AuthZRes that the policy reads.
 type message struct {
-	RequestMethod string
-	RequestUri    string //nolint:revive // dockerd's field name
-	RequestBody   []byte
+	RequestMethod      string
+	RequestUri         string //nolint:revive // dockerd's field name
+	RequestBody        []byte
+	ResponseStatusCode int
 }
 
 type answer struct {
@@ -56,12 +60,48 @@ func Handler(logf func(format string, a ...any)) http.Handler {
 		}
 		reply(w, answer{Allow: d.Allow, Msg: d.Reason})
 	})
-	// The decision is made on the request. The response carries nothing this policy rules on.
+	// The policy decision is made on the request; AuthZRes always allows. After a successful volume removal or
+	// prune, sweep unlinked images whose volume directory dockerd has already deleted so same-name recreation
+	// starts clean without triggering generation-mismatch preservation (COR-01). Explicit DELETE /volumes/{name}
+	// also clears preserved earlier-generation images for that volume so the user has a Docker CLI discard path.
 	mux.HandleFunc("/AuthZPlugin.AuthZRes", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxMessage))
+		raw, err := io.ReadAll(io.LimitReader(r.Body, maxMessage))
+		if err == nil {
+			var m message
+			if json.Unmarshal(raw, &m) == nil && m.ResponseStatusCode >= 200 && m.ResponseStatusCode < 300 {
+				if name, ok := removedVolumeName(m.RequestMethod, m.RequestUri); ok {
+					volumes.SweepRemoved()
+					if name != "" {
+						volumes.RemovePreserved(name)
+					}
+				}
+			}
+		}
 		reply(w, answer{Allow: true})
 	})
 	return mux
+}
+
+// removedVolumeName returns (name, true) for DELETE /volumes/{name}, ("", true) for POST /volumes/prune,
+// and ("", false) for any other route.
+func removedVolumeName(method, uri string) (string, bool) {
+	p := pathOnly(uri)
+	if p == "" || path.Clean(p) != p {
+		return "", false
+	}
+	if m := versionPrefix.FindString(p); m != "" {
+		p = "/" + strings.TrimPrefix(p, m)
+	}
+	if method == "POST" && p == "/volumes/prune" {
+		return "", true
+	}
+	if method == "DELETE" && strings.HasPrefix(p, "/volumes/") {
+		name := strings.TrimPrefix(p, "/volumes/")
+		if name != "" && !strings.Contains(name, "/") {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // pathOnly drops the query, which can hold names and credentials, from a logged URI.

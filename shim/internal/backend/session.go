@@ -3,6 +3,7 @@ package backend
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"github.com/cityhunteur/vesper/shim/internal/shares"
 	"io"
@@ -88,18 +89,23 @@ func dialPort(ctx context.Context, path string, port uint32) (*net.UnixConn, err
 	}
 }
 
+// ErrBeforeExec marks an OpenSession error that occurred strictly before the guest invoked runc
+// (pre-config transport failure or explicit pre-READY refusal). Callers may discard an unused
+// freshly built root drive only when an error wraps ErrBeforeExec (COR-03).
+var ErrBeforeExec = errors.New("before guest execution")
+
 // OpenSession connects the control channel, then the three stdio streams. The guest launches runc at
 // READY (before these stream dials), so the stdio bridges buffer early output; a process that writes
 // more than the pipe buffer and exits before the host connects can block the guest writer until then.
 func (m *MicroVM) OpenSession(ctx context.Context, id string, port uint32, config []byte, isExec bool, paths IO) (_ *Session, err error) {
 	if len(config) == 0 || len(config) > 1048576 {
-		return nil, fmt.Errorf("guest config must be 1..1048576 bytes")
+		return nil, fmt.Errorf("%w: guest config must be 1..1048576 bytes", ErrBeforeExec)
 	}
 	startCtx, cancelStart := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelStart()
 	c, err := dialPort(startCtx, m.socket(id), 1025)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrBeforeExec, err)
 	}
 	life, cancel := context.WithCancel(context.Background())
 	s := &Session{control: c, reader: bufio.NewReader(c), cancel: cancel}
@@ -118,7 +124,7 @@ func (m *MicroVM) OpenSession(ctx context.Context, id string, port uint32, confi
 		tty = 1
 	}
 	if _, err = fmt.Fprintf(c, "%s %d %d %d\n", op, port, len(config), tty); err != nil {
-		return nil, fmt.Errorf("send start: %w", err)
+		return nil, fmt.Errorf("%w: send start: %w", ErrBeforeExec, err)
 	}
 	if _, err = c.Write(config); err != nil {
 		return nil, fmt.Errorf("send config: %w", err)
@@ -128,6 +134,9 @@ func (m *MicroVM) OpenSession(ctx context.Context, id string, port uint32, confi
 		return nil, err
 	}
 	if line != fmt.Sprintf("READY %d", port) {
+		if strings.HasPrefix(line, "FAIL ") {
+			return nil, fmt.Errorf("%w: guest start p%d: %s", ErrBeforeExec, port, line)
+		}
 		return nil, fmt.Errorf("guest start p%d: %s", port, line)
 	}
 	var dialed [3]*net.UnixConn

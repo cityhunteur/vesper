@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cityhunteur/vesper/shim/internal/volumes"
 )
 
 func TestAdmitDriveCheckThinSharedGrowthPool(t *testing.T) {
@@ -87,5 +89,37 @@ func TestHostFreeBytesClampsAdmission(t *testing.T) {
 	}
 	if _, ok := hostFreeBytes(p+".missing", now); ok {
 		t.Fatal("missing hostfree should be ignored")
+	}
+}
+
+func TestCheckPreservedVolumeRefusesStaleReseed(t *testing.T) {
+	imgDir := filepath.Join(t.TempDir(), "images")
+	if err := os.MkdirAll(filepath.Join(imgDir, ".preserved"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oldDir := volumes.ImageDir
+	volumes.ImageDir = imgDir
+	t.Cleanup(func() { volumes.ImageDir = oldDir })
+
+	want := filepath.Join(imgDir, "db@new-gen.ext4")
+	// No preserved image -> allowed to seed.
+	if err := checkPreservedVolume("db", want); err != nil {
+		t.Fatalf("unexpected error without preserved image: %v", err)
+	}
+	// Preserved earlier generation exists -> must refuse to reseed silently (COR-01).
+	preserved := filepath.Join(imgDir, ".preserved", "db@old-gen.ext4")
+	if err := os.WriteFile(preserved, []byte("authoritative"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := checkPreservedVolume("db", want)
+	if err == nil {
+		t.Fatal("expected refusal when a preserved earlier-generation image exists")
+	}
+	if !strings.Contains(err.Error(), preserved) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error should name preserved image and target path, got: %v", err)
+	}
+	// Another volume without a preserved image is unaffected.
+	if err := checkPreservedVolume("other", filepath.Join(imgDir, "other@new.ext4")); err != nil {
+		t.Fatalf("unrelated volume should be allowed: %v", err)
 	}
 }

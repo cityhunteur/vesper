@@ -123,3 +123,43 @@ func TestSweep(t *testing.T) {
 		t.Errorf("Sweep removed=%d preserved=%v with no readable volume directory", n, p)
 	}
 }
+
+func TestPreservedForAndSweepRemoved(t *testing.T) {
+	root := setup(t)
+	if err := os.Mkdir(filepath.Join(root, "db"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "db2"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	goneImg := filepath.Join(ImageDir, "deleted@1-1-1.ext4")
+	mismatchedImg := filepath.Join(ImageDir, "db@0-0-0.ext4")
+	otherImg := filepath.Join(ImageDir, "db2@0-0-0.ext4")
+	for _, p := range []string{goneImg, mismatchedImg, otherImg} {
+		if err := os.WriteFile(p, []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// SweepRemoved only removes images whose dockerd volume directory is gone; live volumes stay untouched.
+	if n := SweepRemoved(); n != 1 {
+		t.Fatalf("SweepRemoved = %d, want 1", n)
+	}
+	if _, err := os.Lstat(goneImg); !os.IsNotExist(err) {
+		t.Fatalf("gone image still exists: %v", err)
+	}
+	if _, err := os.Lstat(mismatchedImg); err != nil {
+		t.Fatalf("mismatched live volume image should remain untouched by SweepRemoved: %v", err)
+	}
+	_, preserved := Sweep()
+	if len(preserved) != 2 {
+		t.Fatalf("Sweep preserved %v, want 2 images", preserved)
+	}
+	gotDB, err := PreservedFor("db")
+	if err != nil || len(gotDB) != 1 || filepath.Base(gotDB[0]) != "db@0-0-0.ext4" {
+		t.Fatalf("PreservedFor(db) = %v, %v; want exact prefix match without db2", gotDB, err)
+	}
+	gotNone, err := PreservedFor("fresh")
+	if err != nil || len(gotNone) != 0 {
+		t.Fatalf("PreservedFor(fresh) = %v, %v; want empty", gotNone, err)
+	}
+}

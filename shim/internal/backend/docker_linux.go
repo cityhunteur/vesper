@@ -343,6 +343,9 @@ func (m *MicroVM) PrepareVolume(ctx context.Context, name, source string, uids, 
 	if _, err := os.Lstat(image); err == nil {
 		return image, nil
 	}
+	if err := checkPreservedVolume(name, image); err != nil {
+		return "", err
+	}
 	used, err := diskUsageKiB(source)
 	if err != nil {
 		return "", diagnose("size the volume", err, "")
@@ -403,6 +406,25 @@ func (m *MicroVM) PrepareVolume(ctx context.Context, name, source string, uids, 
 		return "", diagnose("publish the volume", err, "")
 	}
 	return image, nil
+}
+
+// checkPreservedVolume refuses to silently reseed a volume from dockerd's stale directory when an earlier-generation
+// image was preserved for that volume name (COR-01, TD-108). An operator must explicitly restore the preserved image
+// or remove it from PreservedDir() before a new image is seeded.
+func checkPreservedVolume(name, wantImage string) error {
+	prev, err := volumes.PreservedFor(name)
+	if err != nil {
+		return diagnose("check preserved volume images", err, "")
+	}
+	if len(prev) == 0 {
+		return nil
+	}
+	return fmt.Errorf(
+		"vesper: named volume %q has preserved earlier-generation image(s) (%s) and no image for the current directory generation; "+
+			"refusing to reseed from dockerd's directory to avoid serving stale data (COR-01, TD-108). "+
+			"Restore the preserved image to %s to keep its data, or run 'docker volume rm %s' to discard it and start fresh",
+		name, strings.Join(prev, ", "), wantImage, name,
+	)
 }
 
 // containerID is host id as the mapping's container sees it.

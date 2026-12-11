@@ -1,10 +1,13 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func superblock(t *testing.T, label string, magic bool) string {
@@ -76,29 +79,67 @@ func strconvQuote(s string) string {
 
 func TestVolumeSyncFDs(t *testing.T) {
 	dir := t.TempDir()
-	rwDev := filepath.Join(dir, "vdb")
-	roDev := filepath.Join(dir, "vdc")
-	if err := os.WriteFile(rwDev, []byte("data"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ann := `[{"name":"rwvol","dest":"/rw","device":` + strconvQuote(rwDev) + `,"label":"vv1","ro":false},{"name":"rovol","dest":"/ro","device":` + strconvQuote(roDev) + `,"label":"vv2","ro":true}]`
+	// Duplicate RW device entry plus an RO entry: mount/open/syncfs/unmount must run once for /dev/vdb and skip /dev/vdc.
+	ann := `[{"name":"rwvol","dest":"/rw1","device":"/dev/vdb","label":"vv1","ro":false},{"name":"rwvol","dest":"/rw2","device":"/dev/vdb","label":"vv1","ro":false},{"name":"rovol","dest":"/ro","device":"/dev/vdc","label":"vv2","ro":true}]`
 	cfg := `{"annotations":{"io.vesper.volumes":` + strconvQuote(ann) + `}}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Read-only volume is skipped (roDev does not even exist); read-write volume fd opens and syncs cleanly.
-	fds, err := openVolumeSyncFDs(dir)
+	var mounted, synced, unmounted []string
+	ops := volumeSyncOps{
+		mount: func(source, target, fstype string, flags uintptr, data string) error {
+			if fstype != "ext4" || flags != unix.MS_NOSUID|unix.MS_NODEV {
+				t.Errorf("unexpected mount args: fstype=%q flags=%#x", fstype, flags)
+			}
+			mounted = append(mounted, source+"->"+target)
+			return nil
+		},
+		openDir: func(p string) (int, error) {
+			return unix.Open(p, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		},
+		syncfs: func(fd int) error {
+			if err := unix.Syncfs(fd); err != nil {
+				return err
+			}
+			synced = append(synced, "ok")
+			return nil
+		},
+		closeFD: unix.Close,
+		unmount: func(target string, flags int) error {
+			unmounted = append(unmounted, target)
+			return nil
+		},
+	}
+	fds, err := openVolumeSyncFDsWith(dir, ops)
 	if err != nil {
-		t.Fatalf("openVolumeSyncFDs: %v", err)
+		t.Fatalf("openVolumeSyncFDsWith: %v", err)
 	}
-	if len(fds) != 1 || fds[0].name != "rwvol" {
-		t.Fatalf("got fds %+v, want 1 fd for rwvol", fds)
+	if len(fds) != 1 || fds[0].name != "rwvol" || len(mounted) != 1 {
+		t.Fatalf("got fds=%+v mounted=%v, want 1 unique rw volume", fds, mounted)
 	}
-	if err := syncVolumeFDs(fds); err != nil {
-		t.Fatalf("syncVolumeFDs on valid fd: %v", err)
+	if err := syncVolumeFDsWith(fds, ops); err != nil {
+		t.Fatalf("syncVolumeFDsWith on mounted dir fd: %v", err)
 	}
-	// A closed/invalid fd must surface an explicit error naming the volume (REL-03).
-	if err := syncVolumeFDs([]volumeSyncFD{{name: "broken", device: "/dev/vdb", fd: -1}}); err == nil || !strings.Contains(err.Error(), "sync volume broken") {
-		t.Fatalf("expected error naming broken volume, got %v", err)
+	if len(synced) != 1 || len(unmounted) != 1 {
+		t.Fatalf("expected 1 syncfs and 1 unmount, got synced=%v unmounted=%v", synced, unmounted)
+	}
+
+	// Writeback error from Syncfs must surface explicitly naming the volume and device (COR-02, REL-03).
+	failSyncOps := ops
+	failSyncOps.syncfs = func(int) error { return unix.EIO }
+	failSyncOps.closeFD = func(int) error { return nil }
+	err = syncVolumeFDsWith([]volumeSyncFD{{name: "db", device: "/dev/vdb", mountPoint: filepath.Join(dir, "m1"), fd: 42}}, failSyncOps)
+	if err == nil || !strings.Contains(err.Error(), "sync volume db (/dev/vdb)") {
+		t.Fatalf("expected sync error naming volume and device, got %v", err)
+	}
+
+	// Unmount error after Syncfs must also surface explicitly.
+	failUnmountOps := ops
+	failUnmountOps.syncfs = func(int) error { return nil }
+	failUnmountOps.closeFD = func(int) error { return nil }
+	failUnmountOps.unmount = func(string, int) error { return errors.New("busy") }
+	err = syncVolumeFDsWith([]volumeSyncFD{{name: "db", device: "/dev/vdb", mountPoint: filepath.Join(dir, "m2"), fd: 42}}, failUnmountOps)
+	if err == nil || !strings.Contains(err.Error(), "unmount volume db (/dev/vdb)") {
+		t.Fatalf("expected unmount error naming volume and device, got %v", err)
 	}
 }
