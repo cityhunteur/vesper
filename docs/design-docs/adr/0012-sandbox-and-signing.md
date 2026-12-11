@@ -53,9 +53,9 @@ macOS binary, the operator CLI `vesper` (`src/bin/vesper.rs`), spawns those daem
    - A path with NUL, a newline or another control character is refused. Backslash and double quote are escaped as
      SBPL string escapes. A unit test builds profiles from paths with `"`, `)`, `\` and spaces and checks the parsed
      result.
-   - Network rules are exact. `vesper-proxy`: `network-bind` and `network-inbound` on `localhost:*` (or `*:<port>` for
-     `< 1024` fallback per `D-126`), `LoopbackUdpOutbound` and `ConnectLoopbackTcp` for published ports / TCP
-     upstreams, and `network-outbound` to its named Unix sockets. `vesperd`: its socket inbound and the bridge outbound.
+   - Network rules are exact (`src/sandbox.rs`). `vesper-proxy`: `network-bind` and `network-inbound` on `localhost:*`
+     (`Rule::LoopbackInbound`), `LoopbackUdpOutbound` and `ConnectLoopbackTcp` for published ports / TCP upstreams,
+     and `network-outbound` to its named Unix sockets. `vesperd`: its socket inbound and the bridge outbound.
      Neither may start a process.
    - **Fail closed.** If `sandbox_init` fails, for example under a parent that is already sandboxed, the binary
      refuses to start and reports the exact `sandbox_init` error ("cannot apply the sandbox profile: <error> ...").

@@ -7,12 +7,12 @@ Go module (Go 1.27.2, containerd 2.1.5) building `containerd-shim-vesper-v2` and
 | Path | Role |
 |---|---|
 | `cmd/containerd-shim-vesper-v2/` | containerd runtime v2 shim (`io.containerd.vesper.v2`) |
-| `cmd/vesper-console/` | Guest `runc` runner and vsock port 1025 control daemon (`serve`, `configure`, `wait-dns`, `prepare`, `resize`, `run`) |
+| `cmd/vesper-console/` | Guest `runc` runner and vsock port 1025 control daemon (`serve`, `configure`, `wait-dns`, `prepare`, `resize`, `RUN`, `EXEC`) |
 | `cmd/vesper-warm/` | Standby warm-pool namespace holder and jail handoff helper |
 | `cmd/vesper-authz/`, `cmd/vesper-docker-ro/` | `dockerd` authorisation plugin and read-only Docker API filter |
 | `cmd/vesper-dns/`, `cmd/vesper-runc/`, `cmd/vesper-unfs/` | Container DNS forwarder, `runc` wrapper, sandboxed NFSv3 share server |
 | `cmd/vesper-stream-relay/`, `cmd/vesper-udp-relay/` | Byte-stream Unix/TCP relay (`unix-chroot`, `tcp`) and guest UDP frame relay (`MaxFlows = 1280`) |
-| `internal/` | 16 internal packages: task lifecycle, OCI bundle sizing, thin drives, drive cache, warm handoff, volumes, shares, DNS, authz, relays |
+| `internal/` | 17 internal package trees (19 Go packages): task lifecycle, OCI bundle sizing, thin drives, drive cache, warm handoff, volumes, shares, DNS, authz, relays |
 
 ## Build and test
 

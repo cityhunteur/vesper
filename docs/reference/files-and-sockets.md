@@ -56,7 +56,7 @@ Vsock ports exist on two separate virtualisation boundaries and must not be conf
 
 | Port | Listener inside microVM | Enabling condition | Purpose |
 |---|---|---|---|
-| `1025` | `vesper-console serve` (or legacy `vesper-guest-session`) | Every shim/Docker microVM | Guest lifecycle control (`MOUNT_ROOT`, `CONFIGURE`, `RUN`, `EXEC`, `SIGNAL`, `RESIZE`, `PAUSE`, `RESUME`, `RELEASE`) |
+| `1025` | `vesper-console serve` | Every shim/Docker microVM | Guest lifecycle control (`MOUNT_ROOT`, `UNMOUNT_ROOT`, `CONFIGURE`, `RUN`, `EXEC`, `SIGNAL`, `RESIZE`, `ABORT`, `PAUSE`, `RESUME`, `RELEASE`) |
 | `1026` | `vesper-console shares replay` | MicroVMs with host shares (`--share-net`) | Host file-edit replay fanout and single-file rebind notifications from `vesper-unfs fanout` |
 | `1028`, `1029`, `1030` | Guest init stdio relays | Every shim/Docker microVM | Init stdin, stdout, and stderr streams; exec sessions allocate 4-port blocks from `1032` onwards |
 | `1040` | System VM `dockersock/relay` (dialled by guest `vesper-microvm-init`) | MicroVMs with `--docker-api` (`vesper_dockerapi=1`) | Conditional relay from guest `/run/vesper/docker-api.sock` to System VM `/run/vesper/docker-ro.sock` |

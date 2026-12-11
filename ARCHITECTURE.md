@@ -238,8 +238,9 @@ runtime or control-plane modules.
     (`--fail-on never`, a manual dispatch can select `errors` or `warnings`).
   - `docs.yml`: `harness/check_docs.py --strict` and the unit tests under `harness/tests/` (every PR and every push
     to `main`).
-  - `nightly-evidence.yml`: `scripts/ci/nightly_evidence.py --check` validating the committed owner-hardware nightly
-    evidence bundle (`docs/generated/nightly-evidence.json`, `scripts/ci/nightly_evidence.py`).
+  - `nightly-evidence.yml`: `scripts/ci/nightly_evidence.py --check docs/generated/nightly` validating the committed
+    owner-hardware nightly evidence bundle (`docs/generated/nightly/manifest.json`, `docs/generated/nightly/reports/*.json`,
+    `scripts/ci/nightly_evidence.py`).
 - `docs/`: system of record ([docs/README.md](docs/README.md)). `docs/specs/` is normative; `docs/generated/` is
   machine-written.
 - `third_party/firecracker/`: vendored Firecracker OpenAPI, read by `spec::load_routes` (route table) and
@@ -313,10 +314,10 @@ State is held in `AppState` behind `std::sync::RwLock` fields on a multi-thread 
 persistence and no background work. `handle_all` reads request bodies up to `BODY_LIMIT` (`2 MiB`) and dispatches
 handlers inside `tokio::task::spawn_blocking`, catching `413`, `400` body-read errors, and `JoinError` panics (such as
 a poisoned `RwLock`) as deterministic `ErrorEnvelope` responses (`TD-019`, `TD-024`, resolved; `SHUTDOWN_GRACE = 5 s`
-in `src/bin/vesperd.rs`). Startup order in `vesperd` is: initialise `tracing`, read the entitlements file (only when
-`--entitlements-file` is given), refuse flags that belong to the other backend, apply the seatbelt profile and check it
-(ADR 0012; `--no-sandbox` skips it; `vesperd stage` and `vesperd store` also run logging, entitlement check and
-seatbelt), then start the tokio runtime. On `--backend model` it loads the baseline lock and fails if the Firecracker
+in `src/bin/vesperd.rs`). Startup order in `vesperd` is: parse CLI args, validate the entitlements file (only when
+`--entitlements-file` is given), refuse flags that belong to the other backend and apply the Seatbelt profile + canary
+check (ADR 0012; `--no-sandbox` skips it; `--sandbox-probe` exits here; `vesperd stage` and `vesperd store` also run
+entitlement check, Seatbelt, and logging), initialise `tracing`, then start the tokio runtime. On `--backend model` it loads the baseline lock and fails if the Firecracker
 revision is blank, loads routes and version from the swagger, loads the surface stub matrix, builds
 `AppState::new_with_matrix` (which validates the matrix against `documented_route_semantics`), runs `proxy::claim_socket`
 on the socket path chosen before the profile (without `--socket`: `vesperd.sock` in an owner-only runtime directory;
@@ -367,7 +368,7 @@ store list|rm` while microVMs run, each one `VESPERD` line to the agent. The jai
 bind mount on the System VM's data disk, so `--stage` can hard-link a store snapshot into a fresh jail; jail-side
 reads and writes run as uid 20000, and only the store survives a reboot. A copy into the store is refused past a
 quota of 25% of the data disk, or when it would leave less than the free-space reserve (TD-053). **Verified** by
-`tests/vesperd_systemvm.rs` (fake agent), `make systemvm-snapshot-suite` (System VM, 24 steps) and
+`tests/vesperd_systemvm.rs` (fake agent), `make systemvm-snapshot-suite` (System VM, 27 steps) and
 `make data-disk-suite` (the reboot).
 
 A `vesperd` microVM has no network unless asked: `--tap` (at most 8) gives it taps in a network namespace of its
