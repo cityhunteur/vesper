@@ -624,7 +624,7 @@ unfs_start() { # ID SPEC SQUASH -> a reason on failure (lock held, namespace up)
     --respawn-delay 1 --respawn-max 30 --respawn-period 60 --stdout /dev/null \
     --stderr-logger "/usr/local/bin/vesper-boundlog /var/log/vesper-unfs-$us_id.log 262144" \
     "$(command -v nsenter)" -- "--net=$NETNS/$us_id" /usr/bin/vesper-unfs run --unfsd "$UNFSD" --args "$UNFS/$us_id.args" \
-    --root "$UNFS_ROOT" --cgroup "$UNFS_CG/$us_id" --guest-sock "$JAIL/firecracker/$us_id/root/v.sock" \
+    --root "$UNFS_ROOT" --cgroup "$UNFS_CG/$us_id" --guest-sock "$(jail_base "$us_id")/firecracker/$us_id/root/v.sock" \
     --protect "$UNFS/$us_id.prot" $us_na $us_slow < /dev/null > /dev/null 2> "$UNFS/$us_id.err" \
     || { echo "supervise-daemon: $(head -n 2 "$UNFS/$us_id.err" | tr '\n' ' ')"; return 1; }
   rm -f "$UNFS/$us_id.err"

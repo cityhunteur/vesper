@@ -86,7 +86,11 @@ service_state() {
   fi
 }
 while IFS= read -r -t "$AGENT_IDLE_S" line; do
+  # Disable pathname globbing during command word-splitting so *, ?, [...] stay literal (re-enabled for /proc/* globs).
+  set -f
+  # shellcheck disable=SC2086
   set -- $line
+  set +f
   case "$1" in
     PING) echo PONG ;;
     HOSTFREE)

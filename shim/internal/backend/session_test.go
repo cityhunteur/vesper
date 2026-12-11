@@ -3,6 +3,7 @@ package backend
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -120,5 +121,52 @@ func TestCloseUnblocksOutputFIFO(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("session close left output blocked")
+	}
+}
+
+func TestOpenSessionErrorBeforeReadyWrapsErrBeforeExec(t *testing.T) {
+	id := "err-before-ready"
+	tmp, err := os.MkdirTemp("/tmp", "vs-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	sockPath := filepath.Join(tmp, "v.sock")
+	l, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	go func() {
+		c, e := l.Accept()
+		if e != nil {
+			return
+		}
+		defer c.Close()
+		r := bufio.NewReader(c)
+		if _, e := r.ReadString('\n'); e != nil { // CONNECT 1025
+			return
+		}
+		_, _ = io.WriteString(c, "OK 1025\n")
+		if _, e := r.ReadString('\n'); e != nil { // RUN 1028 <len> 0
+			return
+		}
+		buf := make([]byte, 2)
+		if _, e := io.ReadFull(r, buf); e != nil { // "{}"
+			return
+		}
+		_, _ = io.WriteString(c, "ERROR {\"stage\":\"prepare\",\"message\":\"volume busy\"}\n")
+	}()
+
+	m := &MicroVM{socketFn: func(string) string { return sockPath }}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err = m.OpenSession(ctx, id, 1028, []byte("{}"), false, IO{})
+	if err == nil {
+		t.Fatal("expected error from guest ERROR reply before READY")
+	}
+	if !errors.Is(err, ErrBeforeExec) {
+		t.Fatalf("expected ErrBeforeExec wrapping guest ERROR reply, got: %v", err)
 	}
 }

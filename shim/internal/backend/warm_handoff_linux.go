@@ -209,7 +209,7 @@ func ctrnsLinksDown(id string) {
 		return
 	}
 	_ = exec.Command("nsenter", "--net="+nsPath, "sh", "-c",
-		"for k in 0 1 2 3; do tc qdisc del dev eth$k ingress 2>/dev/null; ip link del vd$k 2>/dev/null; done; ip link del vn0 2>/dev/null; ip link del vs0 2>/dev/null; ip link del vh1 2>/dev/null; iptables -w -t nat -F VESPER_DNS 2>/dev/null; iptables -w -F VESPER_DNS_IN 2>/dev/null").Run()
+		"for k in 0 1 2 3; do tc qdisc del dev eth$k ingress 2>/dev/null; ip link del vd$k 2>/dev/null; done; ip link del vn0 2>/dev/null; ip link del vs0 2>/dev/null; ip link del vh1 2>/dev/null; iptables -w -t nat -F VESPER_DNS 2>/dev/null; iptables -w -F VESPER_DNS_IN 2>/dev/null; iptables -w -F VESPER_DNS_REPLY 2>/dev/null").Run()
 }
 
 // tryWarmLaunch is the single owner for handing off a standby microVM claimed at

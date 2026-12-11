@@ -128,6 +128,8 @@ func TestCreateBody(t *testing.T) {
 		"wrong type for HostConfig":   `{"HostConfig":"host"}`,
 		"wrong type for UsernsMode":   `{"HostConfig":{"UsernsMode":["host"]}}`,
 		"truncated":                   `{"HostConfig":{"UsernsMode":"host"`,
+		"internal docker-ro sock":     `{"HostConfig":{"Runtime":"vesper-runc","Binds":["/run/vesper/docker-ro.sock:/var/run/docker.sock"]}}`,
+		"internal var docker-ro sock": `{"HostConfig":{"Runtime":"runc","Mounts":[{"Type":"bind","Source":"/var/run/vesper/docker-ro.sock","Target":"/var/run/docker.sock"}]}}`,
 	}
 	for name, b := range refused {
 		if d := decide("POST", uri, b); d.Allow {

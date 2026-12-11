@@ -140,3 +140,84 @@ fn vesper_start_validates_default_runtime_flag() {
         "invalid --default-runtime must be refused"
     );
 }
+
+#[test]
+fn vesper_status_counts_listening_mappings_from_ports_json() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let run_dir = dir.path().join("run/vesper");
+    fs::create_dir_all(&run_dir).expect("create run/vesper");
+    fs::write(
+        run_dir.join("ports.json"),
+        r#"{
+            "path": "vesper-proxy -> vsock",
+            "gateway": "127.0.0.1",
+            "updated_at": "2026-12-11T00:00:00Z",
+            "mappings": [
+                {"container": "c1", "name": "web", "host": "127.0.0.1:8080", "target": "127.0.0.1:8080", "state": "listening"},
+                {"container": "c2", "name": "db", "host": "127.0.0.1:5432", "target": "127.0.0.1:5432", "state": "listening"},
+                {"container": "c3", "name": "bad", "host": "127.0.0.1:8080", "target": "127.0.0.1:8080", "state": "conflict"}
+            ]
+        }"#,
+    )
+    .expect("write ports.json");
+    let out = Command::new(vesper_bin())
+        .args(["status", "--root", dir.path().to_str().unwrap(), "--json"])
+        .output()
+        .expect("run vesper status --json");
+    let v: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("status --json must emit valid JSON");
+    assert_eq!(
+        v["published_ports"], 2,
+        "expected 2 listening mappings: {v}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn vesper_start_passes_space_separated_shares_and_rejects_whitespace() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let scripts_dir = dir.path().join("scripts/systemvm");
+    fs::create_dir_all(&scripts_dir).expect("create scripts/systemvm");
+    let capture = dir.path().join("captured-shares.txt");
+    let gen_script = scripts_dir.join("generate-launch-config.sh");
+    fs::write(
+        &gen_script,
+        format!(
+            "#!/bin/sh\nprintf '%s' \"$VESPER_SHARES\" > '{}'\nexit 1\n",
+            capture.display()
+        ),
+    )
+    .expect("write fake generate-launch-config.sh");
+    fs::set_permissions(&gen_script, fs::Permissions::from_mode(0o755)).expect("chmod gen");
+
+    // Repeatable --share flags must be space-separated (generate-launch-config.sh splits on whitespace).
+    let _ = Command::new(vesper_bin())
+        .args([
+            "start",
+            "--root",
+            dir.path().to_str().unwrap(),
+            "--share",
+            "/tmp/a",
+            "--share",
+            "/tmp/b:ro",
+        ])
+        .output()
+        .expect("run vesper start with multiple --share");
+    let got = fs::read_to_string(&capture).expect("read captured VESPER_SHARES");
+    assert_eq!(got, "/tmp/a /tmp/b:ro");
+
+    // Whitespace inside a single --share spec must fail before calling scripts.
+    let bad = Command::new(vesper_bin())
+        .args([
+            "start",
+            "--root",
+            dir.path().to_str().unwrap(),
+            "--share",
+            "/tmp/has space",
+        ])
+        .output()
+        .expect("run vesper start with whitespace share");
+    assert_eq!(bad.status.code(), Some(2));
+}

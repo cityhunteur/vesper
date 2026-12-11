@@ -76,6 +76,7 @@ type Backend interface {
 // MicroVM shells out to vesper-microvm and mke2fs.
 type MicroVM struct {
 	cacheDir string
+	socketFn func(string) string
 }
 
 // NewMicroVM returns the production backend.
