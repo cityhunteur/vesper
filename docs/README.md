@@ -24,7 +24,7 @@ microVM-isolated Docker containers (`--runtime vesper`) on macOS (Apple Silicon 
 | Reference | [reference/](reference/index.md) | Cheat sheet, CLI reference, Make targets and scripts, files/sockets/ports, formats and locks |
 | Contribute | [contribute/](contribute/index.md) | Development setup, testing, writing docs, ExecPlans, harness engineering, baseline governance, compat exceptions, quality score |
 | Architecture | [ARCHITECTURE.md](../ARCHITECTURE.md) | Layers, dependency rules, flows, invariants |
-| Specs | [specs/](specs/index.md) | Normative design, parity matrix, baseline lock, compat registry, captures |
+| Specs | [specs/](specs/index.md) | Normative design, parity matrix, baseline lock, compat registry, captures, and [formal specifications](specs/formal/index.md) |
 | Design | [design-docs/](design-docs/index.md) | Catalogue of designs, with their status and verification |
 | Design | [core-beliefs.md](design-docs/core-beliefs.md) | Engineering principles the repository follows |
 | Decisions | [design-docs/adr/](design-docs/adr/index.md) | Architecture decision records and candidates |

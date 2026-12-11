@@ -15,6 +15,7 @@ Both Markdown documents are `status: draft`. The design states requirements and 
 | File | Role | Read by |
 |---|---|---|
 | [design-v0.md](design-v0.md) | Normative product and architecture design (draft): requirements, implementation status, backends, phases, verification and test strategy, security model | humans, council rubric |
+| [formal/](formal/index.md) | Self-contained, proof-ready formal specifications (Tier 1 to Tier 4: `docker-ro`, `memadmit`, `authz`, `volumes`, `ports-and-proxy`, `vesperd-api`, `unfs-shares`, `shim-and-warmpool`) for TLA+, Lean 4, Kani, and Verus | formal verification engineers, auditors |
 | [firecracker-feature-parity.md](firecracker-feature-parity.md) | Parity matrix (draft; route and field level) and the GitHub issue eval audit with successor issues | humans, milestone reports |
 | [design-v0.baselines.lock.yaml](design-v0.baselines.lock.yaml) | Pinned upstream revisions for Firecracker, containerd and Apple Containerization, plus required parity metadata keys | `vesperd`, `baselinectl` (`src/baseline.rs`) |
 | [backend-a-parity-baseline.json](backend-a-parity-baseline.json) | Committed Backend A parity and performance capture (GH #21): lock revisions, Firecracker release and API version, compat exception summary, 19 conformance checks, two performance runs. Re-captured on 2026-12-11 at the v1.16.0 pin `d83d72b` (`517dd90`, boot p50 260 ms, `CE-0002` and `CE-0004` closed). | `make parity-baseline-check`; `Parity Baseline` workflow validates and publishes it |
