@@ -117,3 +117,26 @@ fn vesper_doctor_honours_vesper_vmlauncher_override() {
         "expected override path in detail: {virt}"
     );
 }
+
+#[test]
+fn vesper_start_validates_default_runtime_flag() {
+    let help = Command::new(vesper_bin())
+        .args(["start", "--help"])
+        .output()
+        .expect("run vesper start --help");
+    assert!(help.status.success());
+    let stdout = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        stdout.contains("--default-runtime"),
+        "expected --default-runtime in start --help:\n{stdout}"
+    );
+
+    let bad = Command::new(vesper_bin())
+        .args(["start", "--default-runtime", "crun"])
+        .output()
+        .expect("run vesper start --default-runtime crun");
+    assert!(
+        !bad.status.success(),
+        "invalid --default-runtime must be refused"
+    );
+}

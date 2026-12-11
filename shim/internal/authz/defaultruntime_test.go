@@ -70,7 +70,14 @@ func TestCreateWithoutRuntimeGetsTheDefault(t *testing.T) {
 	if d := decide("POST", create, `{"Image":"alpine","HostConfig":{"Runtime":"vesper-runc","ReadonlyRootfs":true}}`); !d.Allow {
 		t.Errorf("an explicit vesper-runc was checked as vesper: %q", d.Reason)
 	}
+	// COR-04: when default-runtime is vesper, dockerd's built-in legacy POST /build is refused with BuildKit guidance.
+	if d := decide("POST", "/v1.51/build?t=x", ""); d.Allow || !strings.Contains(d.Reason, "BUILDX_BUILDER=vesper") {
+		t.Errorf("vesper default: legacy build should be refused naming BUILDX_BUILDER=vesper, got %+v", d)
+	}
 	daemonDefault(t, `{"default-runtime":"vesper-runc"}`)
+	if d := decide("POST", "/v1.51/build?t=x", ""); !d.Allow {
+		t.Errorf("vesper-runc default: legacy build refused: %q", d.Reason)
+	}
 	for b := range vesperOnly {
 		if d := decide("POST", create, b); strings.Contains(d.Reason, "(ADR 0011)") {
 			t.Errorf("vesper-runc default: %s was checked as vesper: %q", b, d.Reason)

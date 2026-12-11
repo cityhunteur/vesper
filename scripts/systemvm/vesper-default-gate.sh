@@ -100,7 +100,8 @@ case "${ia}|${na}|${fb}" in "amd64|"*"--runtime vesper-runc"*"|x86_64") record g
   *) record g3_foreign_arch false "${detail}"; g3=false ;; esac
 
 passed=true; for s in "${steps[@]}"; do case "$s" in *'"ok":false'*) passed=false ;; esac; done
+[ "${g1}" = true ] && [ "${g2}" = true ] && [ "${g3}" = true ] || passed=false
 printf '{"steps":[%s],"passed":%s,"gate":{"g1_start_p50_ms":%s,"g1_met":%s,"g2_density":%s,"g2_met":%s,"g3_met":%s,"g4":"owner"}}\n' \
   "$(IFS=,; echo "${steps[*]}")" "${passed}" "${p50:-null}" "${g1}" "${n}" "${g2}" "${g3}" > "${REPORT}"
-echo "vesper-default-gate: measured=${passed}; G1 p50 ${p50} ms met=${g1}; G2 ${n} containers met=${g2}; G3 met=${g3}; G4 is the owner's (report: ${REPORT})"
+echo "vesper-default-gate: passed=${passed}; G1 p50 ${p50} ms met=${g1}; G2 ${n} containers met=${g2}; G3 met=${g3}; G4 is the owner's (report: ${REPORT})"
 [ "${passed}" = true ]

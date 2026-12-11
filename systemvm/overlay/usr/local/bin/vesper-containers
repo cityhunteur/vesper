@@ -148,13 +148,20 @@ prepare() {
   # the measurement of the owner's gate (D-099, D-104); it is not the default until the owner decides. The plugin reads
   # the same key to check a create that names no runtime as the default runtime's.
   dr=vesper-runc
+  dr_explicit=0
   for w in $(cat /proc/cmdline); do
     case "$w" in
-      vesper.default-runtime=vesper) dr=vesper ;;
-      vesper.default-runtime=vesper-runc) dr=vesper-runc ;;
-      vesper.default-runtime=*) echo "vesper-containers: $w is not vesper or vesper-runc; the default stays vesper-runc" >&2 ;;
+      vesper.default-runtime=vesper) dr=vesper; dr_explicit=1 ;;
+      vesper.default-runtime=vesper-runc) dr=vesper-runc; dr_explicit=1 ;;
+      vesper.default-runtime=*) echo "vesper-containers: $w is not vesper or vesper-runc; the default stays $dr" >&2 ;;
     esac
   done
+  # COR-10: vesper microVM root drives require the persistent ext4 data disk at /var/lib/vesper/state. On a diskless
+  # tmpfs boot (or when a foreign disk was refused), fall back to vesper-runc unless the operator pinned an override.
+  if [ "$dr" = vesper ] && [ "$dr_explicit" = 0 ] && ! awk '$2 == "/var/lib/vesper/state" && $3 == "ext4" {f=1} END {exit !f}' /proc/mounts; then
+    echo "vesper-containers: data disk not mounted; falling back to default-runtime=vesper-runc on tmpfs (COR-10)" >&2
+    dr=vesper-runc
+  fi
   dns_resolv
   printf '{"userns-remap":"default","authorization-plugins":["vesper-authz"],"runtimes":{"vesper-runc":{"path":"/usr/bin/vesper-runc"},"vesper":{"runtimeType":"io.containerd.vesper.v2"}},"default-runtime":"%s","containerd":"/run/containerd/containerd.sock"%s}\n' "$dr" "${hg:+,\"host-gateway-ips\":[\"$hg\"]}" > "$CONF.new" \
     && mv -f "$CONF.new" "$CONF" || refuse write-daemon-json
