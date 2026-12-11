@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": "../../src/ports/udp",
+    "crate_root": "header.rs",
+    "crate_name": "vesper_udp_header",
+    "source_files": ["header.rs"]
+  },
+  "scope": { "kind": "selected_unit", "roots": ["valid_header"] },
+  "proof": {
+    "source_root": ".",
+    "sources": [
+      { "module": "Spec", "path": "Spec.lean", "role": "specification" },
+      { "module": "Proof", "path": "Proof.lean", "role": "proof" }
+    ]
+  }
+}
