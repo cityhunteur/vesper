@@ -99,7 +99,8 @@ Stream-fatal decode errors (terminate session and trigger reconnect):
 
 #### Machine check for the header decision (T-PRT-2, partial)
 
-On x86-64 Linux with glibc, run these commands from the repository root.
+Use an unprivileged account on x86-64 Linux with glibc and either bubblewrap or
+Landlock with seccomp available. Run these commands from the repository root.
 
 ```sh
 cargo install --locked --debug cargo-anneal@0.2.0-alpha.18
