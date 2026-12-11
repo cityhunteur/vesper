@@ -27,28 +27,35 @@ private def env (k n : BitVec 128) : SymEnv
   | 0 => .scalar ⟨.i8, false, k⟩
   | _ => .scalar ⟨.i16, false, n⟩
 
+-- Separate symbolic evaluation from the execution theorem so the kernel
+-- only normalizes the scalar comparisons once.
+set_option maxHeartbeats 2000000 in
+private theorem evaluate (k n : BitVec 128)
+    (tk : truncateBitsComp .i8 k = k) (tn : truncateBitsComp .i16 n = n) :
+    (SymVal.bool decision).eval (env k n) = .bool (Spec.admits k.toNat n.toNat) := by
+  calc
+    _ = Val.bool (Spec.admits
+      (truncateBitsComp .i8 (truncateBitsComp .i8 k)).toNat
+      (truncateBitsComp .i16 (truncateBitsComp .i16 n)).toNat) := rfl
+    _ = _ := by rw [tk, tk, tn, tn]
+
 private theorem correct : Spec.headerContract Captured.program := by
   intro k n hk hn
   have tk : truncateBitsComp .i8 k = k := (truncateBitsComp_eq _ _).trans hk
   have tn : truncateBitsComp .i16 n = n := (truncateBitsComp_eq _ _).trans hn
   have args : inputs.map (SymVal.eval (env k n)) =
       [.scalar ⟨.i8, false, k⟩, .scalar ⟨.i16, false, n⟩] := by
-    dsimp only [List.map, inputs, SymVal.eval, SymScalar.eval, env]
+    change [Val.scalar ⟨.i8, false, truncateBitsComp .i8 k⟩,
+            Val.scalar ⟨.i16, false, truncateBitsComp .i16 n⟩] = _
     rw [tk, tn]
   have valid : ValidEntryArgs Captured.body_0 (inputs.map (SymVal.eval (env k n))) := by
     rw [args]
     change checkArgsMatch _ [.int .i8 false, .int .i16 false] = true
     refine checkArgsMatch_cons_iff.mpr ⟨_, _, rfl, checkVal_int_iff.mpr ⟨k, rfl, hk⟩, ?_⟩
     exact checkArgsMatch_cons_iff.mpr ⟨_, [], rfl, checkVal_int_iff.mpr ⟨n, rfl, hn⟩, rfl⟩
-  have result : (SymVal.bool decision).eval (env k n) =
-      .bool (Spec.admits k.toNat n.toNat) := by
-    change Val.bool (Spec.admits
-      (truncateBitsComp .i8 (truncateBitsComp .i8 k)).toNat
-      (truncateBitsComp .i16 (truncateBitsComp .i16 n)).toNat) = _
-    rw [tk, tk, tn, tn]
   have run := symRunSteps_entry_behavior (p := Captured.program) (defId := 0)
     rfl rfl (env k n) valid execute
-  rw [args, result] at run
+  rw [args, evaluate k n tk tn] at run
   exact ⟨run.2.2.2.2, run.2.2.2.1, run.2.2.1⟩
 
 public theorem verify : Expected.claim := by
