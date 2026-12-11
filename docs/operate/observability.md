@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: reference
 audience: operators
 ---
@@ -15,23 +15,25 @@ Only capabilities that exist are documented; missing ones are listed under [Gaps
 
 | Signal | Implemented? | Library / format | Local destination | Production destination |
 |---|---|---|---|---|
-| Structured logs | No | Plain `println!`/`eprintln!` only; no `log` or `tracing` crate in `Cargo.toml` | `run/vesperd.log`, `run/vesper-proxy.log` when started by `make dev-up` | n/a |
+| Structured logs | Partial (`vesperd`, `vesper-proxy`) | `tracing` + `tracing-subscriber` (`VESPER_LOG`, default `info`) in `vesperd` and `vesper-proxy`; plain `println!`/`eprintln!` in other binaries | `run/vesperd.log`, `run/vesper-proxy.log`, `run/vesper/vesper-proxy.log` | n/a |
 | Metrics | No | `PUT /metrics` validates the path by creating the file empty (`create` + `append` open), stores it in `AppState`, and never writes to it ([src/api/logger_metrics.rs](../../src/api/logger_metrics.rs)) | n/a | n/a |
 | Traces | No | none | n/a | n/a |
 | Health / readiness | Partial | `GET /` returns instance info and `GET /version` the pinned Firecracker version ([src/api.rs](../../src/api.rs)); `vesperd` prints `vesperd listening on <socket>` once bound | the API socket | n/a |
 | Dashboards | No | none | n/a | n/a |
 | Alerts | No | none | n/a | n/a |
 
-What the binaries do emit (**Verified** by grep of `src/`): each tool prints one success line to stdout
-(`generated metadata at …`, `golden contract is up to date: …`, `wrote image manifest: …`) and the error string to
-stderr with exit code 1. `vesper-proxy` prints `vesper-proxy failed: <err>` on fatal errors only; per-connection
-failures are not logged.
+What the binaries emit (**Verified** against `src/`): `vesperd` and `vesper-proxy` emit structured `tracing` lines to
+stderr (`VESPER_LOG`, default `info`), including per-request lines on `--backend model` (`id=`, `method=`, `path=`,
+`status=`, `ms=`) and per-connection accept/close/error lines on `--backend systemvm` and in `vesper-proxy` (`conn=`,
+`ms=`, plus `tracing::warn!` on relay errors). Governance and CLI tools print one status line to stdout and error
+strings to stderr with non-zero exit codes.
 
 ## Correlation
 
-None. There are no request IDs or trace context. The only correlation handle is the deterministic `ErrorEnvelope`,
-whose `path`, `method`, `code` and `baseline_firecracker_revision` fields identify the route template and the pinned
-baseline a response was produced against.
+`vesperd --backend model` assigns a process-local `id=` to each request log line, and `vesperd --backend systemvm` and
+`vesper-proxy` assign a process-local `conn=` to each relayed connection; there is no cross-bridge trace propagation.
+Every `--backend model` error also returns a deterministic `ErrorEnvelope` (`path`, `method`, `code`,
+`baseline_firecracker_revision`).
 
 ## Key metrics and events
 
@@ -45,9 +47,10 @@ The durable signals this project relies on are artifacts rather than live teleme
   `probe-ok`, `stopped`, …) from `vesper-vmlauncher`; `run/systemvm/vmlauncher.log` (those lines for the VM kept
   up by `make systemvm-up`, plus bridge errors on stderr) and `run/systemvm/control-report.json` and `run/systemvm/services-report.json`
   (`steps[]` with `name`, `ok`, `detail`, `elapsed_ms`, and `passed`) from `systemvmctl control suite` and
-  `services-suite`; the agent's `HEALTH` line (`packages_ready`, `services_ready`, OpenRC state per service,
-  `containerd_ok`, `docker_ok`, `docker_version`); guest logs through `systemvmctl control logs
-  <messages|containerd|docker>` (`/var/log/messages` holds the `supervise-daemon` respawn lines);
+  `services-suite`; the agent's `HEALTH` line (16 JSON fields: `packages_ready`, `services_ready`, `services`
+  (`containerd`, `docker`, `vesper-agent`), `containerd_ok`, `docker_ok`, `docker_version`, `kvm`, `tun`, `ip`,
+  `containers`, `authz`, `legacy_store`, `dns`, `share_servers_down`, `handlers`, `handlers_max`); guest logs through
+  `systemvmctl control logs <messages|containerd|docker>` (`/var/log/messages` holds the `supervise-daemon` respawn lines);
   `run/vesper/vesper-proxy.log` and `run/systemvm/docker-smoke-report.json` from `make docker-up` and
   `make docker-smoke`; `run/systemvm/reliability-report.json` (sections per suite, boot statistics and drift, leak
   snapshots, `failures[] {step, reason, evidence}`, `passed`) and `run/systemvm/reliability.log` from

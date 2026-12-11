@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: cityhunteur
-last_reviewed: 2026-11-23
+last_reviewed: 2026-12-11
 ---
 
 # Vesper: Firecracker‑compatible microVM runtime on macOS using Apple Virtualization
@@ -15,7 +15,7 @@ Vesper has two goals, and the first leads (decision D-011).
 
 No consumer of the Firecracker API exists in this repository beyond the contract tests. The intended consumers are clients written for Firecracker’s API, such as tooling in the style of firecracker-containerd.
 
-Neither goal is met yet. The Docker commands work today without `vesperd`, on runc containers in the System VM. `vesperd` drives a real microVM by default (ADR 0007, D-063); only `--backend model`, for development and tests, answers from memory. [Implementation status](#implementation-status-as-of-2026-11-11-commit-9c5a865) says what exists and what comes next.
+Both goals run on Backend A (Apple Silicon M3 or later, macOS 15+): `vesperd` drives a real jailed Firecracker microVM by default (ADR 0007, D-063; `--backend model` answers from memory for development and tests), and Docker containers run on the `vesper` microVM runtime by default (`D-140`, with `--runtime vesper-runc` available as an explicit fallback). Parity GA awaits a Linux Firecracker reference baseline (`CE-0003`) and upstream suite pass set (`CE-0001`); cross-hardware GA awaits Backend B (`GH #56`). [Implementation status](#implementation-status) says what exists and what comes next.
 
 ## Terms
 
@@ -23,8 +23,8 @@ Neither goal is met yet. The Docker commands work today without `vesperd`, on ru
 * **microVM**: a Firecracker virtual machine inside the System VM. The document names the System VM or a microVM and does not use “guest” alone.
 * **Backend A**: stock Firecracker in the System VM, on KVM through nested virtualisation.
 * **Backend B**: a native macOS implementation of the Firecracker API and device model on Apple’s virtualisation frameworks.
-* **Docker path**: dockerd → containerd → runc in the System VM. The container is a set of processes in the System VM.
-* **microVM path**: a containerd client that names the runtime `io.containerd.vesper.v2` (today only `ctr`) → the shim → Firecracker → runc inside the microVM.
+* **Docker path**: dockerd → containerd → `vesper` (`containerd-shim-vesper-v2` → Firecracker → `runc` inside the microVM, the default since `D-140`), or the explicit fallback `--runtime vesper-runc` / `runc` (processes in a remapped user namespace in the System VM).
+* **microVM path**: a containerd client (`dockerd` by default, or `ctr --runtime io.containerd.vesper.v2`) → the shim → Firecracker → `runc` inside the microVM.
 * **Shim**: `containerd-shim-vesper-v2`, the containerd runtime v2 shim. containerd starts every container through a shim, so the shim is the one integration point with containerd. ([GitHub][3])
 * **vsock bridge**: the Unix socket that `vesper-vmlauncher` serves on macOS. A client names a System VM vsock port and the bridge connects it.
 * **Share**: a macOS directory that the System VM mounts over virtio-fs so that containers can bind-mount it.
@@ -49,11 +49,11 @@ Non-goals:
 * A general virtual machine manager. Vesper runs Firecracker microVMs and the one System VM that hosts them.
 * Changes or extensions to the Firecracker API. `vesperd` accepts the pinned API and nothing else.
 
-## Implementation status (as of 2026-11-11, commit 9c5a865)
+## Implementation status
 
-This section records how far the code is from this design. The requirements in the later sections still stand.
+This section records how far the code is from this design as of 2026-12-11 (`D-140`). The requirements in the later sections still stand.
 
-Every status label in this document is a snapshot at `9c5a865`, except the baseline-revision labels that GH #162 refreshed, the System VM storage labels that GH #164 refreshed and the `vesperd` backend and snapshot labels that GH #156 (ADR 0007 slices 4 and 5) refreshed on 2026-11-12. The [parity matrix](firecracker-feature-parity.md) and the [milestone log](../progress/symphony-milestones.md) hold the running status; the labels are refreshed when the design is next revised.
+Every status label in this document was refreshed on 2026-12-11. Ongoing milestone history is recorded in the [parity matrix](firecracker-feature-parity.md) and the [milestone log](../progress/symphony-milestones.md).
 
 ### Labels
 
@@ -74,11 +74,11 @@ All runtime evidence comes from one developer machine (Apple M3 Pro). No CI job 
 
 | Phase | Exit criterion status | Proven, and by what | Missing | Tracker |
 | --- | --- | --- | --- | --- |
-| [0: Repository, packaging and API contract](#phase-0-repository-packaging-and-api-contract) | Coverage and errors: [Meets the requirement](#phase-0-exit-criterion). Socket stability: removed as a criterion, with no measurable form (D-079). | All 38 pinned routes have handlers with deterministic, baseline-stamped errors: `cargo test` (259 tests after GH #162 on 2026-11-11, of which `tests/api_contract.rs` holds 122), `make contract-check`, `make surface-matrix-check` and `make behavior-matrix-check`, all in CI. The behavior matrix pins 173 cases across the 38 operations. `vesper-proxy` forwards to unix, tcp and vsock upstreams. CI enforces the baseline lock and the compat registry. | Deliverables: logging and metrics (TD-007); packaging (TD-046). Behaviour-level proof is thinner than route coverage (TD-003). | GH #59 |
-| [1: System VM bring-up](#phase-1-system-vm-bring-up) | [Meets the requirement](#phase-1-exit-criterion), with the bridge allow-list in place (TD-027, resolved 2026-11-12). | 200 of 200 probed boots under the 5 s threshold (`make systemvm-boot-smoke`; milestone log, WOR-27). `make systemvm-control-suite`, `make systemvm-services-suite`, `make docker-smoke` and `make systemvm-reliability` (default 50 boots plus those suites; WOR-21). `docker version` and a trivial container work from macOS. | The System VM reinstalls its packages on every boot and keeps task drives in tmpfs (TD-025); its other state persists on a data disk (GH #164). The vsock bridge reaches every System VM vsock port (TD-027). No packaged service (TD-046). | GH #54 (closed) |
-| [2: Backend A runs stock Firecracker microVMs](#phase-2-backend-a-runs-stock-firecracker-microvms) | [Not met](#phase-2-exit-criterion) (CE-0001, CE-0003) | Nested-virtualisation gating (`systemvmctl backend-select`). Jailed stock Firecracker v1.16.0 microVMs: `make systemvm-microvm-suite`, `make systemvm-rootfs-suite`, `make systemvm-workload-suite`. `make systemvm-parity-baseline`: 19 API conformance checks and two performance runs, committed as [backend-a-parity-baseline.json](backend-a-parity-baseline.json). `make systemvm-vesperd-suite` (19 steps): `vesperd`, on its default backend since D-063, boots, pauses, resumes, snapshots and stops a jailed microVM through its own socket, with Firecracker's responses byte for byte; `make systemvm-snapshot-suite` stages files and loads a snapshot in a new process; `make systemvm-replay-suite` replays the 173 behaviour-matrix cases (170 match, 3 are x86_64-only). | `vesperd`'s bounds differ from Firecracker (CE-0007). The upstream Firecracker suite is not run (CE-0001). The System VM runs Firecracker release v1.16.0, not the pinned commit (CE-0002). No Linux baseline exists (CE-0003). MicroVMs have no network device (TD-032). | GH #156 |
-| [3: containerd shim v2](#phase-3-containerd-shim-v2) | [Met](#phase-3-exit-criterion) for dockerd's containers with the opt-in `--runtime vesper`, within ADR 0011's recorded deviations (D-091; GH #53) | For `ctr`: `make ctr-conformance`, 74 of 74 steps in four suites (shim 22, bundle 15, restart 18, exec 19), committed as [ctr-conformance-baseline.json](ctr-conformance-baseline.json) (generated 2026-11-09 at `74e6544`). `go test` runs in `shim-tests.yml`. For dockerd, opt-in: `docker run --runtime vesper` runs the container in a microVM on the default bridge (ADR 0011 slice 2, `make systemvm-docker-microvm-suite` 9 of 9); runc stays the default (D-066). | dockerd's default runtime is not the microVM (GH #53, D-066); user-defined networks, shares and the Phase 4 suites on `vesper` are ADR 0011 slices 3 and 4. `Pause`, `Resume`, `Checkpoint` and `Update` (TD-042). Root drives are copied per task and never pruned (TD-035). | GH #103 |
-| [4: Docker Desktop experience on macOS](#phase-4-docker-desktop-experience-on-macos) | [Not met](#phase-4-exit-criterion) (GH #53, TD-005) | For the Docker path, from macOS through `vesper-proxy`: `make docker-conformance` (25 steps), `make ports-suite` (12), `make binds-suite` (20), `make dns-suite` (12), `make workflow-suite` (8) and `make crossarch-suite` (9). Step counts are from [TESTING.md](../contribute/testing.md) and the milestone log. Host-edit events were delivered by GH #150; the residuals are in TD-038. | The containers are not microVMs (GH #53). No path carries a share into a microVM (TD-049). No pass in CI (TD-005). UDP and non-loopback ports (TD-037). `host.docker.internal` (TD-039). | GH #53 |
+| [0: Repository, packaging and API contract](#phase-0-repository-packaging-and-api-contract) | Coverage and errors: [Meets the requirement](#phase-0-exit-criterion). Socket stability: removed as a criterion, with no measurable form (D-079). | All 38 pinned routes have handlers with deterministic, baseline-stamped errors: `cargo test` (404 tests on 2026-12-11, of which `tests/api_contract.rs` holds 123), `make contract-check`, `make surface-matrix-check`, `make behavior-matrix-check`, and `tests/api_replay.rs`, all in CI. The behavior matrix pins 173 cases across the 38 operations. `vesper-proxy` forwards to unix, tcp and vsock upstreams with connection caps and `tracing` logging. All three macOS daemons enforce deny-by-default Seatbelt profiles (ADR 0012). CI enforces the baseline lock and the compat registry. | Deliverables: full signed macOS installer / Homebrew asset bootstrap (`TD-046`, `TD-121`); structured metrics/audit logging (`TD-007`). | GH #59 |
+| [1: System VM bring-up](#phase-1-system-vm-bring-up) | [Meets the requirement](#phase-1-exit-criterion), with the bridge allow-list in place (TD-027, resolved 2026-11-12). | 200 of 200 probed boots under the 5 s threshold (`make systemvm-boot-smoke`; milestone log, WOR-27). `make systemvm-control-suite`, `make systemvm-services-suite`, `make docker-smoke` and `make systemvm-reliability` (default 50 boots plus those suites; WOR-21). The vsock bridge enforces `bridge_allowed_ports` (`1024, 2375, 2400, 2401`). `docker version` and containers work from macOS. | The System VM reinstalls its packages on every boot (`TD-025`); container, image, volume and `vesperd` store state persist on the data disk (`GH #164`). No signed packaged service (`TD-046`). | GH #54 (closed) |
+| [2: Backend A runs stock Firecracker microVMs](#phase-2-backend-a-runs-stock-firecracker-microvms) | [Not met](#phase-2-exit-criterion) (CE-0001, CE-0003) | Nested-virtualisation gating (`systemvmctl backend-select`). Jailed stock Firecracker v1.16.0 (`d83d72b`, `CE-0002` closed) microVMs: `make systemvm-microvm-suite`, `make systemvm-rootfs-suite`, `make systemvm-workload-suite`. `make systemvm-parity-baseline` (re-captured 2026-12-11, boot p50 260 ms, 186.9 creates/min, 19/19 checks): [backend-a-parity-baseline.json](backend-a-parity-baseline.json). `make systemvm-vesperd-suite` (20 steps): `vesperd` (default backend since `D-063`) boots, pauses, resumes, snapshots and stops a jailed microVM through its socket with Firecracker's responses byte for byte; `make systemvm-snapshot-suite` (27 steps) stages files and loads a snapshot in a new process; `make systemvm-egress-suite` proves `--tap` and `--network nat` (ADR 0008); `make systemvm-replay-suite` replays 173 behaviour-matrix cases (170 match, 3 are x86_64-only, `CE-0010` closed); upstream Firecracker pytest suite ran on Backend A (GH #166/#172). | `vesperd`'s bounds differ from Firecracker (`CE-0007`, `CE-0008`, `CE-0009`, `CE-0011`, `CE-0012`). No Linux same-host reference baseline exists (`CE-0003`), so the upstream suite has no Linux pass set to compare against (`CE-0001`). | GH #156 |
+| [3: containerd shim v2](#phase-3-containerd-shim-v2) | [Meets the requirement](#phase-3-exit-criterion) for `ctr` and for `dockerd` (default runtime `vesper`, `D-140`), within ADR 0011's recorded deviations (`GH #53`, `GH #103`) | For `ctr`: `make ctr-conformance`, 75 of 75 steps in four suites (shim 22, bundle 15, restart 18, exec 20 incl. `exec_ports_reused` for `TD-041`), committed as [ctr-conformance-baseline.json](ctr-conformance-baseline.json). `Pause`/`Resume` implemented (`D-090`, `TD-042` done); `CE-0004` closed (`D-140`). `go test` runs in `shim-tests.yml`. For `dockerd`: `vesper` is the default runtime (`D-140`), with warm standby pool (`D-133`), thin drives + lower-layer cache (`D-134`), `make systemvm-docker-microvm-suite` (34/34), and `make vesper-default-gate` (G1/G2/G3). | `Checkpoint` and `Update` remain accepted deviations (`D-114`). No CI Apple Silicon runner (`TD-005`). | GH #103 |
+| [4: Docker Desktop experience on macOS](#phase-4-docker-desktop-experience-on-macos) | [Meets the requirement](#phase-4-exit-criterion) on Apple Silicon developer hardware (`D-140`), except CI runner availability (`TD-005`) | From macOS through `vesper-proxy` against the default `vesper` microVM runtime: `make docker-conformance` (26 steps), `make ports-suite` (21 steps, TCP and UDP on loopback), `make binds-suite` (25 steps, virtio-fs + per-microVM `vesper-unfs` NFSv3), `make dns-suite` (19 steps, incl. `host.docker.internal` via `vesper-dns`), `make workflow-suite`, `make systemvm-builder-suite` (8 steps, rootless BuildKit microVM), `make crossarch-suite` (9 steps via `--runtime vesper-runc`), and `make systemvm-confine-suite` (17 steps). Step counts are from [testing.md](../contribute/testing.md) and the nightly evidence bundle. | No pass in CI (`TD-005`). Non-loopback host binds (`TD-037`). Inotify residuals (`TD-038`). | GH #53 |
 | [5: Backend B](#phase-5-backend-b) | [Not met](#phase-5-exit-criterion) (GH #56) | Nothing. `src/platform.rs` selects Backend B only to report that it is not implemented. | All of it. Sub-issues GH #82, #83, #84, #86, #87 and #91 are open. | GH #56 |
 
 ### Next work
@@ -90,7 +90,7 @@ The order is decision D-008, as amended by D-015 and D-017. Two time-boxed items
 | Prototype: a share path into a microVM (done 2026-11-11, GH #159) | Outcome **partial** (D-020): NFSv3 from userspace `unfs3` over a TAP device. | TD-049 | — | Done. Deviations are recorded in D-020; adoption is GH #160. | The `unfs3` dependency (GH #160). |
 | Parity reference (time-boxed, D-017) | It is the other half of the Phase 2 gate, and no later step produces it before step 3 needs it. | CE-0003, CE-0001 | None. | The binary and the lock name one Firecracker revision (done 2026-11-11, GH #162; CE-0002 closed). A Linux baseline is captured on any aarch64 KVM host at the pinned revision (CE-0003). The upstream suite has been tried in the System VM and the result is recorded (CE-0001). | Nothing; a change of the pinned revision follows [baseline-governance.md](../contribute/baseline-governance.md). |
 | 1. Connect `vesperd` to Backend A (done 2026-11-22: ADR 0007 slices 1 to 6, and the System VM backend is the default, D-063) | It is the unmet Phase 2 deliverable. Until it exists the public API never drives a real microVM, and goal 1 is unproven. | GH #156, TD-045 | An ADR that settles the open questions of the [backend ownership contract](#backend-ownership-contract) (D-013, D-017): done, [ADR 0007](../design-docs/adr/0007-vesperd-to-backend-a.md) (D-022). A restriction on what the vsock bridge reaches, because this step puts a relay to Firecracker behind the bridge (TD-027, D-018): done. An owner-only default socket for `vesperd` (TD-050): done. Where snapshots persist (TD-025): done, a store on the data disk (ADR 0007 slice 5, TD-053). | A Firecracker API client creates, starts, pauses, resumes, snapshots and stops a jailed microVM in the System VM through `vesperd`, and a suite records it. | Any new listener, on macOS or in the System VM (D-013). |
-| 2. Run Docker containers in microVMs | Done 2026-11-23 for the opt-in runtime (ADR 0011, D-091): `make phase4-vesper` passes within its recorded deviations. It was the unmet Phase 3 exit criterion for dockerd. Without it the Phase 4 suites prove the Docker path, not this design. | GH #53 | Shares over NFS from `unfs3` (GH #160, D-020). A network device for each microVM (TD-032). No full root-drive copy per task (TD-035). Persistent System VM storage (TD-025). | `docker run` from macOS starts a microVM, and the Phase 4 suites pass against microVM containers, within the outcome the prototype recorded. | Nothing further, unless the prototype ends in the fallback or in a partial outcome. |
+| 2. Run Docker containers in microVMs | Done 2026-12-11 (`D-140`, ADR 0011): `vesper` is now `dockerd`'s default runtime; `make vesper-default-gate`, `make systemvm-docker-microvm-suite` (34/34), and the nightly evidence suites pass against microVM containers within the recorded deviations. `--runtime vesper-runc` stays available as an explicit fallback (including `linux/amd64` emulation). | GH #53 | Done: shares over NFS (`ADR 0009`), per-container microVM networking (`ADR 0011`), thin drives + lower-layer cache (`D-134`), warm standby pool (`D-133`), persistent System VM storage (`GH #164`), guest OCI posture (`CE-0004` closed). | `docker run` from macOS starts a microVM by default, and the Phase 4 suites pass against microVM containers. | Done (`D-140`). |
 | 3. Phase 5: Backend B | It removes the dependency on nested virtualisation. | GH #56 | Step 1. The parity reference and the differential harness (GH #87). A design for the boundary between the shim and Backend B (D-017). | The [Phase 5 exit criterion](#phase-5-exit-criterion). | Not known yet. |
 
 ## Normative baselines
@@ -122,11 +122,11 @@ All parity claims in this document are evaluated against the immutable upstream 
 * Docker replacement on macOS:
 
   * Serve the Docker Engine API on an endpoint that the Docker CLI can use unchanged.
-  * Run each Docker container in its own microVM. **Not met** (GH #53): Docker containers run on runc in the System VM. D-015 names a fallback that would change this requirement; see [Next work](#next-work).
+  * Run each Docker container in its own microVM. **Meets the requirement** (`D-140`, ADR 0011): `vesper` is `dockerd`'s default runtime; `--runtime vesper-runc` stays available as an explicit fallback (and for `linux/amd64` emulation).
   * Handle port publishing, volumes and bind mounts, image pulls, logs, exec and signals.
-  * Support `docker run --platform linux/amd64` on Apple Silicon through `binfmt_misc` and `qemu-user` inside the System VM. **Meets the requirement** on the Docker path (`make crossarch-suite`).
+  * Support `docker run --platform linux/amd64` on Apple Silicon through `binfmt_misc` and `qemu-user` inside the System VM. **Meets the requirement** via `--runtime vesper-runc` (`make crossarch-suite`, Gate G3 refuses `linux/amd64` on `vesper` with guidance to pass `--runtime vesper-runc`).
   * Optional acceleration with Rosetta for Linux, where supported and explicitly enabled. **Deferred** (until step 2 of [Next work](#next-work) is done).
-* No kernel extensions. Use Apple frameworks and user-space isolation (App Sandbox or a seatbelt profile). **Not met** (TD-046): only two of the three entitlement plists carry the App Sandbox key and no seatbelt profile exists.
+* No kernel extensions. Use Apple frameworks and user-space isolation (App Sandbox or a seatbelt profile). **Meets the requirement** ([ADR 0012](../design-docs/adr/0012-sandbox-and-signing.md)): `vesperd`, `vesper-proxy`, and `vesper-vmlauncher` apply deny-by-default Seatbelt profiles before serving (`vesperd.entitlements` and `vesper-proxy.entitlements` are empty `<dict/>`; `vesper-vmlauncher.entitlements` carries only `com.apple.security.virtualization`). Remaining macOS packaging work is tracked in `TD-046` / `TD-121`.
 * All artefacts are reproducible in CI:
 
   * The System VM image, the overlay and the shim binary. **Meets the requirement** (`systemvm-image.yml`, `shim-tests.yml`).
@@ -178,30 +178,19 @@ The table lists the components as built at `9c5a865`.
 | `baselinectl`, `compatexctl`, `contractgen` | macOS, CI | Governance: parity metadata and generated matrices, compat registry checks, golden route list. | [baseline-governance.md](../contribute/baseline-governance.md) |
 | System VM | Virtualization.framework | The pinned Alpine `virt` ISO plus an initramfs overlay that installs the pinned packages on each boot. It runs containerd and dockerd. | [ADR 0002](../design-docs/adr/0002-systemvm-overlay-via-initramfs.md), [systemvm-bringup.md](../operate/systemvm-bringup.md) |
 | `vesper-agent` | System VM | The System VM control agent, a line protocol on System VM vsock port 1024. It is not an agent inside a microVM. | [ADR 0003](../design-docs/adr/0003-systemvm-control-channel.md) |
-| System VM vsock listeners | System VM | 1024 (`vesper-agent`), 2375 (relay to the Docker socket), 2400 (`vesper-port-relay`, the System VM gateway for published ports), 2401 (`vesper-share notify`, the share notification sink). | [SECURITY.md](../security/security-model.md#trust-boundaries) |
+| System VM vsock listeners | System VM | 1024 (`vesper-agent`), 2375 (relay to the Docker socket), 2400 (`vesper-port-relay`, the System VM gateway for published ports), 2401 (`vesper-share notify`, the share notification sink). | [security-model.md](../security/security-model.md#trust-boundaries) |
 | Shim (`containerd-shim-vesper-v2`) | System VM | The Go runtime v2 shim. It runs each task as one jailed Firecracker microVM through its backend interface. | [ADR 0004](../design-docs/adr/0004-containerd-shim-in-go.md), [shim/README.md](../../shim/README.md) |
 | `vesper-microvm` | System VM | A shell script that launches, stops and cleans up one jailed Firecracker microVM. The shim calls it, and so do the `MICROVM` and `WORKLOAD` commands of the agent. | [shim/README.md](../../shim/README.md), [systemvm-bringup.md](../internals/systemvm-overlay.md#backend-a-firecracker-microvms-inside-the-system-vm-gh-18) |
 | MicroVM init and sessions | microVM | runc inside the microVM runs init and exec, driven by the shim over private vsock sessions. | [ADR 0006](../design-docs/adr/0006-guest-exec-via-runc-delegation.md) |
 
 ### Backend ownership contract
 
-This is the target design. **Provisional** (D-013 as amended by D-017; an ADR under GH #156 confirms or replaces it).
+Settled for Backend A by [ADR 0007](../design-docs/adr/0007-vesperd-to-backend-a.md) (`D-022`, `D-063`); Backend B remains open (`GH #56`).
 
 * `vesperd` is the only public control-plane endpoint, and raw backend sockets are never public ([AGENTS.md](../../AGENTS.md), invariant 1). It is authoritative for the microVMs created through it.
-* For Backend A, `vesperd` drives stock Firecracker inside the System VM. MicroVM execution and data plane stay inside the System VM. **Met** (TD-045 closed 2026-11-22, D-063): `vesperd`'s default backend relays each socket to one jailed Firecracker on the data disk, stages files into its jail and keeps snapshots in a store ([ADR 0007](../design-docs/adr/0007-vesperd-to-backend-a.md), `make systemvm-vesperd-suite`, `make systemvm-snapshot-suite`, `make systemvm-replay-suite`); `--backend model` answers from memory for development and tests.
-* The current seam between the shim and a backend is the `backend.Backend` interface in `shim/internal/backend`. It is shaped by Backend A and is not a stable boundary. For Backend A the shim implements it by calling `vesper-microvm` in the System VM, with no call to `vesperd`. The shim owns the microVMs it creates.
+* For Backend A, `vesperd` drives stock Firecracker inside the System VM. MicroVM execution and data plane stay inside the System VM. **Meets the requirement** (TD-045 closed 2026-11-22, D-063): `vesperd`'s default backend relays each socket to one jailed Firecracker on the data disk (`LAUNCHAPI` / `FCAPI` over `vesper-stream-relay unix-chroot`), stages files into its jail (`--stage` and `vesperd stage`), keeps snapshots in a data-disk store (`vesperd store`), and optionally attaches taps with NAT egress (`ADR 0008`, `make systemvm-vesperd-suite`, `make systemvm-snapshot-suite`, `make systemvm-egress-suite`, `make systemvm-replay-suite`); `--backend model` answers from memory for development and tests.
+* The current seam between the shim and a backend is the `backend.Backend` interface in `shim/internal/backend`. It is shaped by Backend A and is not a stable boundary. For Backend A the shim implements it by calling `vesper-microvm` (and the warm standby pool) in the System VM, with no call to `vesperd`. The shim owns the microVMs it creates.
 * For Backend B, `vesperd` executes microVMs on macOS. How a containerd task in the System VM reaches a microVM on macOS is not designed (D-017).
-
-The path from `vesperd` to Firecracker is not designed. The vsock bridge reaches System VM vsock ports only; the Firecracker API is a Unix socket inside each jail; the paths in API requests are macOS paths; and `vesper-microvm` boots a microVM from a configuration file, not through the API. The ADR must settle these questions before any code:
-
-1. Whether `vesperd` is a pass-through relay to one jailed Firecracker per socket, with its own state machine serving Backend B only, or a stateful front end for both backends (D-017). Questions 4, 5 and 7 arise only for a stateful front end.
-2. Where the paths in Firecracker API requests live (macOS or the System VM) and how files move between them.
-3. The relay and the launch mode that give `vesperd` an unconfigured Firecracker process.
-4. One `vesperd` per microVM, as Firecracker has one process per microVM, or one `vesperd` that multiplexes.
-5. How `vesperd` reconciles its state with running microVMs after a restart.
-6. Where snapshots persist (TD-025).
-7. How `vesperd` and the shim, two owners of one backend, stay apart. Partition comes first: disjoint microVM id prefixes and jailer uids, where every microVM has one uid today. A shared inventory, resource budget and orphan clean-up follow only if partition is not enough.
-8. Whether `vesperd` should run inside the System VM instead. That conflicts with Backend B, where `vesperd` must run on macOS ([Alternatives considered](#alternatives-considered)).
 
 Any new listener needs the owner’s confirmation.
 
@@ -252,7 +241,7 @@ Backend A runs stock Firecracker on Linux, so its parity depends on the System V
   binds from several shares share one server (GH #207, D-047); at most 40 directories below a bind and 1,024-byte
   paths (TD-067); a share's own I/O is bounded by a rate limit on its network (TD-069, D-045); read-only binds
   get no host-edit events. The patched server fixed the data loss on appends (TD-068) and on writes to a file also reachable read-only (TD-072), whole-second times (TD-066)
-  and the crash on malformed handles (TD-065). Docker containers still run on runc with virtio-fs binds (GH #53).
+  and the crash on malformed handles (TD-065). Since `D-140`, Docker containers use the `vesper` microVM runtime (with `vesper-unfs` NFSv3 binds) by default; `--runtime vesper-runc` stays available for explicit `runc` fallback with direct virtio-fs binds.
 * A microVM gets the vCPUs and memory its workload asks for. **Meets the requirement for shim microVMs** (TD-048, D-051; `make systemvm-microvm-size-suite`): a task's memory limit and CPU quota or CPU set size its microVM, within the System VM's CPUs and memory budget, and are set on the workload's cgroup in the guest. A task with no limit gets 1 vCPU and a quarter of the System VM's memory, from 256 to 1024 MiB (D-125); that size is not reserved, and the shared cap of D-107 holds what such guests use together. A guest's memory is an even number of MiB (TD-116). Deviations: a memory limit also reserves the microVM's memory in the System VM until the task is deleted, and a limit that does not fit is refused where runc would start the container; a CPU quota above the System VM's CPUs runs on the CPUs there are; the process limit, swap and CPU weight are not carried; a limit cannot be changed on a running task; a kill for memory by the guest's kernel is published as containerd's OOM event when the task exits (`docker inspect` then shows `OOMKilled`, D-129), and a kill of the whole microVM by the System VM is not.
 * Stock Firecracker runs under the jailer in the System VM. **Meets the requirement** (`make systemvm-microvm-suite`).
 * The System VM uses a NAT attachment by default, which needs no restricted entitlement. MicroVM networking is in [Networking strategy](#networking-strategy).
@@ -272,13 +261,13 @@ How Docker containers run on Backend B is not designed: containerd and the shim 
 | Option | Outcome and reason | Record |
 | --- | --- | --- |
 | Backend A only | Rejected. Nested virtualisation exists only on M3 and later, so M1 and M2 would have no path. | [Risks and limits](#risks-and-limits) |
-| `vesperd` inside the System VM | Open. No recorded reason; to be weighed in the ADR under GH #156. It conflicts with Backend B, where `vesperd` must run on macOS. | D-013 |
-| `vesperd` as a pass-through relay to one jailed Firecracker per socket, with its state machine serving Backend B only | Open; to be weighed in the ADR under GH #156. A relay avoids the multiplexing, restart and inventory questions of a stateful front end. | D-017 |
+| `vesperd` inside the System VM | Rejected in [ADR 0007](../design-docs/adr/0007-vesperd-to-backend-a.md): conflicts with Backend B, where `vesperd` must run on macOS. | D-013, ADR 0007 |
+| `vesperd` as a pass-through relay to one jailed Firecracker per socket, with its state machine serving Backend B only | Accepted for Backend A in [ADR 0007](../design-docs/adr/0007-vesperd-to-backend-a.md) (`D-063`): avoids multiplexing, restart, and inventory hazards of a stateful front end. | D-017, ADR 0007 |
 | An RPC from the shim to `vesperd` for Backend A | Rejected for Backend A: every container start would make a round trip from the System VM to macOS and depend on a macOS daemon. Open for Backend B. | D-013, [ADR 0004](../design-docs/adr/0004-containerd-shim-in-go.md) |
 | Backend B on Virtualization.framework save state instead of Firecracker’s snapshot format | Rejected. The saved state is hardware-encrypted and cannot be restored by another user or on another Mac. | [Risks and limits](#risks-and-limits) |
 | 9p for shares | Rejected: 9p is not a supported GA transport. The stated reason is variance in consistency and performance; no measurement is recorded. The share prototype does not re-examine it. | [Backend A](#backend-a), TD-049 |
 | A custom System VM image or kernel | Rejected for the image: a Linux-only build and a second image pipeline. A dedicated microVM kernel remains open (TD-033). | [ADR 0002](../design-docs/adr/0002-systemvm-overlay-via-initramfs.md) |
-| A microVM per container as opt-in, with runc as the default | Held as the fallback if the share prototype fails. It changes a hard requirement and needs the owner’s confirmation. | D-015 |
+| A microVM per container as opt-in, with runc as the default | Superseded by `D-140`: `vesper` is now `dockerd`'s default runtime, with `vesper-runc` retained as an explicit opt-in fallback. | D-015, D-140 |
 | A custom agent inside the microVM instead of runc | Not chosen: runc already owns the kernel-facing work (clone, namespaces, `pivot_root`, exec, seccomp). The ADR keeps a custom agent as its fallback. Vendoring the Kata or firecracker-containerd agent was rejected as unmaintained or mismatched with containerd 2.1. | [ADR 0006](../design-docs/adr/0006-guest-exec-via-runc-delegation.md) |
 | Rust bindings to Virtualization.framework, or an external launcher (`vfkit`, `limactl`), instead of a Swift helper | Rejected. The bindings were a new dependency with unverified coverage; an external launcher would make boot evidence depend on a tool outside the repository. | [ADR 0001](../design-docs/adr/0001-systemvm-launcher-swift-helper.md) |
 | A Rust shim, or building the shim inside the System VM | Rejected. No maintained Rust implementation of containerd’s shim framework exists; a build inside the System VM is slow and not pinned by the repository. | [ADR 0004](../design-docs/adr/0004-containerd-shim-in-go.md) |
@@ -376,7 +365,7 @@ Backend A passes the upstream integration suite as defined in [Parity harness](#
 * `Checkpoint`, a `Create` that restores from a checkpoint, and `Update`. **Accepted deviation** (D-114): they return `ErrNotImplemented`. A restore would need a whole-microVM snapshot and a reconnect of the host's vsock sessions; it is reopened when a consumer asks for it.
 * A stable boundary between the shim and a backend, as an RPC over vsock or a Unix socket. **Accepted deviation** ([ADR 0004](../design-docs/adr/0004-containerd-shim-in-go.md)): for Backend A the shim calls `vesper-microvm` directly, through the `backend.Backend` seam. The boundary for Backend B is not designed (D-017).
 * MicroVM sessions: init and exec run through runc inside the microVM, driven by the shim over private vsock sessions ([ADR 0006](../design-docs/adr/0006-guest-exec-via-runc-delegation.md), [shim-and-guest.md](../internals/shim-and-guest.md#guest-session-protocol)).
-* Exec sessions are reclaimed when they end. **Not met** (TD-041): one task accepts a bounded number of execs.
+* Exec sessions are reclaimed when they end. **Meets the requirement** (`TD-041` resolved, `make ctr-conformance` step `exec_ports_reused`): `RELEASE` returns each deleted exec's vsock port block to `freePorts`, allowing up to 16,125 concurrent open execs per task.
 * OCI bundle unpacking and a block root drive (ext4). **Meets the requirement** (`make systemvm-bundle-suite`). The storage model is in [Rootfs strategy](#rootfs-strategy).
 
 #### Phase 3 verification
@@ -400,17 +389,17 @@ containerd runs workloads on the Vesper runtime without special handling, includ
 * DNS and network defaults match Docker Desktop for the cases in `make dns-suite`, and containers can resolve `host.docker.internal`. **Meets the requirement** (TD-039, D-117): the System VM's DNS forwarder answers `host.docker.internal` and `gateway.docker.internal` with the NAT gateway, the Mac, for every container on both runtimes, with no `--add-host` or `extra_hosts` (`make dns-suite`, also with `VESPER_DOCKER_RUNTIME=vesper`).
 * `linux/arm64` is the native default on Apple Silicon.
 * `linux/amd64` runs through emulation in the System VM, and the image and container metadata report the architecture. **Meets the requirement** on the Docker path (`make crossarch-suite`).
-* No container is root on the System VM ([ADR 0010](../design-docs/adr/0010-no-container-is-systemvm-root.md), GH #194). **Meets the requirement** on the Docker path (`make systemvm-confine-suite`, 15 steps). It costs these **accepted deviations** from Docker on other hosts (D-035), each listed with its effect in [DEVELOPMENT.md](../contribute/development.md#containers-are-not-root-on-the-system-vm-adr-0010):
+* No container is root on the System VM ([ADR 0010](../design-docs/adr/0010-no-container-is-systemvm-root.md), GH #194). **Meets the requirement** (`make systemvm-confine-suite`, 17 steps). It costs these **accepted deviations** from Docker on other hosts (D-035), each listed with its effect in [development.md](../contribute/development.md#containers-are-not-root-on-the-system-vm-adr-0010):
   * `--privileged`, `--pid=host`, `--network=host`, `--ipc=host` and `--userns=host` are refused.
   * A runtime other than `vesper` (the default since `D-140`), `vesper-runc` or `runc`, and a volume with driver options, are refused.
   * dockerd's own BuildKit is refused; BuildKit builds run in a builder microVM (`make docker-builder-up`, TD-107, D-122). Under `default-runtime=vesper` dockerd's legacy `POST /build` is also refused with guidance to use `BUILDX_BUILDER=vesper` (`D-140`); under `--default-runtime vesper-runc`, `DOCKER_BUILDKIT=0` works with its steps remapped.
   * `docker swarm`, `docker service` and `docker plugin` are refused, and so is any route outside the plugin's list.
   * A container create of 1 MiB or more is refused, because dockerd does not pass such a body to the plugin.
-  * A bind of the Docker socket mounts, but the container cannot open it.
+  * A bind of `/var/run/docker.sock` receives a filtered read-only Docker API view via `vesper-docker-ro` (`D-127`, on both `vesper` and `vesper-runc`); direct binds of `/run/vesper/docker-ro.sock` are refused on all runtimes.
   * A bind source that does not exist on the System VM is refused unless it is inside a shared macOS directory.
-  * Under `--runtime runc`, a bind from a share can look owned by `nobody` for a second (TD-062 is fixed for the default runtime only), and no uid can change the attributes of a share's root directory (TD-038).
+  * Under `--runtime runc`, a bind from a share can look owned by `nobody` for a second (TD-062 is fixed for `vesper-runc`, and `vesper` microVMs mount shares over `vesper-unfs`), and no uid can change the attributes of a share's root directory (TD-038).
   * Images, containers and volumes from before remapping are not used. Volumes can be copied in with `vesper-data legacy import-volume`; images are pulled or built again.
-  * Isolation between containers is not guaranteed: they share one mapping and one kernel.
+  * On `--runtime vesper-runc` / `runc`, containers share the System VM kernel and one remapped UID/GID range; default `vesper` containers each run in their own jailed Firecracker microVM (`ADR 0011`, `D-140`).
 
 #### Phase 4 verification
 
@@ -453,7 +442,7 @@ Parity has one reference chain (D-014):
 3. Backend A stands in for the truth only for the cases where a captured Linux result agrees with it.
 4. Backend B is compared with the truth, and with Backend A where item 3 allows.
 
-The upstream integration suite targets raw Firecracker inside the System VM, not `vesperd`. Its pass set is the tests that pass on the Linux baseline of item 1. D-014 changed this from “unmodified, with no exclusions”, because the suite has kernel and architecture expectations that a nested Alpine System VM has not been shown to meet. A feasibility run of the suite in the System VM comes before anything depends on it. **Not met** (CE-0001): the suite has never been run; 19 local API checks stand in for it.
+The upstream integration suite targets raw Firecracker inside the System VM, not `vesperd`. Its pass set is the tests that pass on the Linux baseline of item 1. D-014 changed this from “unmodified, with no exclusions”, because the suite has kernel and architecture expectations that a nested Alpine System VM has not been shown to meet. **Not met** (CE-0001, CE-0003): the upstream suite ran on Backend A (GH #166/#172, `make systemvm-upstream-suite`), but no Linux reference pass set exists yet to judge equivalence; 19 local API checks (`backend-a-parity-baseline.json`) and 170/173 behaviour-matrix replays (`backend-a-behavior-replay.json`) stand in until a Linux baseline is captured.
 
 `vesperd` is checked separately, by the behavior matrix and by a differential harness (working name `vesper-parity`). Comparing Backend B with Backend A through the same `vesperd` would hide an error in `vesperd`, so the harness compares each candidate with the Linux capture. **Not met** (GH #87): no differential harness exists.
 
@@ -475,7 +464,7 @@ Each row is a check that must pass before the feature area counts as done.
 | API | Contract tests generated from the OpenAPI schema: required fields, error responses | Meets the requirement | `make contract-test` |
 | API | State-machine tests: pre-boot-only enforcement | Meets the requirement | `tests/api_contract.rs` |
 | API | Fuzzing of JSON bodies and of invalid call sequences | Not met | TD-047 |
-| Devices | Inside a microVM: virtio device enumeration, network device name and MAC address, virtio queue features | Not met | TD-032 |
+| Devices | Inside a microVM: virtio device enumeration, network device name and MAC address, virtio queue features | Partial (`make systemvm-egress-suite`, `make systemvm-docker-microvm-suite`) | ADR 0008, ADR 0011, TD-032 |
 | Networking | Outbound access and DNS; container-to-container traffic on one network; Compose service discovery and aliases | Meets the requirement on the Docker path | `make dns-suite` |
 | Networking | Localhost port forwarding through the whole forwarding chain | Meets the requirement on the Docker path | `make ports-suite` |
 | Networking | IPv6: supported, or disabled with an explicit error | Not met | TD-037, TD-039; which of the two outcomes is not decided |
@@ -498,14 +487,14 @@ Unit:
 Integration, on one machine and automated:
 
 * Boot a microVM with a kernel and initrd and assert the boot banner; add a drive, mount it inside the microVM, read and write files; a ping protocol over vsock between the System VM and a microVM; inflate and deflate the balloon and check the memory the microVM reports.
-* Add a network interface, configure an address, ping the System VM and a peer. **Not met** (TD-032).
+* Add a network interface, configure an address, ping the System VM and a peer. **Meets the requirement** for `vesperd` microVMs (`--tap` / `--network nat`, ADR 0008, `make systemvm-egress-suite`) and Docker `vesper` microVMs (ADR 0011, `make systemvm-docker-microvm-suite`); bare `ctr` tasks remain networkless (`TD-032`).
 
 End to end, from macOS against a running Vesper:
 
 * `docker run hello-world`; `docker run -p 8080:80 nginx`; `docker run --platform linux/amd64 alpine uname -m`; `docker compose up` on a small stack; a bind mount edited on macOS and observed in the container; `docker logs -f`, `docker exec -it`, `docker stop` (SIGTERM, then SIGKILL).
-* `docker build` in the System VM. **Meets the requirement** on the Docker path with the legacy builder (`make workflow-suite`, `DOCKER_BUILDKIT=0`) and with BuildKit in a builder microVM (`make systemvm-builder-suite`, TD-107, D-122). dockerd's own BuildKit stays refused under ADR 0010.
+* `docker build` in the System VM. **Meets the requirement** with BuildKit in a rootless builder microVM (`make systemvm-builder-suite`, TD-107, D-122; required under default `vesper` runtime per `D-140` / `COR-04`). Under `--default-runtime vesper-runc`, the legacy builder (`DOCKER_BUILDKIT=0`) also works (`make workflow-suite`); dockerd's own BuildKit stays refused under ADR 0010.
 
-[TESTING.md](../contribute/testing.md) lists the suites that exist, their Make targets and what each needs. Every suite writes a JSON report.
+[testing.md](../contribute/testing.md) lists the suites that exist, their Make targets and what each needs. Every suite writes a JSON report.
 
 * JUnit output from the suites. **Deferred** (until a consumer of JUnit exists).
 * A CI matrix: M3 and later runs Backend A and Backend B side by side; M1 and M2 run Backend B; Linux runs the Firecracker baseline. **Deferred** (until TD-005 is closed: no CI job can boot the System VM).
@@ -550,14 +539,14 @@ Inside the microVM the requirement is to mount the rootfs, set up the container�
 
 * NAT is the default, because it needs no restricted entitlement. ([Apple Developer][6])
 * Bridged mode for LAN-visible microVMs, where the entitlement is available. **Deferred** (until step 2 of [Next work](#next-work) is done).
-* CNI inside the System VM, with a TAP device for each microVM. **Not met** (TD-032): microVMs have no uplink. A shim microVM launched with `--share-net` has one TAP in a namespace of its own that reaches only its future share server (ADR 0009, GH #160 M2); that is not a workload network.
+* CNI inside the System VM, with a TAP device for each microVM. **Meets the requirement** for Docker `vesper` microVMs (`ADR 0011`, `make systemvm-docker-microvm-suite`: each container gets a virtio-net tap bridged into dockerd's bridge or user-defined network with `tc` anti-spoof filters and `vesper-dns`) and for `vesperd` microVMs (`--tap` / `--network nat`, `ADR 0008`, `make systemvm-egress-suite`). Bare `ctr` shim microVMs have no workload uplink (`TD-032`), only an optional isolated `--share-net` tap (`ADR 0009`).
 * The forwarding contract for published ports ([ADR 0005](../design-docs/adr/0005-published-ports-via-vsock-gateway.md)):
 
   * A TCP bind on `127.0.0.1`, and on `::1` when IPv6 is enabled, terminates in `vesper-proxy`. **Meets the requirement** (`make ports-suite`); IPv6 is not enabled.
-  * UDP ports and non-loopback addresses on macOS. **Not met** (TD-037): UDP on loopback is published since
-    2026-11-22 (`make ports-suite`, D-077); non-loopback addresses are not.
+  * UDP ports and non-loopback addresses on macOS. **Partial** (`TD-037`): UDP on loopback is published since
+    2026-11-22 (`make ports-suite`, `D-077`); non-loopback host addresses are not published (ports `< 1024` bind `0.0.0.0` only to bypass macOS privileged-loopback rules and drop non-loopback peers, `D-126`).
   * `vesper-proxy` forwards to the System VM gateway over vsock. **Meets the requirement** (`make ports-suite`).
-  * The System VM gateway forwards to the interface and port of the target microVM. **Not met** (TD-032, GH #53): the gateway reaches Docker-path containers only.
+  * The System VM gateway forwards to the interface and port of the target microVM. **Meets the requirement** (`ADR 0011`, `D-140`, `make ports-suite` against default `vesper` microVM containers and `vesper-runc`).
   * A port collision produces the same recorded error every time. **Meets the requirement** (`make ports-suite`).
 * For Backend B, network traffic routes through the System VM gateway, which acts as the network controller. **Deferred** (Phase 5, GH #56).
 * A user-space network back end on macOS for Backend B, to replace that route once it matches it on latency, packet loss and failure behaviour. **Deferred** (until step 2 of [Next work](#next-work) is done).
@@ -580,38 +569,29 @@ Firecracker relies on layers: the virtualisation boundary, seccomp, and a jailer
 * Privilege separation: `vesperd` runs unprivileged. A root helper exists only if networking needs one; it does network set-up only, validates its input, denies by default and writes an audit record for each call.
 * CPU and memory ceilings in the microVM configuration. **Meets the requirement** (TD-048, D-051): each shim microVM's vCPUs and memory come from its task's limits, and its Firecracker runs under a cgroup memory ceiling counted in the shared budget (TD-056) and, when the task has a CPU quota, a cgroup CPU limit of the quota plus a quarter of a CPU. The limits inside the guest are for the workload's benefit and are not a bound against it.
 * Process priorities and limits on macOS. **Not met** (TD-046).
-* Auditing: structured logs and metrics that record every API call. **Not met** (TD-007): no binary has logging, metrics or tracing.
-* A threat-model review and a security review before parity GA. **Not met** (TD-051): neither has an owner, and the table below is a first draft.
+* Auditing: structured logs and metrics that record every API call. **Partial** (`TD-007`): `vesperd` and `vesper-proxy` emit structured `tracing` logs (`VESPER_LOG`), while per-API audit logging and host metrics remain open.
+* A threat-model review and a security review before parity GA. **Partial** (`TD-051`): the normative threat model lives in [threat-model.md](../security/threat-model.md) and is reviewed per ADR/gate; pre-GA external security review remains open.
 
 ### Threats
 
-The components on macOS must treat every byte from the System VM as untrusted (D-016). A control-channel mechanism is required only if a row of this table names it (D-018).
-
-| Actor | Boundary crossed | Asset | Mitigation today | Required mechanism | Pointer |
-| --- | --- | --- | --- | --- | --- |
-| A process of the same user on macOS | The vsock bridge, the Docker socket and the `vesperd` socket | The four System VM vsock ports in the bridge allow-list: the agent (which can run and stop microVMs and power off the System VM), the Docker API, the port relay and the share notification sink | None against the same user. The sockets under `run/` are owner-only, which stops other users; the `vesperd` default socket is owner-only (TD-050, resolved) | A restriction on what the vsock bridge reaches (a port allow-list or a check of the peer); an owner-only `vesperd` socket | TD-027, TD-050 |
-| A hostile container on the Docker path | Container → System VM kernel, which every container shares; read-write shares → macOS files | Other containers, the System VM, and macOS files in the shares, written as the sharing user | Whatever isolation dockerd and runc apply by default; Vesper adds none and no Vesper test checks it. Only directories named at launch are shared, and a read-only share is enforced at the virtio-fs level. No container is root on the System VM, whatever flags started it: dockerd remaps every container and a default-deny authorisation plugin refuses requests outside the mapping (D-034, [ADR 0010](../design-docs/adr/0010-no-container-is-systemvm-root.md), `make systemvm-confine-suite`). Containers still share one kernel and one mapping | A microVM per container | GH #53, GH #194 |
-| A hostile workload in a microVM | microVM → shim, over its private vsock session; microVM → Firecracker and the jailer | The shim, other tasks and the System VM | The microVM boundary and the jailer (dedicated uid, pivot-root jail, cgroup limits, seccomp); the shim bounds control replies; a shim microVM from `ctr` has no network device (a `vesper` container has one, next row). For Docker containers (`vesper`), the guest's `runc` honours requested capabilities, `noNewPrivileges`, and seccomp profiles across `run` and `exec` (`CE-0004` closed, `D-140`); every microVM still shares one jailer uid | A jailer uid per owner; bare `ctr` posture hardening if untrusted `ctr` consumers arrive | CE-0004 (closed), GH #156 |
-| A hostile workload in a `vesper` container (`docker run`, default runtime since `D-140`, ADR 0011) | Guest kernel → Firecracker and the jailer; its tap → the container's network namespace and dockerd's bridge | Other containers, the System VM, the Mac and what they reach | The microVM boundary and the jailer; a network namespace owned by the System VM's initial user namespace with `INPUT` and `FORWARD` `DROP` and forwarding off; a `tc` allow-list on its tap that passes only IPv4 and ARP from the container's own MAC and address (`make systemvm-docker-microvm-suite`, step `spoofed_frames_go_nowhere`); the plugin's refusals (ADR 0011 §1). It reaches what a runc container reaches: the System VM's listeners on the bridge gateway, the Mac through the vmnet gateway, the LAN and VPNs; ADR 0008's egress policy is for `vesperd` microVMs only | Egress policy if multi-tenant isolation from LAN/VPN is required (owner accepted current scope at Gate G4, `D-140`) | [ADR 0011](../design-docs/adr/0011-docker-containers-in-microvms.md), TD-051 |
-| The holder of the Docker socket (a Docker API client) | Docker API → dockerd, through `vesper-authz` | Every container, and the System VM through the options dockerd honours | The socket is owner-only on the Mac; `vesper-authz` is default-deny and refuses what would leave the remapped user namespace (ADR 0010) or reach past a `vesper` container's microVM (ADR 0011 §1). By design the holder has dockerd's authority over every container: it can exec into, stop and remove any of them | Caller identity and authorisation per object, only if a less trusted client is ever given the socket | ADR 0010, ADR 0011 |
-| A compromised System VM | System VM → `vesper-proxy`, the launcher and, after step 1, `vesperd` | macOS listeners, files in the shares, and later the state of `vesperd` | `vesper-proxy` opens loopback TCP listeners only, from what dockerd reports. The launcher sends path names only, never file contents. Nothing limits or validates control replies | Schema validation and bounded replies in every macOS component that reads from the System VM | TD-026 |
+The authoritative threat analysis, TCB axioms, adversary classes, mitigations, and tracked residuals live in [security-model.md](../security/security-model.md) and [threat-model.md](../security/threat-model.md) (which supersede the earlier first-draft table previously kept here). The macOS components treat every byte from the System VM as untrusted (`D-016`), and a control-channel mechanism is required only if the threat model requires it (`D-018`).
 
 ### Trust boundaries and control-plane security invariants
 
 * The `vesperd` API socket and the Docker-compatible socket are local endpoints restricted to their owner:
 
-  * In the development loop both are Unix sockets under `run/`, restricted by file mode. **Meets the requirement** ([SECURITY.md](../security/security-model.md#trust-boundaries)).
+  * In the development loop both are Unix sockets under `run/`, restricted by file mode. **Meets the requirement** ([security-model.md](../security/security-model.md#trust-boundaries)).
   * The shipped default of `vesperd`. **Meets the requirement** (TD-050, resolved 2026-11-12): an owner-only socket (0600) in an owner-only runtime directory (0700).
 * Access attempts by another uid or gid are rejected and audited. **Not met** (TD-007): the kernel refuses them through the file mode; nothing in Vesper rejects or records them.
 * The vsock bridge limits what a client can reach, by a port allow-list or a check of the peer. **Meets the requirement** (TD-027, resolved 2026-11-12; D-022): the launcher connects only to 1024, 2375, 2400 and 2401 and refuses a launch config that names a bridge but no allow-list.
 * Control messages are versioned and validated against a schema, and replies are bounded. **Not met** (TD-026): the protocol carries a version number only.
-* Further control RPC mechanisms. **Deferred** (D-018, until a row of the threat table requires them): a same-user process can read any token the client can, and a compromised System VM is the peer that would hold the key. The mechanisms are:
+* Further control RPC mechanisms. **Deferred** (D-018, until a threat-model entry requires them): a same-user process can read any token the client can, and a compromised System VM is the peer that would hold the key. The mechanisms are:
 
   * capability-scoped auth tokens and replay protection on the control RPC between `vesperd` and the System VM;
   * bootstrap trust from per-boot ephemeral key material that `vesperd` generates and delivers only over an already-authenticated local channel (a 0600 file descriptor hand-off or equivalent);
   * replay defence with a monotonic nonce and a bounded timestamp window, where out-of-window and duplicate messages are rejected and audited;
   * key rotation on every System VM restart, which an administrator can also force.
-* Sinks in the System VM accept names, not content: the share notification sink can do no more than make a path inside a read-write share emit an event ([SECURITY.md](../security/threat-model.md#shared-host-directories-gh-29)).
+* Sinks in the System VM accept names, not content: the share notification sink can do no more than make a path inside a read-write share emit an event ([threat-model.md](../security/threat-model.md#shared-host-directories-gh-29)).
 
 ## Release checklist
 
@@ -620,10 +600,10 @@ The status of each item is the status of what decides it.
 | Item | Decided by |
 | --- | --- |
 | All parity tests pass against the Linux baseline | [Parity harness](#parity-harness) (CE-0003, GH #87) |
-| Backend A meets parity GA on M3 and later, with no open compat exception | [compat-exceptions.yaml](compat-exceptions.yaml) (CE-0001, CE-0003, CE-0007–CE-0013; CE-0004 closed by `D-140`) |
+| Backend A meets parity GA on M3 and later, with no open compat exception | [compat-exceptions.yaml](compat-exceptions.yaml) (open: `CE-0001`, `CE-0003`, `CE-0007`, `CE-0008`, `CE-0009`, `CE-0011`, `CE-0012`, `CE-0013`; closed: `CE-0002`, `CE-0004`, `CE-0006`, `CE-0010`) |
 | Backend B parity status is published: full parity, or a gap list with owners and dates | [Phase 5](#phase-5-backend-b) (GH #56) |
-| The baseline lock is current and cited in test reports | [Normative baselines](#normative-baselines) (GH #162; both committed captures re-taken at the new pin on 2026-11-11) |
-| The Docker replacement suite passes: compose, bind mounts, exec, logs | [Phase 4](#phase-4-docker-desktop-experience-on-macos) (GH #53) |
+| The baseline lock is current and cited in test reports | [Normative baselines](#normative-baselines) (GH #162; both committed captures re-taken at the `d83d72b` pin on 2026-12-11) |
+| The Docker replacement suite passes: compose, bind mounts, exec, logs | [Phase 4](#phase-4-docker-desktop-experience-on-macos) (GH #53, `D-140`) |
 | A 24-hour soak with 100 containers in mixed life cycles ends with zero unrecoverable daemon failures | TD-047 |
 | Performance thresholds are defined and met | [Performance thresholds](#performance-thresholds) (CE-0003, TD-033) |
 | The security review is complete: sandbox, file access, network | [Security model](#security-model) (TD-051; CE-0004 closed by `D-140`) |
@@ -636,7 +616,7 @@ The status of each item is the status of what decides it.
 * [AGENTS.md](../../AGENTS.md) and [ARCHITECTURE.md](../../ARCHITECTURE.md): how to work in the repository and how it is laid out.
 * [Parity matrix](firecracker-feature-parity.md) and [milestone log](../progress/symphony-milestones.md): the running status.
 * [ADR index](../design-docs/adr/index.md) and [decision log](../design-docs/decision-log.md): the decisions cited here.
-* [TESTING.md](../contribute/testing.md), [SECURITY.md](../security/security-model.md) and [systemvm-bringup.md](../operate/systemvm-bringup.md): suites, exposure rules and the System VM mechanisms.
+* [testing.md](../contribute/testing.md), [security-model.md](../security/security-model.md), [threat-model.md](../security/threat-model.md) and [systemvm-bringup.md](../operate/systemvm-bringup.md): suites, exposure rules and the System VM mechanisms.
 
 ## References
 

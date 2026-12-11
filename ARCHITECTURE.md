@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-22
+last_reviewed: 2026-12-11
 ---
 
 # Architecture
@@ -20,16 +20,15 @@ Terms and identifier prefixes (`TD-nnn`, `CE-nnnn`, `D-nnn`, `ADR nnnn`, `WOR-nn
 **Verified.** Vesper exposes a Firecracker-compatible control plane on macOS. The `vesperd` binary serves the pinned
 Firecracker OpenAPI route set over a Unix socket. By default it relays the socket to one jailed Firecracker in the
 System VM (see below). With `--backend model` it answers from an in-memory VM state machine, a development and test
-surface that starts no microVM, and every response produced after request extraction is either a success or a
-deterministic envelope carrying the pinned Firecracker baseline revision (the pre-extraction exceptions are listed
-in Invariant 3; [src/api.rs](src/api.rs), [src/bin/vesperd.rs](src/bin/vesperd.rs)). The repository also contains governance
+surface that starts no microVM, and every response is either a success or a
+deterministic `ErrorEnvelope` carrying the pinned Firecracker baseline revision (including `413`, `400` body-read, and `500` handler-panic paths; [src/api.rs](src/api.rs), [src/bin/vesperd.rs](src/bin/vesperd.rs)). The repository also contains governance
 tooling, a socket proxy, the System VM (its image lock, its guest overlay and its Swift launcher), and the Go
 containerd shim with its helper binaries ([shim/](shim/README.md)). Firecracker microVMs run in the System VM in two
-ways: the shim runs a containerd task of the runtime `io.containerd.vesper.v2` as one jailed microVM, and
+ways: the shim runs a containerd task of the runtime `io.containerd.vesper.v2` as one jailed microVM (dockerd's default runtime `vesper` since `D-140`, with `vesper-runc` available as an explicit fallback), and
 `vesperd` (with no `--backend` flag, or `--backend systemvm`) relays its socket byte for byte to one jailed Firecracker
 ([ADR 0007](docs/design-docs/adr/0007-vesperd-to-backend-a.md) slice 4;
 [src/bin/vesperd/systemvm.rs](src/bin/vesperd/systemvm.rs)). That backend is the default (D-063, ADR 0007 item 9); it stages
-files and creates and loads snapshots (ADR 0007 slice 5). Docker containers run on runc.
+files and creates and loads snapshots (ADR 0007 slice 5).
 
 **Intended** (per [design-v0](docs/specs/design-v0.md#backends)): parity is reached through
 staged backends. Backend A runs stock Firecracker inside a System VM, a Linux guest booted by
@@ -99,7 +98,7 @@ the Rust binaries, then the Swift launcher, then what runs inside the System VM.
 
 | Component | Responsibility | Entry point | Owns data | Source |
 |---|---|---|---|---|
-| `vesper` | Operator lifecycle CLI: `start`, `stop`, `status`, `doctor`, `logs`, `config` for the System VM, Docker ingress proxy, Docker CLI context, and optional BuildKit builder ([CLI reference](docs/reference/cli.md)) | [src/bin/vesper.rs](src/bin/vesper.rs) | `run/vesper/`, `run/systemvm/`, Docker context `vesper` | [src/systemvm.rs](src/systemvm.rs), [src/control.rs](src/control.rs), [src/platform.rs](src/platform.rs) |
+| `vesper` | Operator lifecycle CLI: `start`, `stop`, `status`, `doctor`, `context` for the System VM, Docker ingress proxy, Docker CLI context, and optional BuildKit builder ([CLI reference](docs/reference/cli.md)) | [src/bin/vesper.rs](src/bin/vesper.rs) | `run/vesper/`, `run/systemvm/`, Docker context `vesper` | [src/systemvm.rs](src/systemvm.rs), [src/control.rs](src/control.rs), [src/platform.rs](src/platform.rs) |
 | `vesperd` | Firecracker-compatible HTTP API: a byte relay to one jailed Firecracker in the System VM (`--backend systemvm`, the default, ADR 0007 and D-063), or the in-memory VM state machine (`--backend model`, for development and tests), to which it also stages files (`--stage`, `vesperd stage`), whose snapshot store it manages (`vesperd store list\|rm`), and to which it can give taps and NAT egress (`--tap`, `--network nat`, ADR 0008) (internals: [docs/internals/control-plane.md](docs/internals/control-plane.md), [docs/internals/api-state-machine.md](docs/internals/api-state-machine.md); CLI: [docs/reference/cli.md](docs/reference/cli.md)) | [src/bin/vesperd.rs](src/bin/vesperd.rs), [src/bin/vesperd/systemvm.rs](src/bin/vesperd/systemvm.rs), [src/bin/vesperd/stage.rs](src/bin/vesperd/stage.rs) | Model: in-memory `AppState`; may create log and metrics files and open drive, pmem, kernel and initrd paths during validation. System VM: none on macOS beyond its socket and `<socket>.lock`; the microVM lives as long as the process | [src/api.rs](src/api.rs); [src/proxy.rs](src/proxy.rs) and [src/control.rs](src/control.rs) for the relay |
 | `vesper-proxy` | Forward a Unix socket to a unix, tcp or vsock upstream; with `--publish-ports`, publish containers' `-p` ports on macOS loopback through guest vsock 2400 (ADR 0005) | [src/bin/vesper-proxy.rs](src/bin/vesper-proxy.rs) | The ports status file (`--ports-status`, `run/vesper/ports.json` under `make docker-up`) | [src/proxy.rs](src/proxy.rs), [src/ports.rs](src/ports.rs) |
 | `baselinectl` | Parity metadata, surface stub matrix, behavior matrix; the upstream-suite pins and the comparison of an upstream-suite run (`upstream-pins`, `upstream-compare`) | [src/bin/baselinectl.rs](src/bin/baselinectl.rs) | The two matrix files under `docs/generated/`, `artifacts/parity-metadata.json`, the `upstream-compare` report | [src/baseline.rs](src/baseline.rs) (+ `baseline/upstream`), [src/spec.rs](src/spec.rs), [src/api_matrix.rs](src/api_matrix.rs), [src/api_behavior_matrix.rs](src/api_behavior_matrix.rs) |
@@ -113,18 +112,20 @@ the Rust binaries, then the Swift launcher, then what runs inside the System VM.
 | `vesper-authz`, `vesper-runc` | `vesper-authz` is dockerd's authorisation plugin: an allow-list of Docker API routes and rules for container and volume create; with dockerd's user-namespace remap it keeps every container from being root on the System VM (ADR 0010). `vesper` (`containerd-shim-vesper-v2`) is dockerd's default runtime (`D-140`); `vesper-runc` is the explicit fallback runtime (`--runtime vesper-runc`) that runs `runc` and refreshes each share bind source's owner as the container's user sees it (TD-062) | `shim/cmd/vesper-authz`, `shim/cmd/vesper-runc` | `vesper-runc`: one line in `/run/vesper/runc-refresh` | Go: `shim/internal/{authz,runcwrap}` |
 
 The seven Rust binaries are discovered by Cargo from `src/bin/*.rs`; see [docs/reference/cli.md](docs/reference/cli.md). The
-launcher is a separate Swift package built by `make vmlauncher-build`. The five Go binaries are one module in `shim/`,
+launcher is a separate Swift package built by `make vmlauncher-build`. The ten Go binaries (`containerd-shim-vesper-v2`,
+`vesper-authz`, `vesper-console`, `vesper-dns`, `vesper-docker-ro`, `vesper-runc`, `vesper-stream-relay`, `vesper-udp-relay`,
+`vesper-unfs`, `vesper-warm`) are one module in `shim/`,
 built static for Linux arm64 by `make shim-build`; `make systemvm-overlay` puts them, `unfsd` and the guest tools in
 the System VM's initramfs.
 
 ## Domain boundaries and dependency rules
 
-**Verified** for single-path `crate::x` and `vesper::x` references in the 43 files enumerated in the `RULES`
-allowlist of [scripts/harness/check_structure.py](scripts/harness/check_structure.py), which CI checks: the 14
-top-level `src/*.rs` modules, the nine modules under `src/api/` (eight route families and the error surface), `src/baseline/upstream.rs`,
-`src/control/launchapi.rs`, `src/control/stage.rs`, `src/control/suites.rs` and its thirteen children,
-`src/proxy/relay.rs`, the five `src/systemvm/` children, `src/api_behavior_matrix/validate.rs`, `src/baseline/upstream/tests.rs`,
-`src/api_replay/tests.rs` and the twelve files of the API handler tests under `src/api/tests/` (TD-015, TD-023). That is every library file, and a
+**Verified** for single-path `crate::x` and `vesper::x` references in the 67 files enumerated in the `RULES`
+allowlist of [scripts/harness/check_structure.py](scripts/harness/check_structure.py), which CI checks: the 15
+top-level `src/*.rs` files (14 modules including `sandbox.rs`, plus `lib.rs`), the nine modules under `src/api/` (eight route families and the error surface), `src/baseline/upstream.rs`,
+`src/control/launchapi.rs`, `src/control/stage.rs`, `src/control/suites.rs` and its fourteen children,
+`src/proxy/relay.rs`, `src/ports/listen.rs`, `src/ports/udp.rs`, the five `src/systemvm/` children, `src/api_behavior_matrix/validate.rs`, `src/baseline/upstream/tests.rs`,
+`src/api_replay/tests.rs` and the fourteen files of the API handler tests under `src/api/tests/` (TD-015, TD-023). That is every library file, and a
 library file with no `RULES` row is an error. References are read from single paths, grouped `use crate::{..}`
 imports, and `super::` paths that climb to the crate root (counting inline `mod … {}` blocks). The binaries and
 `tests/` are not checked: a binary may use any library layer; `src/lib.rs` has a row for its line budget only
@@ -133,11 +134,11 @@ imports, and `super::` paths that climb to the crate root (counting inline `mod 
 | Layer | Purpose | Modules | May reference | Enforced |
 |---|---|---|---|---|
 | 0. Leaf modules | Pinned upstream contract, parity metadata, build metadata | `spec`, `baseline` (+ `baseline/upstream`, the upstream-suite pins and comparator), `compat`, `buildinfo` | nothing local | mechanical |
-| 1. Platform policy | Host capability and entitlement rules; nested-virtualization probe and backend selection (GH #17) | `platform` | nothing local | mechanical |
+| 1. Platform policy | Host capability and entitlement rules; nested-virtualization probe and backend selection (GH #17); macOS Seatbelt profiles (ADR 0012) | `platform`, `sandbox` | nothing local | mechanical |
 | 2. Control plane: `api` | State machine, dispatch, deterministic errors | `api` | `api_matrix`, `baseline`, `buildinfo`, `compat`, `platform`, `spec` | mechanical |
 | 2. Control plane: matrices | Generated route matrices; the behaviour-matrix replay (scripts, judge) | `api_matrix`, `api_behavior_matrix`, `api_replay` | `baseline`, `spec`; `api_behavior_matrix` also `api_matrix`; `api_replay` only `api_behavior_matrix` (none of them `api` since TD-020) | mechanical |
 | 2. Control plane: families | Extracted route-family handlers | `api/*` | `super` only (no `crate::` references) | mechanical |
-| 3. Runtime adapters | Socket proxying, published ports, System VM artifacts, guest control channel | `proxy`, `ports`, `systemvm` (+ `systemvm/boot_check`, `systemvm/image_lock`, `systemvm/packages`, `super` only; `systemvm/bridge` and `systemvm/data_disk`, which also name `crate::systemvm` in their tests), `control` (+ `control/launchapi`, `control/suites`, `control/suites/{bundle,restart,exec,launchapi,vesperd,snapshot,replay,egress,bounds,sharenet}`, `control/stage`, `super` only); `proxy` also has `proxy/relay` (`super` only) | `proxy` and `systemvm`: `buildinfo`, `platform`; `ports` and `control`: nothing local | mechanical |
+| 3. Runtime adapters | Socket proxying, published ports, System VM artifacts, guest control channel | `proxy` (+ `proxy/relay`, `super` only), `ports` (+ `ports/listen`, `ports/udp`, `super` only), `systemvm` (+ `systemvm/boot_check`, `systemvm/image_lock`, `systemvm/packages`, `super` only; `systemvm/bridge` and `systemvm/data_disk`, which also name `crate::systemvm` in their tests), `control` (+ `control/launchapi`, `control/stage`, `control/suites`, `control/suites/{bundle,restart,exec,launchapi,vesperd,workload,shim,rootfs,snapshot,replay,egress,bounds,sharenet}`, `super` only; `control/suites/snapshot_bounds` also names `crate::control`) | `proxy` and `systemvm`: `buildinfo`, `platform`; `ports` and `control`: nothing local | mechanical |
 | 4. Entry points | `clap` binaries | `src/bin/*` | any library layer | review |
 | 5. Tests and harness | Contract tests, sensors (CI scripts that detect drift), docs, Symphony templates | `tests/`, `src/api/tests/`, `scripts/harness/`, `harness/`, `.github/workflows/`, `docs/`, `.symphony/templates/` | may import the library; nothing imports them | review |
 
@@ -154,15 +155,14 @@ flowchart LR
   accTitle: Vesper crate intra-module dependency layers
   accDescr: Allowed dependency directions from leaf and platform modules through api, matrices, and runtime adapters to binaries.
 
-  leaf["spec / baseline / compat / buildinfo"] -.-> api["api"]
-  platform["platform"] -.-> api
+  leaf["spec / baseline / compat / buildinfo"] --> api["api"]
+  platform["platform / sandbox"] --> api
   platform --> runtime["proxy / ports / systemvm / control"]
-  leaf -. buildinfo only .-> runtime
+  leaf -- buildinfo only --> runtime
   leaf --> api_matrix["api_matrix"]
   leaf --> api_behavior_matrix["api_behavior_matrix"]
-  api --> api_matrix
+  api_matrix --> api
   api_matrix --> api_behavior_matrix
-  api --> api_behavior_matrix
   api_behavior_matrix --> api_replay["api_replay"]
   api_replay --> bins["src/bin/*"]
   api --> families["api/*"]
@@ -195,11 +195,12 @@ runtime or control-plane modules.
   interfaces, memory hotplug, snapshots, the serial, entropy and vsock devices); `src/api/` holds the extracted
   route families and the error surface ([docs/internals/api-state-machine.md](docs/internals/api-state-machine.md)).
 - `src/bin/`: the seven Rust binaries ([docs/reference/cli.md](docs/reference/cli.md)).
-- `tests/`: integration suites: `api_contract.rs`, `contract_golden.rs`, `api_replay.rs` (the behaviour replay on
-  the model backend), `upstream_compare.rs` (starts `baselinectl`), `vesperd_socket.rs` and `vesperd_systemvm.rs`
-  (start the `vesperd` binary), and `bounds_helpers.rs`, `sharenet_helpers.rs` and `vsock_peer.rs`, which run guest
-  shell helpers ([docs/contribute/testing.md](docs/contribute/testing.md)).
-- `shim/`: the Go module of the five binaries that run in the System VM ([shim/README.md](shim/README.md),
+- `tests/`: eighteen integration suites: `api_contract.rs`, `contract_golden.rs`, `api_replay.rs` (the behaviour replay on
+  the model backend), `route_parity.rs`, `listeners.rs`, `toolchain_pin.rs`, `upstream_compare.rs` (starts `baselinectl`),
+  `launch_config_contract.rs`, `vesper_cli.rs`, `proxy_cli.rs`, `vesperd_socket.rs`, `vesperd_systemvm.rs`,
+  `vesperd_sandbox.rs`, `proxy_sandbox.rs`, and `agent_protocol.rs`, `bounds_helpers.rs`, `sharenet_helpers.rs`, and
+  `vsock_peer.rs`, which test guest shell helpers ([docs/contribute/testing.md](docs/contribute/testing.md)).
+- `shim/`: the Go module of the ten binaries that run in the System VM ([shim/README.md](shim/README.md),
   [Components](#components)); `go vet` and `go test` run in `shim-tests.yml`.
 - `scripts/`: CI lint (`ci/`), the macOS dev loop (`macos/`), the System VM scripts (`systemvm/`: image and overlay
   build, the shim and `unfsd` builds, the suites that need the System VM, the upstream-suite run), harness sensors
@@ -237,15 +238,18 @@ runtime or control-plane modules.
     (`--fail-on never`, a manual dispatch can select `errors` or `warnings`).
   - `docs.yml`: `harness/check_docs.py --strict` and the unit tests under `harness/tests/` (every PR and every push
     to `main`).
+  - `nightly-evidence.yml`: `scripts/ci/nightly_evidence.py --check` validating the committed owner-hardware nightly
+    evidence bundle (`docs/generated/nightly-evidence.json`, `scripts/ci/nightly_evidence.py`).
 - `docs/`: system of record ([docs/README.md](docs/README.md)). `docs/specs/` is normative; `docs/generated/` is
   machine-written.
 - `third_party/firecracker/`: vendored Firecracker OpenAPI, read by `spec::load_routes` (route table) and
   `spec::load_info_version` (pinned version string).
-- `packaging/macos/`: entitlement plists for `vesperd`, `vesper-proxy` and `vesper-vmlauncher`. `vesperd` and
-  `vesper-proxy` read their plist at startup when `--entitlements-file` is given and are signed with it by
+- `packaging/macos/`: entitlement plists for `vesperd`, `vesper-proxy` and `vesper-vmlauncher`, plus the `launchd`
+  service template `com.vesper.systemvm.plist` (`packaging/homebrew/vesper.rb` holds the pre-release Homebrew formula).
+  `vesperd` and `vesper-proxy` read their plist at startup when `--entitlements-file` is given and are signed with it by
   `scripts/macos/sign.sh`; the launcher plist is applied by
-  `scripts/macos/build-vmlauncher.sh` at signing time; all three are linted by `scripts/ci/validate-entitlements.sh`
-  (syntax lint on macOS, required-key check on Linux CI, TD-010).
+  `scripts/macos/build-vmlauncher.sh` at signing time; all three are linted for exact required keys on every host by
+  `scripts/ci/validate-entitlements.sh` (TD-010, resolved).
 - `launcher/`: Swift package for `vesper-vmlauncher` ([launcher/README.md](launcher/README.md)).
 - `third_party/unfs3/`: the patches, the build script and the shipped `unfsd` binary of the share server, with the
   digests of its sources ([third_party/unfs3/README.md](third_party/unfs3/README.md)).
@@ -253,7 +257,7 @@ runtime or control-plane modules.
 - `systemvm/overlay/`: Alpine overlay applied to the guest at boot ([docs/internals/systemvm-overlay.md](docs/internals/systemvm-overlay.md),
   [ADR 0002](docs/design-docs/adr/0002-systemvm-overlay-via-initramfs.md)); `docs/specs/systemvm-packages.lock.yaml`
   pins the packages it installs; it carries the supervised guest agent (`vesper-agent`, [ADR 0003](docs/design-docs/adr/0003-systemvm-control-channel.md)),
-  the guest tools and services of the [Components](#components) table, and, put there by the build, the five Go
+  the guest tools and services of the [Components](#components) table, and, put there by the build, the ten Go
   binaries and `unfsd`.
 - `testdata/contracts/`: golden route list written by `contractgen`.
 - `docs/specs/systemvm-image.lock.yaml`: the pinned System VM boot image (Alpine virt ISO: URL and SHA-256, the
@@ -306,20 +310,20 @@ runtime effects) never reject. The guard does not distinguish `Running` from `Pa
 arm at the end of the dispatch table was removed (TD-022).
 
 State is held in `AppState` behind `std::sync::RwLock` fields on a multi-thread tokio runtime. There is no state
-persistence and no background work. Handlers open caller-supplied host files synchronously with `std::fs` on the
-async worker thread (log and metrics creation, kernel, initrd, drive and pmem validation) with no `spawn_blocking`,
-so a hung path stalls that thread (TD-024). Startup order in `vesperd` on the model backend is: read
-the entitlements file (only when `--entitlements-file` is given), refuse the flags that only the System VM backend
-takes, make the socket directory, apply the seatbelt profile and check it (ADR 0012; `--no-sandbox` skips it), start
-the tokio runtime,
-load the baseline lock and fail if the Firecracker revision
-is blank, load routes and version from the swagger, load the surface stub matrix, build `AppState::new_with_matrix` (which
-validates the matrix against `documented_route_semantics`), then `proxy::claim_socket` on the socket path chosen
-before the profile (without `--socket`: `vesperd.sock` in an owner-only runtime directory; refuse a directory writable by group or others, take `<socket>.lock`, refuse a live socket and a
-path that is not a socket, remove a stale one), bind, chmod the socket to `0o600`, and only then listen, so that
-no connect reaches the server through a socket that is not yet owner-only. With `--backend systemvm`
-the start branches after the entitlement check and loads no lock, route list or matrix (next section); the
-`vesperd stage` and `vesperd store` subcommands do none of this.
+persistence and no background work. `handle_all` reads request bodies up to `BODY_LIMIT` (`2 MiB`) and dispatches
+handlers inside `tokio::task::spawn_blocking`, catching `413`, `400` body-read errors, and `JoinError` panics (such as
+a poisoned `RwLock`) as deterministic `ErrorEnvelope` responses (`TD-019`, `TD-024`, resolved; `SHUTDOWN_GRACE = 5 s`
+in `src/bin/vesperd.rs`). Startup order in `vesperd` is: initialise `tracing`, read the entitlements file (only when
+`--entitlements-file` is given), refuse flags that belong to the other backend, apply the seatbelt profile and check it
+(ADR 0012; `--no-sandbox` skips it; `vesperd stage` and `vesperd store` also run logging, entitlement check and
+seatbelt), then start the tokio runtime. On `--backend model` it loads the baseline lock and fails if the Firecracker
+revision is blank, loads routes and version from the swagger, loads the surface stub matrix, builds
+`AppState::new_with_matrix` (which validates the matrix against `documented_route_semantics`), runs `proxy::claim_socket`
+on the socket path chosen before the profile (without `--socket`: `vesperd.sock` in an owner-only runtime directory;
+refuses a directory writable by group or others, takes `<socket>.lock`, refuses a live socket and a path that is not a
+socket, removes a stale one), binds, chmods the socket to `0o600`, and only then listens, so that no connect reaches
+the server through a socket that is not yet owner-only. With `--backend systemvm` the start branches after the sandbox
+setup and loads no lock, route list or matrix (next section).
 
 ### API request on `--backend systemvm`
 
@@ -346,7 +350,7 @@ sequenceDiagram
   V->>V: bind the socket (0600)
   C->>V: connect
   V->>B: new connection: CONNECT 1024, greeting, FCAPI id
-  A-->>V: OK, then socat to the API socket in the jail
+  A-->>V: OK, then vesper-stream-relay unix-chroot to the API socket in the jail
   C->>F: HTTP bytes, relayed unchanged both ways
   F-->>C: Firecracker's own response bytes
 ```
@@ -354,8 +358,9 @@ sequenceDiagram
 `vesperd` parses only the greeting, the answer to `DATA status`, `OK`, `READY` and `ERR`; on a failure of its own it closes the client connection
 with no bytes. The relay (`proxy::serve` with a `Preface` and `Bounds`) reads at most 8 KiB at a time, closes a
 connection idle for 120 s or a request unanswered for 120 s, and relays at most 16 connections (CE-0007). The lease
-ends the microVM when it closes: SIGTERM or SIGINT closes it and waits for the teardown (exit 0); the agent's close
-(Firecracker exited, the System VM went away) makes `vesperd` remove its socket and exit 1.
+ends the microVM when it closes: SIGTERM or SIGINT closes it and waits up to `STOP_WAIT` (20 s) for teardown (exit 0
+if teardown completes in time, exit 1 on timeout); the agent's close (Firecracker exited, the System VM went away)
+makes `vesperd` remove its socket and exit 1.
 
 Files reach a jail only through `vesperd` (ADR 0007 slice 5): `--stage` at start, and `vesperd stage` and `vesperd
 store list|rm` while microVMs run, each one `VESPERD` line to the agent. The jails and the snapshot store share one
@@ -451,13 +456,15 @@ artefacts in step with the pinned baseline ([docs/contribute/baseline-governance
 `vesperd` and `vesper-proxy`, starts `vesperd` on `run/vesperd.sock` and `vesper-proxy` on `run/docker.sock` with
 its upstream set to `vesperd`'s socket, so `run/docker.sock` is a second path to the API. The dev loop always passes
 `--entitlements-file packaging/macos/vesperd.entitlements`, so the plist must exist, and signs both binaries.
-`vesper-proxy` makes its listener owner-only by default (`--listen-mode`), stops on Ctrl-C or SIGTERM, and has no
-entitlement check (TD-017; [docs/reference/scripts-and-make-targets.md](docs/reference/scripts-and-make-targets.md)). Entitlement
-plists live in `packaging/macos/`. No installer, launchd or packaging manifests exist. The System VM path is
+`vesper-proxy` makes its listener owner-only by default (`--listen-mode`), enforces `--max-connections` (default 256),
+`--handshake-timeout-seconds` (default 5), `--entitlements-file` when given, and its Seatbelt profile (ADR 0012), logs
+errors via `tracing`, and stops on Ctrl-C or SIGTERM ([docs/reference/scripts-and-make-targets.md](docs/reference/scripts-and-make-targets.md)).
+Entitlement plists and a `launchd` service template (`com.vesper.systemvm.plist`) live in `packaging/macos/`, and a
+pre-release Homebrew formula lives in `packaging/homebrew/vesper.rb` (`TD-046`, `TD-121`). The System VM path is
 `make systemvm-fetch` (pinned Alpine ISO, verified), `make systemvm-launch-config`, `make vmlauncher-build`
 (ad-hoc signed Swift helper; `make systemvm-prepare` runs all of these plus `make systemvm-overlay`, which packs
 into the initramfs the guest overlay, the pinned packages (among them `socat`, `containerd`, Docker, `runc`,
-`qemu-x86_64`), the Firecracker and jailer archives, the five Go binaries of `shim/` (so it needs a Go toolchain),
+`qemu-x86_64`), the Firecracker and jailer archives, the ten Go binaries of `shim/` (so it needs a Go toolchain),
 the digest-checked `unfsd` and a copy of the baseline lock) and
 `make systemvm-boot-smoke`, which boots the VM N times, logs in on the console,
 obtains a DHCP lease from the NAT and pings the gateway, powers the guest off, and checks each boot against the 5 s
@@ -503,9 +510,11 @@ refused while Docker keeps working on tmpfs (GH #164; packages are still reinsta
 (`vesper-dns`, D-117), which gives them `host.docker.internal`. `make dns-suite` proves that, and dockerd's
 embedded DNS, aliases and external forwarding for a compose stack driven from macOS; `make workflow-suite` covers
 compose, build, `logs -f`, interactive `exec -it` and signals, and `--platform linux/amd64` now runs through `binfmt_misc` and the pinned `qemu-x86_64` in the
-System VM (`make crossarch-suite`, `vesper-arch mode` for native/emulated/unsupported). A shim or workload microVM
-has no network (TD-032), apart from the share network a shim microVM can be given: one tap in a namespace of its
-own, with no route out (ADR 0009, GH #160, `make systemvm-sharenet-suite`). A `vesperd` microVM can have taps and,
+System VM (`make crossarch-suite`, `vesper-arch mode` for native/emulated/unsupported). A bare `ctr` shim microVM or `vesper-workload` microVM
+has no workload uplink (TD-032), apart from the share network a shim microVM can be given: one tap in a namespace of its
+own, with no route out (ADR 0009, GH #160, `make systemvm-sharenet-suite`). Docker containers on the default `vesper`
+runtime receive a virtio-net tap wired into dockerd's bridge and user-defined networks with `tc` anti-spoof filtering
+and `vesper-dns` (ADR 0011, `make systemvm-docker-microvm-suite`). A `vesperd` microVM can have taps and,
 with `--network nat`, egress to public IPv4 (ADR 0008, `make systemvm-egress-suite`). Other suites that need the
 System VM are listed in [docs/contribute/testing.md](docs/contribute/testing.md).
 
@@ -521,15 +530,15 @@ or parity documents.
 
 | # | Invariant | Status | Enforced by | Verify with | See |
 |---|---|---|---|---|---|
-| 1a | `vesperd` is the only binary that serves the control-plane API. The other listeners on macOS are `vesper-proxy`'s socket, which only relays bytes (plus the vsock `CONNECT` preface); the launcher's owner-only bridge socket; and, with `--publish-ports`, loopback TCP listeners for containers' published ports, for which the proxy also reads the Docker API | Verified | `tests/listeners.rs` (TD-008): only `src/bin/vesperd.rs` serves the API router, and every listener outside test code is on its list with a reason; a new one fails the test | `cargo test --test listeners` | [src/bin/vesperd.rs](src/bin/vesperd.rs), [src/proxy.rs](src/proxy.rs) |
+| 1a | `vesperd` is the only binary that serves the control-plane API. The other listeners on macOS are `vesper-proxy`'s socket, which only relays bytes (plus the vsock `CONNECT` preface); the launcher's owner-only bridge socket; and, with `--publish-ports`, loopback TCP and UDP listeners for containers' published ports (ports `< 1024` bind `0.0.0.0` because macOS requires privilege for loopback `< 1024`, and close or drop any non-loopback peer, `D-126`), for which the proxy also reads the Docker API | Verified | `tests/listeners.rs` (TD-008): only `src/bin/vesperd.rs` serves the API router, and every listener outside test code is on its list with a reason; a new one fails the test | `cargo test --test listeners` | [src/bin/vesperd.rs](src/bin/vesperd.rs), [src/proxy.rs](src/proxy.rs) |
 | 1b | Raw Firecracker and containerd sockets stay private to the System VM | Partly verified | The guest listens on vsock 1024 (agent), 2375 (Docker relay), 2400 (port relay) and 2401 (share notification sink), none of which is a raw Firecracker or containerd socket; the agent on 1024 does reach jailed Firecracker API sockets through `FCPARITY api` and `FCAPI`, and starts `vesperd` microVMs with `LAUNCHAPI` (ADR 0007 slice 3), so 1024 is a control surface that the bridge allow-list (1024, 2375, 2400, 2401; TD-027) keeps reachable; each guest listener turns away a peer that is not the Mac, and no process in the System VM can connect to its own vsock listeners; `make docker-smoke` enumerates host sockets and expects a refused `CONNECT`, and `make docker-conformance` proves the allow-list | `make systemvm-up && make docker-up && make docker-smoke` (steps `no_raw_host_sockets`, `raw_guest_port_denied`); `make docker-conformance` (steps `bridge_allow_list_enforced`, `no_containerd_relay`) | [design-v0](docs/specs/design-v0.md#security-model), [docs/security/security-model.md](docs/security/security-model.md) |
-| 2 | Intra-crate single-path references in the 43 `RULES` files follow the layer table | Verified | `RULES` in `check_structure.py`, run by `harness-structure.yml` on `src/**` changes; a new module needs a `RULES` row (TD-018) | `python3 scripts/harness/check_structure.py --root .` | [scripts/harness/check_structure.py](scripts/harness/check_structure.py) |
-| 3 | On the model backend, every error response produced by `handle_all` is an `ErrorEnvelope` with the pinned baseline revision; on the System VM backend (ADR 0007 slice 4; `tests/vesperd_systemvm.rs`, `make systemvm-vesperd-suite` step `firecracker_error_byte_for_byte`) HTTP errors are Firecracker's own, `vesperd`'s own failures are refused or closed connections, and its startup and command-line errors are deterministic. Exceptions before extraction: a body over axum's default 2 MiB limit gets a plain `413`, a body-read failure gets a plain `400`, and a poisoned `RwLock` panics the task (TD-019) | Verified | `AppState::new_with_matrix` rejects a blank revision; `tests/api_contract.rs` asserts envelopes; `rust-tests.yml` runs `cargo test` for every `src/**` change | `make contract-test` | [tests/api_contract.rs](tests/api_contract.rs) |
+| 2 | Intra-crate single-path references in the 67 `RULES` files follow the layer table | Verified | `RULES` in `check_structure.py`, run by `harness-structure.yml` on `src/**` changes; a new module needs a `RULES` row (TD-018) | `python3 scripts/harness/check_structure.py --root .` | [scripts/harness/check_structure.py](scripts/harness/check_structure.py) |
+| 3 | On the model backend, every error response is an `ErrorEnvelope` with the pinned baseline revision (including `413` body-limit, `400` body-read, and `500` `spawn_blocking` `JoinError` paths, `TD-019`/`TD-024`); on the System VM backend (ADR 0007 slice 4; `tests/vesperd_systemvm.rs`, `make systemvm-vesperd-suite` step `firecracker_error_byte_for_byte`) HTTP errors are Firecracker's own, `vesperd`'s own failures are refused or closed connections, and its startup and command-line errors are deterministic | Verified | `AppState::new_with_matrix` rejects a blank revision; `tests/api_contract.rs` and `src/api/tests/envelopes.rs` assert envelopes; `rust-tests.yml` runs `cargo test` for every `src/**` change | `make contract-test` | [tests/api_contract.rs](tests/api_contract.rs) |
 | 4 | The golden route list equals `contractgen`'s serialisation of the pinned swagger | Verified | `contractgen --mode check` and `tests/contract_golden.rs` in `contract-tests.yml`; `tests/**` changes are covered by `rust-tests.yml` | `make contract-check` | [tests/contract_golden.rs](tests/contract_golden.rs) |
 | 5 | Generated surface stub and behavior matrices are complete and fresh | Verified | `baselinectl --mode validate-api-matrix` and `validate-api-behavior-matrix` in `rust-tests.yml`; the `validates_repo_generated_*` unit tests also fail under `cargo test` | `make surface-matrix-check`, `make behavior-matrix-check` | [docs/contribute/baseline-governance.md](docs/contribute/baseline-governance.md) |
 | 6 | Compat exceptions carry required fields, and none is open past expiry | Verified | On change only: `compatexctl` in `compat-exceptions.yml` when the registry or its code changes; no scheduled run (TD-016) | `cargo run --bin compatexctl -- --registry docs/specs/compat-exceptions.yaml` | [docs/contribute/compat-exceptions.md](docs/contribute/compat-exceptions.md) |
 | 7 | Inputs are parsed into typed structs once where they enter the crate (request bodies, registries, lock file, proxy targets, launch config); internal code never re-probes raw JSON or YAML. Exceptions: the MMDS data store is schemaless JSON by contract and is handled as `serde_json::Value`; `spec` probes the swagger as untyped `serde_yaml::Value` at load ([src/README.md](src/README.md)) | Verified | Per module: unit tests in each module; no cross-cutting lint (TD-008) | `cargo test --lib` | [src/README.md](src/README.md), [core beliefs](docs/design-docs/core-beliefs.md) |
-| 8 | Library modules stay under their error budgets; warn budgets are advisory and none is exceeded (2026-11-22, TD-015, TD-023) | Verified | Budgets in `check_structure.py` for the files with a `RULES` row (`src/api.rs` warn 2500 / error 3200; others warn 800 / error 1200) and `janitor_scan.py` (top-level `src/*.rs` only, no 800 tier: `api.rs` over 2500 warns, any other file over 1200 errors) | `python3 scripts/harness/check_structure.py --root .` | [Hotspots](#hotspots-and-decomposition-queue) |
+| 8 | Library modules stay under their error budgets; warn budgets are advisory (two files currently exceed 800 lines: `src/control/suites/snapshot.rs` at 854 and `src/ports.rs` at 835) | Verified | Budgets in `check_structure.py` for the files with a `RULES` row (`src/api.rs` warn 2500 / error 3200; others warn 800 / error 1200) and `janitor_scan.py` (top-level `src/*.rs` only, no 800 tier: `api.rs` over 2500 warns, any other file over 1200 errors) | `python3 scripts/harness/check_structure.py --root .` | [Hotspots](#hotspots-and-decomposition-queue) |
 | 9 | On macOS `vesperd`, `vesper-proxy` and `vesper-vmlauncher` apply their seatbelt profile before any thread starts (the launcher: before the VM is built) and refuse to start if it cannot be applied or its self-check fails; only `--no-sandbox` skips it, with a warning (ADR 0012) | Verified | `src/sandbox.rs`; `tests/vesperd_sandbox.rs`, `tests/proxy_sandbox.rs` and `scripts/macos/launcher-sandbox-probe.sh` on macOS CI (`systemvm-image.yml`), which also checks each hardened-runtime signature; `make validate-entitlements` checks each plist's exact key set | `cargo test --test vesperd_sandbox --test proxy_sandbox` | [ADR 0012](docs/design-docs/adr/0012-sandbox-and-signing.md), [src/sandbox.rs](src/sandbox.rs) |
 | 10 | Having a dispatch arm in `src/api.rs`, or answering `501`, does not count as parity with upstream Firecracker at the pinned revision | Verified | `tests/route_parity.rs` (TD-003): every pinned route has behaviour cases captured in the repository, which `tests/api_replay.rs` replays on the model and `make systemvm-replay-suite` on Backend A, and no API source answers `501`; the structure sensor counts dispatch arms and early bypasses | `cargo test --test route_parity` | [docs/specs/firecracker-feature-parity.md](docs/specs/firecracker-feature-parity.md), TD-003 |
 | 11 | No container is root on the System VM: dockerd remaps users, and the authorisation plugin refuses the Docker API requests that would undo it | Verified | `vesper-authz` (allow-list), `userns-remap`, `vesper-containers prepare`; `go test ./internal/authz` in `shim-tests.yml` | `make systemvm-confine-suite` | [ADR 0010](docs/design-docs/adr/0010-no-container-is-systemvm-root.md), [docs/security/threat-model.md](docs/security/threat-model.md) |
@@ -540,13 +549,9 @@ or parity documents.
 
 **Verified.** Limits recorded in the per-directory contracts that a reader of this map should know:
 
-- A poisoned `RwLock` panics the request task instead of returning an envelope; bodies over 2 MiB get a plain `413`
-  and body-read failures a plain `400` before extraction (TD-019).
-- Handlers open caller-supplied host files synchronously on the async runtime with no `spawn_blocking`; a slow or
-  hung path (network volume, FIFO) stalls the worker thread and the shutdown future (TD-024).
-- The proxy relay has no size or idle limits (TD-021); it drops per-client errors silently (TD-007); it has no
-  entitlement check (TD-017). Published ports (TCP and UDP) serve loopback peers only; a port below 1024 listens on all addresses, because macOS
-  refuses it on a loopback address without privilege, and closes every other peer (D-126). Details in
+- On the model backend, `AppState` holds 17 independent `std::sync::RwLock` fields, so concurrent HTTP requests are not serialised across fields; callers and formal models treat model-backend requests as sequential.
+- `vesper-proxy` caps concurrent connections (`--max-connections`, default 256) and handshake duration (`--handshake-timeout-seconds`, default 5), validates `--entitlements-file` when given, and logs errors via `tracing::warn!`; it does not impose a per-stream byte or idle-connection cap on long-lived Docker streams (`logs -f`, `events`, `attach`). Published ports (TCP and UDP) serve loopback peers only; a port below 1024 listens on all addresses, because macOS
+  refuses it on a loopback address without privilege, and closes or drops every other peer (D-126). Details in
   [docs/internals/control-plane.md](docs/internals/control-plane.md) and [docs/reference/cli.md](docs/reference/cli.md).
 - `make dev-up` has no idempotency guard and does not wait for `vesperd`'s socket before starting the proxy
   ([docs/reference/scripts-and-make-targets.md](docs/reference/scripts-and-make-targets.md)).
@@ -555,8 +560,7 @@ or parity documents.
   typed RPC (TD-026), and its bridge socket is host-visible and owner-only, and connects only to the guest vsock ports in `bridge_allowed_ports` (TD-027, resolved).
   GitHub's macOS runners cannot boot the System VM, so every suite that needs it runs on developer hardware only
   (TD-005).
-- The shim refuses `Checkpoint` and `Update` (D-114); exec ports are not reclaimed until the
-  task's microVM is deleted (TD-041). A `vesperd` microVM cannot be reattached: it stops when its `vesperd` process
+- The shim refuses `Checkpoint` and `Update` (D-114); exec ports are reclaimed on `Delete` (`RELEASE`, `TD-041` resolved), allowing up to 16,125 concurrent open execs per task. A `vesperd` microVM cannot be reattached: it stops when its `vesperd` process
   or the System VM restarts (TD-057).
 - A shim microVM reaches at most 40 directories below a bind's root and no path longer than 1,024 bytes (TD-067). A
   directory bind stays with the directory that was bound when macOS replaces it, as on Docker on Linux, and gives
@@ -577,13 +581,13 @@ or parity documents.
 
 ## Hotspots and decomposition queue
 
-**Verified.** As counted by `check_structure.py` on 2026-11-21, `src/api.rs` is 1958 lines, under its 2500-line
+**Verified.** As counted by `check_structure.py` on 2026-12-11, `src/api.rs` is 2043 lines, under its 2500-line
 warning budget (it was 3073 before TD-001). Eight route families and the error surface are in `src/api/`: `actions`,
 `machine_config`, `boot_source` and `logger_metrics` (the WOR-105 slice), `pmem`, and, since TD-001, `vm_config`,
 `balloon`, `mmds` and `errors`. Still in `src/api.rs`: drives, network interfaces, memory hotplug, snapshots and
 the serial, entropy and vsock devices, with the types they share; move one of them when the file nears the budget
-again. No library file trips the 800-line warning since TD-023: the behaviour matrix's validation is in
-`src/api_behavior_matrix/validate.rs` and the comparator's tests in `src/baseline/upstream/tests.rs`. Each extraction must preserve behavior, and
+again. Two library files currently exceed the advisory 800-line warning budget (both remain well under the 1200-line
+error budget): `src/control/suites/snapshot.rs` (854 lines) and `src/ports.rs` (835 lines). Each extraction must preserve behavior, and
 must leave the `("METHOD", "/path") =>` dispatch arms in `src/api.rs`, because both route-coverage sensors scan
 only that file (TD-003). The handler tests are under `src/api/tests/`, one file for each route family, with the
 shared helpers in `mod.rs` (TD-015).

@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: tutorial
 audience: users
 ---
@@ -12,7 +12,7 @@ This tutorial takes you from a fresh source checkout on Apple Silicon (M3 or lat
 
 ## Prerequisites
 
-Confirm you have the source build prerequisites listed in [Install](install.md): Rust (pinned by `rust-toolchain.toml`), Go 1.24 or later, Python 3.11 or later, Xcode Command Line Tools (Swift and `codesign`), `bsdtar`, and the Docker CLI (`docker`).
+Confirm you have the source build prerequisites listed in [Install](install.md): Rust (pinned by `rust-toolchain.toml`), Go 1.27.2 or later (`shim/go.mod`), Python 3.11 or later, Xcode Command Line Tools (Swift and `codesign`), `bsdtar`, and the Docker CLI (`docker`).
 
 Verify host capability before building:
 
@@ -72,7 +72,7 @@ To run a user-namespace-remapped `runc` container directly inside the System VM 
 You can also drive Firecracker directly through `vesperd`:
 
 ```sh
-cargo run --bin vesperd -- --backend systemvm --socket run/vesperd-quickstart.sock
+cargo run --bin vesperd -- --backend systemvm --id quickstart --socket run/vesperd-quickstart.sock
 ```
 
 In another terminal, query the Firecracker instance version over the Unix socket:

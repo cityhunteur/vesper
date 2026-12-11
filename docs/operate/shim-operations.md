@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: how-to
 audience: operators
 ---
@@ -20,16 +20,18 @@ runbook (GH #26).
    qemu, `vesper-port-relay` and `vesper-docker-relay` listen on vsock.
 3. `make docker-up` exposes the Docker API on `run/vesper/docker.sock` and publishes `-p` ports on localhost.
 
-A task runs on the Vesper runtime when a client asks for it: `ctr -n <ns> run --runtime io.containerd.vesper.v2
-IMAGE ID CMD` (from the host: `systemvmctl control ctr run NAME WORDS…`). Docker's own containers keep using runc.
+Since `D-140` (`2026-12-11`), `vesper` (`io.containerd.vesper.v2`) is `dockerd`'s default runtime on persistent
+data-disk boots (`docker run` uses it automatically; pass `--runtime vesper-runc` for the explicit `runc` fallback).
+Direct `ctr` clients select it with `ctr -n <ns> run --runtime io.containerd.vesper.v2 IMAGE ID CMD` (from the host:
+`systemvmctl control ctr run NAME WORDS…`).
 
 ## Verify
 
 | Check | Command | Expect |
 |---|---|---|
-| Whole runtime contract | `make ctr-conformance` | `ctr conformance passed (74 steps, …)` and `run/systemvm/ctr-conformance-report.json` |
+| Whole runtime contract | `make ctr-conformance` | `ctr conformance passed (75 steps, …)` and `run/systemvm/ctr-conformance-report.json` |
 | Task lifecycle only | `make systemvm-shim-suite` | 22 steps incl. `task_metrics` |
-| Exec, streams and terminals | `make systemvm-exec-suite` | 19 steps, including signals and resize |
+| Exec, streams and terminals | `make systemvm-exec-suite` | 20 steps, including signals, resize, and `exec_ports_reused` |
 | Root drive cache | `make systemvm-bundle-suite` | 15 steps |
 | Restart behaviour | `make systemvm-restart-suite` | 18 steps |
 | Committed capture still valid | `make ctr-conformance-check` | `ctr conformance report valid` (also run by the `ctr Conformance` workflow) |
@@ -47,6 +49,6 @@ See [Troubleshooting](troubleshooting.md#containerd-shim-and-system-vm-symptoms)
 
 ## Known limits
 
-Rootfs cache growth (TD-035), at most 16,125 exec sessions per task (TD-041); task checkpoint and restore are refused (D-114). After a
+Rootfs cache growth (TD-035); up to 16,125 concurrent open exec sessions per task (exec ports are reclaimed on `Delete` via `RELEASE`, `TD-041` resolved); task checkpoint and restore are refused (D-114). After a
 pause or resume whose reply is lost, repeat the same `docker pause` or `docker unpause`: the guest answers OK when the workload is
 already in that state (D-116). Hardware suites run on developer machines; CI validates their capture (TD-005).

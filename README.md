@@ -69,7 +69,7 @@ vsock 2375"]
     shim["containerd-shim-vesper-v2
 warm pool & shares"]
     mvm1["Firecracker microVM
---runtime vesper"]
+default runtime (vesper)"]
     mvm2["Firecracker microVM
 vesperd lease"]
   end
@@ -119,7 +119,7 @@ Status verified on Apple Silicon M3+ (macOS 15+, `D-140`, 2026-12-11):
 
 | Surface | Status | Evidence and limits |
 |---|---|---|
-| `vesper` lifecycle CLI | **Verified** | `start` (with `--default-runtime vesper\|vesper-runc`), `stop`, `status`, `doctor`, `logs`, `config` (`src/bin/vesper.rs`); standalone Homebrew asset bootstrap remains open (`TD-121`) |
+| `vesper` lifecycle CLI | **Verified** | `start` (with `--default-runtime vesper\|vesper-runc`), `stop`, `status`, `doctor`, `context` (`src/bin/vesper.rs`); standalone Homebrew asset bootstrap remains open (`TD-121`) |
 | `docker run` (`vesper` default runtime) | **Verified** | `vesper` is `dockerd`'s default runtime (`D-140`, `CE-0004` closed); `--runtime vesper-runc` stays available for `linux/amd64` emulation and fallback. Default 2 GiB System VM gives unreserved containers 494 MiB; use `--memory-mib 4096` (or higher) for databases, Compose stacks, and BuildKit (`TD-117`, `TD-120`) |
 | Warm standby pool and thin drives | **Verified** | `make vesper-default-gate` G1 (`< 1.5 s` p50), G2 (`10` idle containers in 2 GiB System VM), and G3 (`linux/amd64` refusal naming `--runtime vesper-runc`) enforced (`D-133`, `D-134`, `D-140`, `TD-100`) |
 | `vesper-buildkit` microVM builder | **Verified** | Rootless `buildkitd` microVM via `vesper start --builder` / `make docker-builder-up`; 8/8 `make systemvm-builder-suite` (`D-122`, `TD-112`) |

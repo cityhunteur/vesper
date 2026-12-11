@@ -1,7 +1,7 @@
 ---
 status: accepted
 owner: cityhunteur
-last_reviewed: 2026-11-13
+last_reviewed: 2026-12-11
 ---
 
 # 0008. Egress for `vesperd` microVMs: opt-in NAT to public addresses only
@@ -58,7 +58,8 @@ gave it.
 rewrite), other IP protocols (GRE, ESP, SCTP) and other ICMP types.
 
 **DNS.** The guest's resolver is its tap gateway address. The namespace DNATs port 53 (UDP and TCP) on that address
-to the System VM's IPv4 resolver, read from `/etc/resolv.conf` at launch, and that one `address:53` is the only
+to the System VM's IPv4 resolver, read from `/etc/resolv.conf.upstream` first (falling back to `/etc/resolv.conf`,
+skipping `169.254.79.1`, `vesper-dns`'s local address) at launch, and that one `address:53` is the only
 private destination either layer accepts. A `nat` launch fails closed when no IPv4 resolver is configured. The
 macOS resolver sees the guest's queries, including names that resolve to private addresses; the address filter
 still blocks those addresses. That disclosure is an accepted risk, recorded in `docs/security/threat-model.md`.
@@ -74,6 +75,9 @@ enforcement on the Mac or an egress proxy; both are out of scope here and are li
 
 - `vesperd --network none|nat` (default `none`) adds `net=nat` to `LAUNCHAPI`; `--tap NAME:ADDR/PREFIX` gives the tap
   its gateway address as the token `tapaddr=NAME:ADDR/PREFIX` (upstream's `ip addr add 172.16.0.1/30 dev tap0`).
+  Host-side validation (`src/control/launchapi.rs`) also rejects duplicate tap names, rejects `--tap NAME:ADDR/PREFIX`
+  when `--network none` is selected, requires at least one `--tap` with an address when `--network nat` is selected,
+  and rejects a gateway address equal to the subnet's network or broadcast address.
   Under `nat`, only taps with an address are routed. A tap subnet is inside RFC 1918, has a prefix length of 16 to
   30, and does not overlap another tap's subnet, `eth0`'s subnet, `172.17.0.0/16`, `198.18.0.0/15` or the resolver
   address; `vesperd` and the guest helper both check it. Every token parser (the ceiling check, `launch_stage`,
@@ -122,7 +126,8 @@ enforcement on the Mac or an egress proxy; both are out of scope here and are li
   `eth0` and run TCP, UDP, spoofed-source and DNS probes, each printed on the console.
 - **Resolver changes.** The root chains carry the resolver and `eth0`'s subnet in a signature comment; when DHCP
   changes either, the next `nat` launch replaces the chains atomically and rebuilds every running lease's namespace
-  tables for the new values, so their DNS keeps working.
+  tables for the new values, so their DNS keeps working. Between a DHCP lease change and the next `nat` launch,
+  existing `nat` leases keep the previous resolver and `eth0` subnet rules (no background DHCP hook refreshes them).
 - **Tests.** `make systemvm-egress-suite` (12 steps) judges every verdict from inside a guest, against TCP and UDP
   listeners on the System VM's addresses as the helper reports them, and compares both layers' drop counters before
   and after. One microVM has its namespace filter opened after dockerd was killed and respawned while it ran (no

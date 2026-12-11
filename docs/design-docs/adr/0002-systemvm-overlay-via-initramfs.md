@@ -1,12 +1,12 @@
 ---
 status: accepted
 owner: cityhunteur
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-11
 ---
 
 # 0002. Customise the System VM with an Alpine overlay delivered through the initramfs
 
-Date: 2026-11-06. Supersedes: none. Superseded by: none.
+Date: 2026-11-06. Supersedes: none. Superseded by: none. Amended by: GH #164 (persistent data disk), `ADR 0004`, `ADR 0009` (see [Current state](#current-state-2026-12-11)).
 
 ## Context and problem
 
@@ -23,7 +23,7 @@ We will deliver guest customisation as an Alpine `apkovl` overlay packed into a 
 the pinned initramfs (`build/systemvm/initramfs-vesper`), selected with `apkovl=/vesper/localhost.apkovl.tar.gz`
 on the kernel command line. The overlay tree lives in `systemvm/overlay/`; the extra packages are pinned by URL
 and SHA-256 in `docs/specs/systemvm-packages.lock.yaml`, downloaded into the cache, carried inside the overlay
-under `var/lib/vesper/apks/`, and installed at boot by `etc/local.d/10-vesper-packages.start`.
+under `var/lib/vesper/apks/`, and installed at boot by `etc/init.d/vesper-packages` (originally planned as a `local.d` script; `vesper-packages` runs as an OpenRC service and deletes `.apk` files after installation).
 
 ## Alternatives considered
 
@@ -52,6 +52,15 @@ initramfs and to guest RAM, and nothing persists across boots; a persistent data
 `build-overlay.sh`, `make systemvm-overlay` and `make systemvm-prepare`; `systemvmctl package-list` and
 `verify-packages`; `verify-image` records the derived initramfs digest; the launch config's `initrd_path` becomes
 the derived file. ExecPlan: [2026-11-06-WOR-25-systemvm-control-channel.md](../../exec-plans/completed/2026-11-06-WOR-25-systemvm-control-channel.md).
+
+## Current state (2026-12-11)
+
+- `docs/specs/systemvm-image.lock.yaml` is now schema `6`; `docs/specs/systemvm-packages.lock.yaml` is schema `2` and pins
+  35 `.apk` files (13 requested packages plus closure) plus 1 binary archive entry (`firecracker` and `jailer` v1.16.0).
+- The overlay also carries the ten static `linux/arm64` Go binaries from `shim/` (`make shim-build`) and the digest-checked
+  `unfsd-aarch64` binary (`third_party/unfs3/`).
+- Persistent state (images, containers, volumes, rootfs cache, and `vesperd` snapshot store) now lives on the ext4 data disk
+  (`vesper-data`, GH #164), while guest packages continue to be reinstalled into tmpfs at boot (`TD-025`).
 
 ## References
 

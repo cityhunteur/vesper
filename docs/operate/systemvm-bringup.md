@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: how-to
 audience: operators
 ---
@@ -22,8 +22,8 @@ Rust (`systemvm::load_image_lock`, `deny_unknown_fields`); the shell never inter
   (`build/systemvm/Image-virt`); both the member and the unpacked file are digest-pinned.
 - Initramfs: `boot/initramfs-virt` is used as is (`build/systemvm/initramfs-virt`).
 - Boot media: the ISO itself is copied to `build/systemvm/` and attached read-only as the first virtio block
-  device, so the initramfs finds its modloop and apks offline and boots to a login prompt. No block rootfs is
-  written; a writable rootfs for containerd arrives with the Phase 1 containerd slice.
+  device, so the initramfs finds its modloop and apks offline and boots to a login prompt. Persistent state lives on
+  the attached data disk ([Persistent data disk](#persistent-data-disk-gh-164)).
 - Boot: `kernel_cmdline` is the ISO's grub line with the console moved to the virtio console (`console=hvc0
   modules=loop,squashfs,sd-mod,usb-storage`); `ready_pattern` is `login:`; `max_boot_ms` is the agreed boot-time
   threshold (5000, 2026-11-06), checked by boot smoke against the launcher's `ready` time.
@@ -142,10 +142,12 @@ as ext4. What persists across `make systemvm-down` and `make systemvm-up`: `/var
 volumes), `/var/lib/containerd`, and the Vesper state directories `/var/lib/vesper/rootfs`,
 `/var/lib/vesper/rootfs-cache` (the microVM root-drive cache), `/var/lib/vesper/workloads` and
 `/var/lib/vesper/state`. What does not: the packages, which are still reinstalled into the tmpfs root on every
-boot, and anything else outside those directories, such as task bundles under `/run/containerd` and the shim's jails
-under `/srv/jailer` (TD-025). `vesperd` jails live on the disk, under `/var/lib/vesper/state/vesperd/jailer`, but the
-first mount of each boot removes them (`vesper-vesperd sweep`), so of `vesperd`'s files only the snapshot store
-`/var/lib/vesper/state/vesperd/store` survives a reboot (ADR 0007 slice 5; `make data-disk-suite`, step
+boot, and anything else outside those directories, such as task bundles under `/run/containerd` and bare `ctr` jails
+under `/srv/jailer` (TD-025). Docker `vesper` (`--ctrns`) jails and container root drives live on the data disk under
+`/var/lib/vesper/state/microvm/{jailer,drives,volumes}`, and `vesperd` jails live under
+`/var/lib/vesper/state/vesperd/jailer`; the first mount of each boot sweeps stale jails (`vesper-vesperd sweep`,
+`vesper-microvm disk-sweep`), while container drives, named volumes, and `vesperd`'s snapshot store
+`/var/lib/vesper/state/vesperd/store` survive a reboot (ADR 0007 slice 5, ADR 0011; `make data-disk-suite`, step
 `vesperd_store_survives_jails_swept`).
 
 - Creation: `make systemvm-launch-config` (`scripts/systemvm/generate-launch-config.sh`, from-lock mode) uses
@@ -173,10 +175,11 @@ first mount of each boot removes them (`vesper-vesperd sweep`), so of `vesperd`'
   prints `vesper: DATA absent` and keeps everything in tmpfs (the behaviour before GH #164). The tmpfs has about
   600 MiB free, too little for large images such as the upstream Firecracker test container.
 - Space: the image is sparse, so it uses only what the guest has written (about 18 MB on macOS after formatting a
-  64 GiB image). It is not trimmed when the guest deletes data, and the root-drive cache is never pruned (TD-035),
-  so the file grows over time. A larger size applies only to a new image.
+  64 GiB image). `vesper-data trim` and the shim's direct `fstrim` after drive removals reclaim freed blocks (`D-134`);
+  the bare-`ctr` rootfs cache is not automatically pruned (`TD-035`), while the Docker lower-layer drive cache is
+  bounded at 8 entries / 512 MiB. A larger apparent size applies only to a new image.
 
-`make data-disk-suite` (`scripts/systemvm/data-disk-suite.sh`, 9 steps; needs `make docker-up`) restarts the System
+`make data-disk-suite` (`scripts/systemvm/data-disk-suite.sh`, 10 steps; needs `make docker-up`) restarts the System
 VM itself four times and leaves it running on the default disk. It checks that the disk is in use and holds the
 state directories, that the second boot mounts without formatting, that an image, a stopped container and a named
 volume survive a reboot, that the launcher is ready within 5000 ms with the disk mounted, that a disk relabelled
@@ -191,7 +194,7 @@ arm64) has room to be pulled, which the CE-0001 feasibility run needs (decision 
 
 `make docker-up` (`scripts/systemvm/docker-up.sh`) starts `vesper-proxy --listen run/vesper/docker.sock --upstream
 vsock://3:2375 --vsock-socket-dir run/systemvm/vsock --validate-upstream` detached (pid and log under
-`run/vesper/`), after checking that the bridge socket exists. In the guest, `vesper-docker-relay` (supervised `socat -t 86400 VSOCK-LISTEN:2375,fork UNIX-CONNECT:/var/run/docker.sock`) forwards that port to the Docker daemon. The long `-t` keeps relaying after one side half-closes; socat's default ends the connection 0.5 s later, which cut attached output (GH #167). The port relay, the agent and the share sink use the same setting, so
+`run/vesper/`), after checking that the bridge socket exists. In the guest, `vesper-docker-relay` (supervised `socat` invoking `vesper-docker-relay-conn`, which checks `vsock_host_only` and execs `vesper-stream-relay unix /var/run/docker.sock`, `TD-093`) forwards that port to the Docker daemon, so
 `DOCKER_HOST=unix://$PWD/run/vesper/docker.sock docker version` reaches Docker 28 inside the VM. The listen socket
 is created with mode 0600 (`--listen-mode`). `make systemvm-trivial-image` builds `build/systemvm/trivial-rootfs.tar`
 (busybox and musl from the pinned ISO, deterministic) and `make docker-smoke` runs the GH #15 checklist: socket
@@ -200,21 +203,22 @@ no other host sockets under `run/`, and a refused `CONNECT` to a guest port with
 `run/systemvm/docker-smoke-report.json`. `make docker-down` sends SIGTERM to the proxy and removes the socket.
 On 2026-11-06 (M3): 7/7, the container printed `vesper-container-ok`.
 
-The packaged canonical path from the issue, `/var/run/vesper/docker.sock`, is Intended: it needs root and no
-packaging exists yet.
+The packaged canonical path from the issue, `/var/run/vesper/docker.sock`, is Intended: it needs root; pre-release
+`launchd` and Homebrew templates live under `packaging/` (`TD-046`, `TD-121`).
 
 
 ### Published ports (GH #28, ADR 0005)
 
 `make docker-up` starts `vesper-proxy` with `--publish-ports`: the publisher follows container events on the
-Docker API, reconciles running containers at start, listens on `127.0.0.1:<host port>` for every TCP `-p`
-binding and forwards each connection through the bridge (`CONNECT 2400`, then `PORT <n>`) to the guest's
-`vesper-port-relay`, a supervised `socat VSOCK-LISTEN:2400,fork EXEC:vesper-port-relay-conn` that connects to
-the guest loopback port dockerd published. `run/vesper/ports.json` lists the path, the gateway and every
-mapping (`listening`, `conflict` when the macOS port is taken, `unsupported` for UDP or a non-loopback host
-ip) and the proxy log names binds and releases. `make ports-suite` runs the GH #28 checklist (11 steps) into
-`run/systemvm/ports-report.json`. The launcher ignores SIGPIPE since this slice: a proxy dying with a live
-bridge stream used to take the VM down.
+Docker API, reconciles running containers at start, listens on loopback (`127.0.0.1:<host port>`, or `0.0.0.0:<host port>`
+with loopback-peer filtering for ports `< 1024`, `D-126`) for every TCP and UDP (`D-077`) `-p`
+binding and forwards each connection or UDP stream through the bridge (`CONNECT 2400`, then `PORT <n>` or `UDP <n>`)
+to the guest's `vesper-port-relay`, a supervised `socat` invoking `vesper-port-relay-conn` (`vesper-stream-relay tcp`
+for TCP, `vesper-udp-relay` for UDP) that connects to the guest loopback port dockerd published. `run/vesper/ports.json`
+lists the path, the gateway and every mapping (`listening`, `conflict` when the macOS port is taken, `unsupported` for
+a non-loopback host ip) and the proxy log names binds and releases. `make ports-suite` runs the GH #28 checklist
+(21 steps) into `run/systemvm/ports-report.json`. The launcher ignores SIGPIPE since this slice: a proxy dying with a
+live bridge stream used to take the VM down.
 
 
 ### Bind mounts over virtio-fs (GH #29)
@@ -223,7 +227,7 @@ bridge stream used to take the VM down.
 `shared_directories` to the launch config; the launcher attaches one virtio-fs device per entry (tags
 `share0`, `share1`, …) and `up.sh` asks the guest (`vesper-share mount TAG PATH ro|rw` through the agent) to mount
 each tag at the same absolute path, so `docker run -v /abs/path:/x` from macOS binds the host directory. No
-share is configured by default. Semantics, recorded by `make binds-suite` (20 steps, `run/systemvm/binds-report.json`; developer hardware only, never in CI):
+share is configured by default. Semantics, recorded by `make binds-suite` (25 steps, `run/systemvm/binds-report.json`; developer hardware only, never in CI):
 host files appear owned by uid 0 in the guest, guest writes appear on the host owned by the sharing user, `chmod`
 round-trips, `chown` is ignored, read-only is enforced by the share flag and by `:ro`, host edits are visible on
 the next access, inotify fires for guest writes and, on watched read-write shares, for host edits (below), and a
@@ -239,7 +243,7 @@ containers watching the bind mount; and, only if the file's size changed between
 except that a host write landing between the two sets gets the time of the replay (never older than the write),
 and a same-size overwrite inside that window (about a millisecond) is not detected and can keep the previous
 write's mtime. The replay sets the host atime to the guest's cached atime, which can move it backwards, and
-changes the ctime ([SECURITY.md](../security/threat-model.md)).
+changes the ctime ([threat-model.md](../security/threat-model.md)).
 
 The watcher never waits for the guest. Writes to the sink are non-blocking, in batches of 1,000 lines; when the
 sink is not reading, the watcher tries again every 50 ms. It keeps up to 100,000 unsent lines; beyond that it
@@ -257,7 +261,7 @@ Launcher output for the watcher:
   `share-watch: FSEvents dropped events under <path>; rescan found <n> recently changed path(s)` for each rescan.
 - Status line `"status":"share-watch-summary"` before `terminating` or `stopped`, with the counters
   `forwarded= sent= echoes= ignored= dropped= connects= stalls= rescans= queued=`
-  ([RELIABILITY.md](../operate/reliability.md#share-watcher-gh-150) explains each).
+  ([reliability.md](../operate/reliability.md#share-watcher-gh-150) explains each).
 
 What a container sees differs from a native Linux file system. TD-038 holds the complete list; the main points:
 a host create is `IN_MODIFY`, not `IN_CREATE`; a host delete or rename is `IN_MODIFY` on the parent
@@ -267,8 +271,9 @@ container's own write to a watched share gives one extra `IN_MODIFY`; a watch on
 a host atomic save; and a watcher that adds watches only on `IN_CREATE` (`inotifywait -r`) does
 not follow a directory created on the host after it started. Watchers that rescan a directory when it changes
 (chokidar) see `change`, `add` and `unlink`; Go `fsnotify` reports `WRITE` for the file on create, append and
-save and `WRITE` for the directory on rename and delete, never `CREATE`, `REMOVE` or `RENAME`. Bind mounts, and
-so these events, do not reach tasks that the containerd shim runs in microVMs.
+save and `WRITE` for the directory on rename and delete, never `CREATE`, `REMOVE` or `RENAME`. For `vesper`
+microVMs, bind mounts travel through each microVM's sandboxed `vesper-unfs` NFSv3 server (`ADR 0009`) and host-edit
+events reach the guest via `vesper-unfs fanout` over microVM vsock port `1026`.
 
 Checks without a VM: `make share-notify-selftest` (the sink's path policy, 20 checks, Linux CI) and
 `make share-watch-selftest` (the watcher's decisions, delivery, reconnect, the queue limit and exit under a
@@ -292,7 +297,7 @@ on. When it does not answer at boot, `/etc/resolv.conf` is a link to the upstrea
 `"dns":"off"`; a forwarder that stops later is respawned, and HEALTH reports `"dns":"down"` meanwhile. Caveat: with an
 IPv6 default route the resolver returns IPv6 addresses although containers have no IPv6 route (clients fall back to
 IPv4, as on Linux). `make dns-suite`
-(`scripts/systemvm/dns-suite.sh` with `fixtures/dns-stack.yml`) runs the GH #30 checklist (18 steps) from macOS
+(`scripts/systemvm/dns-suite.sh`) runs the GH #30 checklist (19 steps) from macOS
 into `run/systemvm/dns-report.json`.
 
 
@@ -332,8 +337,8 @@ Paths in requests are paths inside the jail. Before `LAUNCHAPI`, `vesperd` refus
 reports the data disk `formatted` or `mounted`. `vesperd` lives as long as its microVM: SIGTERM or SIGINT stops the microVM and exits 0; a SIGKILL of
 `vesperd` closes the lease through the kernel, so the agent stops the microVM, but leaves the socket file (the next
 `vesperd` on the path replaces it); when Firecracker exits or the System VM goes away, `vesperd` removes its socket
-and exits 1. `make systemvm-vesperd-suite` (19 steps, `run/systemvm/vesperd-report.json`) checks each of these
-through the socket. On 2026-11-12 (M3 Pro): 18/18; listening 0.4 s after start (1.9 s on the first launch after
+and exits 1. `make systemvm-vesperd-suite` (20 steps, `run/systemvm/vesperd-report.json`) checks each of these
+through the socket. On 2026-11-12 (M3 Pro): listening 0.4 s after start (1.9 s on the first launch after
 boot), a SIGTERM stop in 56 ms, `vesperd` exiting 1 s after Firecracker was killed (the lease poll).
 
 
@@ -354,7 +359,7 @@ A request names jail paths, so files reach the jail through `vesperd`:
   ever removed from the store automatically.
 
 The rules (uid 20000 for jail-side reads and writes, no symlinks, a free-space reserve) are in
-[SECURITY.md](../security/threat-model.md). A snapshot cycle from macOS, with a share at `$PWD/run/vesperd-share`
+[threat-model.md](../security/threat-model.md). A snapshot cycle from macOS, with a share at `$PWD/run/vesperd-share`
 (`make systemvm-up-snapshot`):
 
     cargo run --bin vesperd -- --backend systemvm --id vm1 --socket run/vm1.sock &
@@ -368,7 +373,7 @@ The rules (uid 20000 for jail-side reads and writes, no symlinks, a free-space r
     # then PATCH /vm Resumed
 
 A `PUT /snapshot/create` onto a linked file fails with Firecracker's own 400 (`Permission denied`), where upstream
-overwrites (CE-0008); write a new snapshot to new paths. `make systemvm-snapshot-suite` (23 steps,
+overwrites (CE-0008); write a new snapshot to new paths. `make systemvm-snapshot-suite` (27 steps,
 `run/systemvm/snapshot-report.json`; needs the share) runs that cycle with a guest that keeps a random token in
 memory (`vesper_mark=1` on the kernel command line), each staging refusal, and a timed create of a 640 MiB guest
 with 512 MiB dirtied (`vesper_fill_mib=512`) under the default 640 MiB ceiling. On 2026-11-12 (M3 Pro): 23/23; the

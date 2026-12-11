@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: explanation
 audience: operators
 ---
@@ -65,8 +65,9 @@ The helper scripts:
 - `scripts/harness/collect_verification_bundle.sh`
 
 exist to keep these directories predictable. `init_issue_run.sh` creates `run/<ISSUE-ID>/{api,proxy,systemvm}` and
-`.symphony/runs/<ISSUE-ID>/current/{api,proxy,systemvm,council}`; the collector reads `run/<ISSUE-ID>/proxy/proxy.log`,
-`run/<ISSUE-ID>/api/{requests,responses}.log` and `run/<ISSUE-ID>/systemvm/{boot.log,boot-report.json}`. Nothing writes
+`.symphony/runs/<ISSUE-ID>/current/{api,proxy,systemvm,council}`; `collect_verification_bundle.sh` copies
+`run/vesperd.log`, `run/vesper-proxy.log`, `run/vesper/vesper-proxy.log`, `run/<ISSUE-ID>/proxy/proxy.log`,
+and `run/<ISSUE-ID>/systemvm/{boot.log,boot-report.json}` when present. Nothing writes
 into `run/<ISSUE-ID>/` automatically: `make dev-up` writes `run/vesperd.log` and `run/vesper-proxy.log`, and
 `make systemvm-boot-smoke` writes `run/systemvm/`, so copy artifacts into the issue directory before collecting.
 `.symphony/runs/` is gitignored; a bundle is durable only once its contents are attached to the GitHub issue or PR.
@@ -85,7 +86,7 @@ Minimum:
 Minimum:
 - targeted proxy regression,
 - direct forwarding proof,
-- captured connection logs (from an external capture; `vesper-proxy` logs nothing per connection, TD-007).
+- captured connection logs (`vesper-proxy` emits structured `tracing` connection-accept/close and error lines to stderr when `VESPER_LOG` is configured, default `info`).
 
 ### System VM work
 
@@ -132,15 +133,17 @@ cannot be locked.
 What a launch books depends on whether its task asked for memory (bounded overcommit, D-107):
 - A task with a memory limit (the shim passes `--reserve-memory`), every `vesperd` microVM and a launch with
   `--snapshot-room` book their whole ceiling: their memory is a reservation.
-- A task without one books an idle allowance, 128 MiB for the default guest (an idle `alpine sleep` guest holds
-  about 116 MiB), plus any guest memory above the default. Ten such tasks fit the default 2 GiB System VM (TD-100).
+- A task without one books an idle allowance `idle_of(mem) = 128 + (mem - 256) / 64` MiB (`128 MiB` for a 256 MiB
+  guest; `131 MiB` for a 494 MiB guest). Ten such tasks fit the default 2 GiB System VM (`TD-100`).
 
 A guest without a limit can still grow to its ceiling. When the guests together reach the cap, the kernel kills one
-inside the parent (its task exits 137) and nothing outside it. dockerd, containerd, the agent, the authorisation
-plugin and the two relays run with `oom_score_adj` -900, set where OpenRC starts their `supervise-daemon`, so a
-respawn keeps it, and `vesper-services` also sets it on the running daemons and their supervisors and says so on
-the console when that fails; each launcher sets its own score back to 0 before the jailer, so Firecracker stays the
-kernel's choice. Measured 2026-11-24 (`make vesper-overcommit-check`): 10 idle containers ran at once and the 11th was refused; each
+inside the parent (its task exits 137) and nothing outside it. Core System VM daemons (`dockerd`, `containerd`,
+`vesper-agent`, `vesper-authz`, `vesper-dns`, `vesper-docker-ro`, `vesper-docker-relay`, and `vesper-port-relay`) run
+with `oom_score_adj` `-900`, set where OpenRC starts their `supervise-daemon`, so a respawn keeps it, and
+`vesper-services` also sets it on the running daemons and their supervisors and says so on the console when that fails;
+reserved microVMs (`--reserve-memory`) and `vesperd` microVMs run at `oom_score_adj` `-500` with hierarchical
+`memory.min` protection (`D-135`), while unreserved microVMs reset their `oom_score_adj` to `0` before the jailer so
+the kernel kills unreserved guests first. Measured 2026-11-24 (`make vesper-overcommit-check`): 10 idle containers ran at once and the 11th was refused; each
 guest then wrote 60 MB into its `/dev/shm` at once; the parent reached its cap, the kernel killed 3 guests (each
 with its own line naming the shared cap), the other 7 ran on holding their 60 MB, dockerd and containerd kept their
 pids, and the bookings were released. Memory outside the parent (runc containers above all) is bounded only by the reserve; there the daemons'
@@ -153,12 +156,12 @@ a guest's fault only when one is free, so `vesper-services` makes kswapd keep ab
 in the System VM's `/proc/vmstat` before and after its work; `vesper-microvm test-thp show` and `test-vm KEY` print
 the settings. A guest's memory is an even number of MiB for the same reason (TD-116).
 
-A shim microVM's ceiling follows its task's memory limit (TD-048, D-051): with no limit the guest is a quarter of the System VM's memory (256 to 1024 MiB, D-125; 494 MiB under a 591 MiB ceiling on the default System VM), and it books 128 MiB and 1 MiB for each 64 MiB above 256 MiB (131 MiB there), not its size. Such a guest can now grow to its larger size before its own kernel stops it, so guests without a limit reach the shared cap sooner; the kernel then picks which guest to kill, and that can be one that reserved its memory with a limit (no `memory.min` protects it; TD-117). For a limit of
-L MiB the guest is L + 152 + L/32 MiB, 8 MiB more for each vCPU after the first and 112 MiB more above 2,048 MiB;
-the ceiling is the guest plus 96 MiB and 1 MiB for each 128 MiB of guest above 256. For a task with a limit the
+A shim microVM's ceiling follows its task's memory limit (TD-048, D-051): with no limit the guest is a quarter of the System VM's memory (`[256 + (VCPUs-1)*8, 1024]` MiB rounded up to even MiB, D-125; 494 MiB under a 591 MiB ceiling on the default System VM), and it books `128 + (mem - 256) / 64` MiB (`131 MiB` there), not its full size. Reserved microVMs (`--reserve-memory`) and `vesperd` microVMs carry hierarchical `memory.min` (`D-135`) and `oom_score_adj -500` so unreserved guests are reclaimed and killed before reserved ones (`TD-117`). For a limit of
+`L` MiB the guest size (`guestBaseMiB = 160`) is `L + 160 + ceil(L/32) + 8*(vcpus - 1)` MiB, plus `112 MiB` when the sum exceeds `2,048 MiB`, rounded up to an even MiB;
+the ceiling is `mem + 96 + (mem - 256) / 128` MiB. For a task with a limit the
 whole ceiling is booked at launch, whatever the task uses, and stays booked until the task is deleted, not until it
 stops: a memory limit is a reservation. A 2,048 MiB System VM (a 1,333 MiB budget) therefore holds one task with a
-limit of about 1 GiB, or one with a 512 MiB limit (779 MiB) beside four tasks without limits. Two tasks with 512 MiB
+limit of about 1 GiB, or one with a 512 MiB limit (688 MiB guest, 787 MiB booked ceiling) beside four tasks without limits. Two tasks with 512 MiB
 limits no longer fit: the reserve rose from 256 MiB to 640 MiB with D-107, because the System VM used about 475 MiB
 before any microVM, so the old budget over-promised. `VESPER_SYSTEMVM_MEMORY_MIB` and
 `VESPER_SYSTEMVM_CPUS` size the System VM. `make systemvm-microvm-size-suite` checks the sizing and the refusals.

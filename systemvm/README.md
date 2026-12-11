@@ -7,7 +7,7 @@ Alpine System VM overlay (`overlay/`) and release-archive metadata (`archives.ya
 | Path | Role |
 |---|---|
 | `overlay/etc/` | OpenRC services (`vesper-packages`, `vesper-services`, `vesper-agent`, relays, reapers), cgroup v2 config, module blacklist |
-| `overlay/usr/local/bin/` | Guest tools (`vesper-agent`, `vesper-microvm`, `vesper-vesperd`, `vesper-memadmit`, `vesper-data`, `vesper-containers`, `vesper-share`, `vesper-rootfs`) |
+| `overlay/usr/local/bin/` | 18 guest scripts (`vesper-agent`, `vesper-arch`, `vesper-boundlog`, `vesper-containers`, `vesper-ctr`, `vesper-data`, `vesper-docker-relay-conn`, `vesper-fcparity`, `vesper-guest-session`, `vesper-memadmit`, `vesper-microvm`, `vesper-microvm-init`, `vesper-port-relay-conn`, `vesper-ptyrun`, `vesper-rootfs`, `vesper-share`, `vesper-vesperd`, `vesper-workload`) |
 | `overlay/usr/local/lib/vesper/` | Shared POSIX shell libraries (`vsock-peer.sh`, `netns.sh`) |
 | `archives.yaml` | Pinned upstream Firecracker release archive entries merged into the packages lock |
 

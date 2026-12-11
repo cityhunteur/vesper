@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: explanation
 audience: contributors
 ---
@@ -24,15 +24,21 @@ The `vesper` Rust crate (edition 2024) implements the host-side Firecracker cont
 | `src/ports.rs`, `src/ports/` | macOS loopback TCP and UDP port publisher following Docker container events over vsock port 2400 |
 | `src/sandbox.rs` | macOS Seatbelt (`sandbox_init`) profile application and self-checks for `vesperd` and `vesper-proxy` (ADR 0012) |
 | `src/spec.rs` | Vendored Firecracker OpenAPI route and version loader (`third_party/firecracker/firecracker.yaml`) |
-| `src/systemvm.rs`, `src/systemvm/` | Image and package lock validation, manifest digests, launch config builder, bridge port allowlist, data-disk attachment, boot smoke checks |
+| `src/systemvm.rs`, `src/systemvm/` | Image and package lock validation, manifest digests, launch config builder, bridge port allowlist, data-disk attachment, boot smoke checks (`boot_check.rs`) |
 | `src/control.rs`, `src/control/` | Host client over the vsock bridge to `vesper-agent`, `LAUNCHAPI`/`FCAPI`, staging, and hardware verification suites |
 | `src/buildinfo.rs` | Compile-time version, commit, and build date constants |
+| `src/bin/` | Seven CLI binaries: `vesper`, `vesperd`, `vesper-proxy`, `systemvmctl`, `baselinectl`, `compatexctl`, `contractgen` |
 
 ## Proxy and bounded relay
 
-`src/proxy.rs` binds Unix listeners with `claim_socket` (creating an owner-only `0700` parent directory, taking `<socket>.lock`, refusing a live socket, removing a stale socket, and setting mode `0600` before `listen`). `parse_target` accepts `unix://`, `tcp://`, and `vsock://<cid>:<port>`. A vsock upstream writes `CONNECT <port>\n` with no reply awaited.
+`src/proxy.rs` provides two listener entry points:
 
-When `Bounds` is configured (used by `vesperd --backend systemvm`), `src/proxy/relay.rs` enforces `handshake_timeout`, `max_line` (default 1 KiB, read one byte at a time so no payload past the newline is consumed), `read_buffer` (8 KiB), `idle_timeout` (120 s when upstream spoke last), `request_ceiling` (120 s when client spoke last), and `max_connections` (16). Excess clients or failed prefaces close without emitting HTTP bytes, preserving Firecracker's own byte stream on the relay.
+- `claim_socket` (used by `vesperd` together with `bind_owner_only` in `src/bin/vesperd.rs`): creates an owner-only `0700` parent directory, takes `<socket>.lock`, refuses a live socket, removes a stale socket, binds, sets `0600` before `listen`, and serves via `proxy::serve`.
+- `run_server` (used by `vesper-proxy`): removes any existing file at the listen path without `<socket>.lock`, binds and listens on the Unix socket, applies `--listen-mode` (default `0600`), and caps concurrent connections (`--max-connections`, default `256`) and handshake time (`--handshake-timeout-seconds`, default `5`).
+
+`parse_target` accepts `unix://`, `tcp://`, and `vsock://<cid>:<port>`. A vsock upstream writes `CONNECT <port>\n` with no reply awaited.
+
+`src/proxy/relay.rs` defaults `Bounds::default()` to unbounded; `vesperd --backend systemvm` (`src/bin/vesperd/systemvm.rs`) configures `handshake_timeout`, `max_line` (`1 KiB`, read one byte at a time so no payload past the newline is consumed), `read_buffer` (`8 KiB`), `idle_timeout` (`120 s` when upstream spoke last), `request_ceiling` (`120 s` when client spoke last), and `max_connections` (`16`). Excess clients or failed prefaces close without emitting HTTP bytes, preserving Firecracker's own byte stream on the relay.
 
 ## Port publisher
 
@@ -48,9 +54,9 @@ When `Bounds` is configured (used by `vesperd --backend systemvm`), `src/proxy/r
 
 ## Control client and verification suites
 
-`src/control.rs` connects to `vesper-agent` on vsock port 1024, expects `VESPER-AGENT 1 <hostname>`, and dispatches guest tools (`MICROVM`, `ROOTFS`, `WORKLOAD`, `FCPARITY`, `CTR`, `SHARE`, `DATA`, `ARCH`, `VESPERD`). `src/control/launchapi.rs` manages `LAUNCHAPI` leases and `FCAPI` relays (`vesperd --backend systemvm`), validating `READY <id> pid=<n> firecracker_version=<v>`. `src/control/stage.rs` validates staging specifications (`share:/PATH`, `store:NAME`, `jail:/PATH`, max 16 per launch, max path 1024 bytes, no `.` or `..` components, refusing store-to-store and jail-to-jail copies) before sending `VESPERD stage|store-list|store-rm`.
+`src/control.rs` connects to `vesper-agent` on vsock port 1024, expects `VESPER-AGENT 1 <hostname>`, and dispatches guest tools (`MICROVM`, `ROOTFS`, `WORKLOAD`, `FCPARITY`, `CTR`, `SHARE`, `DATA`, `ARCH`, `CONTAINERS`, `HOSTFREE`, `LOGPIPES`, `VESPERD`). `src/control/launchapi.rs` manages `LAUNCHAPI` leases and `FCAPI` relays (`vesperd --backend systemvm`), validating `READY <id> pid=<n> firecracker_version=<v>`. `src/control/stage.rs` validates staging specifications (`share:/PATH`, `store:NAME`, `jail:/PATH`, max 16 per launch, max path 1024 bytes, no `.` or `..` components, refusing store-to-store and jail-to-jail copies) before sending `VESPERD stage|store-list|store-rm`.
 
-Hardware checklists live under `src/control/suites/` (`bundle`, `restart`, `exec`, `launchapi`, `vesperd`, `snapshot`, `sharenet`, `bounds`, `egress`, `replay`) and write structured JSON reports via `write_report`.
+Hardware checklists live under `src/control/suites/` (14 child modules: `bundle`, `restart`, `exec`, `launchapi`, `vesperd`, `workload`, `shim`, `rootfs`, `snapshot`, `snapshot_bounds`, `sharenet`, `bounds`, `egress`, `replay`) and write structured JSON reports via `write_report`.
 
 ## Verification
 

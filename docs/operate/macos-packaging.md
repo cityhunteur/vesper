@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: how-to
 audience: operators
 ---
@@ -12,6 +12,9 @@ This repository includes a baseline packaging workflow for local macOS developme
 
 - `packaging/macos/vesperd.entitlements`
 - `packaging/macos/vesper-proxy.entitlements`
+- `packaging/macos/vesper-vmlauncher.entitlements`
+- `packaging/macos/com.vesper.systemvm.plist` (`launchd` service template)
+- `packaging/homebrew/vesper.rb` (pre-release Homebrew formula)
 - `scripts/macos/dev-up.sh` and `scripts/macos/dev-down.sh`
 - `Makefile` build and run targets
 
