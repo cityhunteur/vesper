@@ -4,8 +4,8 @@
     "backend": "systemvm",
     "host_os": "macOS 27.2.1",
     "host_cpu": "Apple M3 Pro",
-    "timestamp": "2026-12-11T15:35:17Z",
-    "git_sha": "3357b533e967f71c3bf803864218bc7b763f6207",
+    "timestamp": "2026-12-11T19:05:31Z",
+    "git_sha": "333ff2ceddf4cad6720a4f6b27721a3a30d0a11a",
     "scripts": "docs/specs/firecracker-api-behavior-replay.yaml",
     "matrix": "docs/generated/firecracker-api-behavior-matrix.json"
   },
@@ -17,7 +17,7 @@
     "backend_error": 0,
     "not_applicable": 3
   },
-  "fixture": "5 steps, store vesper-rp.vmstate and vesper-rp.mem, 1208 ms",
+  "fixture": "5 steps, store vesper-rp.vmstate and vesper-rp.mem, 1282 ms",
   "cases": [
     {
       "key": "GET /#preboot_instance_info",
@@ -122,7 +122,7 @@
       "verdict": "match",
       "detail": "200, 4 assertions",
       "status": 200,
-      "body": "{\"target_pages\":16384,\"actual_pages\":16384,\"target_mib\":64,\"actual_mib\":64,\"swap_in\":0,\"swap_out\":0,\"major_faults\":0,\"minor_faults\":1896,\"free_memory\":110112768,\"total_memory\":225579008,\"available_memory\":107601920,\"disk_caches\":34054144,\"hugetlb_allocations\":0,\"hugetlb_failures\":0,\"oom_kill\":0,\"alloc_stall\":0,\"async_scan\":0,\"direct_scan\":0,\"async_reclaim\":0,\"direct_reclaim\":0}"
+      "body": "{\"target_pages\":16384,\"actual_pages\":16384,\"target_mib\":64,\"actual_mib\":64,\"swap_in\":0,\"swap_out\":0,\"major_faults\":0,\"minor_faults\":1864,\"free_memory\":111243264,\"total_memory\":225579008,\"available_memory\":108732416,\"disk_caches\":34054144,\"hugetlb_allocations\":0,\"hugetlb_failures\":0,\"oom_kill\":0,\"alloc_stall\":0,\"async_scan\":0,\"direct_scan\":0,\"async_reclaim\":0,\"direct_reclaim\":0}"
     },
     {
       "key": "GET /hotplug/memory#preboot_invalid_state",
@@ -143,7 +143,7 @@
       "verdict": "match",
       "detail": "200, 5 assertions",
       "status": 200,
-      "body": "{\"block_size_mib\":2,\"total_size_mib\":1024,\"slot_size_mib\":128,\"plugged_size_mib\":128,\"requested_size_mib\":512}"
+      "body": "{\"block_size_mib\":2,\"total_size_mib\":1024,\"slot_size_mib\":128,\"plugged_size_mib\":384,\"requested_size_mib\":512}"
     },
     {
       "key": "GET /machine-config#preboot_after_put_patch",

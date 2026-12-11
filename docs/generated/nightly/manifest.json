@@ -5,20 +5,20 @@
     "firecracker": "d83d72b710361a10294480131377b1b00b163af8"
   },
   "counts_as_remote_green": false,
-  "finished_at": "2026-12-11T15:36:01Z",
+  "finished_at": "2026-12-11T19:06:15Z",
   "git_dirty": false,
-  "git_sha": "3357b533e967f71c3bf803864218bc7b763f6207",
+  "git_sha": "333ff2ceddf4cad6720a4f6b27721a3a30d0a11a",
   "host": "macOS 27.2.1 / Apple M3 Pro",
   "passed": true,
   "schema": 1,
   "source": "owner-hardware",
-  "started_at": "2026-12-11T15:27:20Z",
+  "started_at": "2026-12-11T18:57:27Z",
   "suites": [
     {
       "passed": true,
       "rc": 0,
       "report": "reports/systemvm-reliability.json",
-      "sha256": "566f430108ca771b48278bcc6db41323b50a882f788eaf266e99744efb1630e0",
+      "sha256": "3e363ccb13a49cbfdb902c08cb444c2b2e5ce8c1a2e582f69b1b026b79917c66",
       "steps_ok": 0,
       "steps_total": 0,
       "target": "systemvm-reliability"
@@ -27,7 +27,7 @@
       "passed": true,
       "rc": 0,
       "report": "reports/systemvm-control-suite.json",
-      "sha256": "f2c0b6658f320fce3ba6feb07c6e2b6f0c150e2611fac23a898bce419d3649bc",
+      "sha256": "6f77fac85fe298ef514556cf2db0c54b3f52a92ae95497ed3fdaaabc8b0ebffb",
       "steps_ok": 5,
       "steps_total": 5,
       "target": "systemvm-control-suite"
@@ -36,7 +36,7 @@
       "passed": true,
       "rc": 0,
       "report": "reports/systemvm-services-suite.json",
-      "sha256": "b40196c8a9fc872920641979ef810eec2476248e3929de3314eeafe257d769e9",
+      "sha256": "74542cff43c14c8fa8e5206fc7a5d3d3ec71d60e75b4fe21575b13936fed6870",
       "steps_ok": 10,
       "steps_total": 10,
       "target": "systemvm-services-suite"
@@ -45,7 +45,7 @@
       "passed": true,
       "rc": 0,
       "report": "reports/systemvm-launchapi-suite.json",
-      "sha256": "988b294f128a1307daa7c8fa3194f9d4b7a32155d7af0ffaad4de90ef11b70e4",
+      "sha256": "ec409e9103894cc5d54b29673c8013888a2edf29939e99ee3fbfbc2148e7747a",
       "steps_ok": 20,
       "steps_total": 20,
       "target": "systemvm-launchapi-suite"
@@ -54,7 +54,7 @@
       "passed": true,
       "rc": 0,
       "report": "reports/systemvm-vesperd-suite.json",
-      "sha256": "3807414191b6ea1b24c90d7905ae4ef5d40f285ac38754941d04179e0ce56263",
+      "sha256": "a2deb1926847d541b707d95deb59b754cbc88baa3674b9f91b60991a2ed74f43",
       "steps_ok": 19,
       "steps_total": 19,
       "target": "systemvm-vesperd-suite"
@@ -63,7 +63,7 @@
       "passed": true,
       "rc": 0,
       "report": "reports/systemvm-snapshot-suite.json",
-      "sha256": "e2a2294fab4d985b0f7d9ff098c33a311e0983f4850ef5440ccba507181c2afe",
+      "sha256": "fa21aca2bf3a050f7ba6ad1605c7a00cbc220d97b11315eae81d934e0fa7406c",
       "steps_ok": 27,
       "steps_total": 27,
       "target": "systemvm-snapshot-suite"
@@ -72,7 +72,7 @@
       "passed": true,
       "rc": 0,
       "report": "reports/systemvm-replay-suite.json",
-      "sha256": "cc6409522cbe788642b24ec07ef0ce356cf3f9957d60d90ebe6223e53f1373ff",
+      "sha256": "273afc1bd2e4c32cf8656d95c8d7335e1bc1de6d9338379b97d079f7f9d1e421",
       "steps_ok": 173,
       "steps_total": 173,
       "target": "systemvm-replay-suite"
@@ -81,7 +81,7 @@
       "passed": true,
       "rc": 0,
       "report": "reports/docker-conformance.json",
-      "sha256": "48b91b25fb10bf37cf463a50a88f46ce666768bd108db4929fe8834832b60696",
+      "sha256": "e3d15735b9728f064e930081d3fd8e234dbcf4e59eb7ac6a16758688f0d535d9",
       "steps_ok": 26,
       "steps_total": 26,
       "target": "docker-conformance"
@@ -90,7 +90,7 @@
       "passed": true,
       "rc": 0,
       "report": "reports/ports-suite.json",
-      "sha256": "6b6e3920112110ac483c18a9ad85fed98aeac10535868662acc5084fab693ebb",
+      "sha256": "5f226421a7fc3031bd8456f88e8b21abba4b2abeb102d777b7c5b5ca717b8277",
       "steps_ok": 20,
       "steps_total": 20,
       "target": "ports-suite"

@@ -5,32 +5,32 @@
     {
       "name": "handshake",
       "ok": true,
-      "detail": "protocol 1 host vesper in 2 ms",
-      "elapsed_ms": 2
+      "detail": "protocol 1 host vesper in 1 ms",
+      "elapsed_ms": 1
     },
     {
       "name": "keepalive",
       "ok": true,
       "detail": "11 pings over 20 s",
-      "elapsed_ms": 20081
+      "elapsed_ms": 20096
     },
     {
       "name": "reconnect",
       "ok": true,
       "detail": "reconnected after a server-side drop in 1 attempt(s)",
-      "elapsed_ms": 2
+      "elapsed_ms": 5
     },
     {
       "name": "large_payload",
       "ok": true,
-      "detail": "2097152 bytes echoed intact in 10 ms",
-      "elapsed_ms": 34
+      "detail": "2097152 bytes echoed intact in 12 ms",
+      "elapsed_ms": 47
     },
     {
       "name": "control_slots_reserved",
       "ok": true,
       "detail": "1 open, 55 more held: LAUNCHAPI refused (ERR full: 57 of 64 handlers open; 8 are kept for control commands); HEALTH answered with 58 handlers open",
-      "elapsed_ms": 208
+      "elapsed_ms": 212
     }
   ],
   "passed": true
