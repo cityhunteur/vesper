@@ -44,7 +44,12 @@ const ExitAfterOOM = 30 * time.Second
 // OOMKilled reports whether the guest said, before the task's exit, that its kernel killed a process for memory.
 func (s *Session) OOMKilled() bool { return s.oom.Load() }
 
-func (m *MicroVM) socket(id string) string { return shares.JailSocket(id) }
+func (m *MicroVM) socket(id string) string {
+	if m.socketFn != nil {
+		return m.socketFn(id)
+	}
+	return shares.JailSocket(id)
+}
 
 func dialPort(ctx context.Context, path string, port uint32) (*net.UnixConn, error) {
 	var last error
@@ -134,7 +139,7 @@ func (m *MicroVM) OpenSession(ctx context.Context, id string, port uint32, confi
 		return nil, err
 	}
 	if line != fmt.Sprintf("READY %d", port) {
-		if strings.HasPrefix(line, "FAIL ") {
+		if strings.HasPrefix(line, "ERROR ") || strings.HasPrefix(line, "FAIL ") {
 			return nil, fmt.Errorf("%w: guest start p%d: %s", ErrBeforeExec, port, line)
 		}
 		return nil, fmt.Errorf("guest start p%d: %s", port, line)

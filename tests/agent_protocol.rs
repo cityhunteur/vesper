@@ -101,3 +101,20 @@ fn the_protocol_version_is_the_clients() {
     assert!(AGENT.contains(&format!("printf 'VESPER-AGENT {v} %s\\n'")));
     assert!(AGENT.contains(&format!("VERSION) echo \"VERSION {v}\" ;;")));
 }
+
+#[test]
+fn command_loop_disables_globbing_for_word_split() {
+    let loop_start = AGENT
+        .find("while IFS= read -r -t \"$AGENT_IDLE_S\" line; do")
+        .expect("command loop");
+    let snippet = &AGENT[loop_start..loop_start + 260];
+    let set_f = snippet
+        .find("set -f")
+        .expect("set -f before word-splitting");
+    let set_args = snippet.find("set -- $line").expect("set -- $line");
+    let set_plus_f = snippet.find("set +f").expect("set +f after word-splitting");
+    assert!(
+        set_f < set_args && set_args < set_plus_f,
+        "expected set -f -> set -- $line -> set +f in:\n{snippet}"
+    );
+}

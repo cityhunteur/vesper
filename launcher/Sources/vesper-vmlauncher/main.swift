@@ -262,6 +262,9 @@ func buildConfiguration(_ config: LaunchConfig, consoleOutput: FileHandle, conso
     // Nested virtualization (GH #17): "auto" enables it when supported, "require" fails otherwise, "off" never.
     let platform = VZGenericPlatformConfiguration()
     let nestedMode = (config.nested_virtualization ?? "auto").lowercased()
+    if nestedMode != "off" && nestedMode != "auto" && nestedMode != "require" {
+        fail(3, "nested_virtualization must be auto, require or off, got \(nestedMode)")
+    }
     var nestedState = "off"
     if nestedMode != "off" {
         var supported = false
@@ -276,8 +279,6 @@ func buildConfiguration(_ config: LaunchConfig, consoleOutput: FileHandle, conso
         } else {
             nestedState = "unsupported"
         }
-    } else if nestedMode != "off" && nestedMode != "auto" && nestedMode != "require" {
-        fail(3, "nested_virtualization must be auto, require or off, got \(nestedMode)")
     }
     vm.platform = platform
     nestedVirtualizationState = nestedState

@@ -295,7 +295,16 @@ fn cmd_start(
         envs.push(("VESPER_SYSTEMVM_MEMORY_MIB", m.to_string()));
     }
     if !shares.is_empty() {
-        envs.push(("VESPER_SHARES", shares.join(",")));
+        for s in shares {
+            if s.split_whitespace().count() != 1 {
+                eprintln!(
+                    "vesper start: --share spec {:?} cannot be empty or contain whitespace (VESPER_SHARES is space-separated)",
+                    s
+                );
+                return 2;
+            }
+        }
+        envs.push(("VESPER_SHARES", shares.join(" ")));
     }
     if let Some(rt) = default_runtime {
         envs.push(("VESPER_DEFAULT_RUNTIME", rt.to_string()));
@@ -448,9 +457,17 @@ fn count_published_ports(root: &Path) -> usize {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
         return 0;
     };
-    v.get("ports")
+    v.get("mappings")
         .and_then(|p| p.as_array())
-        .map(|a| a.len())
+        .map(|a| {
+            a.iter()
+                .filter(|m| {
+                    m.get("state")
+                        .and_then(|s| s.as_str())
+                        .is_none_or(|s| s == "listening")
+                })
+                .count()
+        })
         .unwrap_or(0)
 }
 

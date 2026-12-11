@@ -115,7 +115,12 @@ as_container() {
   # (the launcher connects again 2 s later).
   for _ in $(seq 1 600); do [ -s /run/vesper/containers ] && break; sleep 0.1; done
   [ -s /run/vesper/containers ] || { echo "ERR the container mode of this boot is not known yet"; exit 1; }
-  [ "$(cat /run/vesper/containers 2>/dev/null)" = mapped ] || return 0
+  mode=$(cat /run/vesper/containers 2>/dev/null)
+  case "$mode" in
+    mapped) ;;
+    unmapped) return 0 ;;
+    *) echo "ERR refusing share replay in container mode: ${mode:-unknown}"; exit 1 ;;
+  esac
   cuid=$(awk -F: '$1=="dockremap" {print $2; exit}' /etc/subuid 2>/dev/null)
   cgid=$(awk -F: '$1=="dockremap" {print $2; exit}' /etc/subgid 2>/dev/null)
   case "$cuid:$cgid" in *[!0-9:]*|:*|*:) echo "ERR no dockremap ids for the replay"; exit 1 ;; esac

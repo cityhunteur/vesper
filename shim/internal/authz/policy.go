@@ -539,6 +539,9 @@ func bindProblem(src string) string {
 	if dockersock.IsDockerd(src) {
 		return "" // dockerd's own socket: the runtime gives the container the read-only view in its place (D-127)
 	}
+	if src == dockersock.ROSocket || src == "/var"+dockersock.ROSocket {
+		return fmt.Sprintf("bind source %s is internal; bind /var/run/docker.sock instead (ADR 0010)", src)
+	}
 	exists, creatable := MissingSourceOK(src)
 	if exists || creatable {
 		return ""
