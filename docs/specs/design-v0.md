@@ -620,13 +620,13 @@ The status of each item is the status of what decides it.
 | Item | Decided by |
 | --- | --- |
 | All parity tests pass against the Linux baseline | [Parity harness](#parity-harness) (CE-0003, GH #87) |
-| Backend A meets parity GA on M3 and later, with no open compat exception | [compat-exceptions.yaml](compat-exceptions.yaml) (CE-0001, CE-0003, CE-0004) |
+| Backend A meets parity GA on M3 and later, with no open compat exception | [compat-exceptions.yaml](compat-exceptions.yaml) (CE-0001, CE-0003, CE-0007–CE-0013; CE-0004 closed by `D-140`) |
 | Backend B parity status is published: full parity, or a gap list with owners and dates | [Phase 5](#phase-5-backend-b) (GH #56) |
 | The baseline lock is current and cited in test reports | [Normative baselines](#normative-baselines) (GH #162; both committed captures re-taken at the new pin on 2026-11-11) |
 | The Docker replacement suite passes: compose, bind mounts, exec, logs | [Phase 4](#phase-4-docker-desktop-experience-on-macos) (GH #53) |
 | A 24-hour soak with 100 containers in mixed life cycles ends with zero unrecoverable daemon failures | TD-047 |
 | Performance thresholds are defined and met | [Performance thresholds](#performance-thresholds) (CE-0003, TD-033) |
-| The security review is complete: sandbox, file access, network | [Security model](#security-model) (TD-051, CE-0004) |
+| The security review is complete: sandbox, file access, network | [Security model](#security-model) (TD-051; CE-0004 closed by `D-140`) |
 | Hardware and operating system requirements are documented, including the nested-virtualisation gate | [systemvm-bringup.md](../operate/systemvm-bringup.md#nested-virtualization-and-backend-selection-gh-17) |
 | Cross-architecture behaviour is documented: native `linux/arm64`, emulated `linux/amd64`, and the limits | [systemvm-bringup.md](../operate/systemvm-bringup.md#cross-architecture-containers-gh-39) |
 | The installer and uninstaller remove services and data | [Phase 0](#phase-0-repository-packaging-and-api-contract) (TD-046) |
