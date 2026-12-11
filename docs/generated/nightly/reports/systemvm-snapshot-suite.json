@@ -11,7 +11,7 @@
     {
       "name": "data_disk_and_user",
       "ok": true,
-      "detail": "DATA mounted /dev/vdb used=13159364 avail=48947000; USER vesperd-jail 20000",
+      "detail": "DATA mounted /dev/vdb used=13459924 avail=48646440; USER vesperd-jail 20000",
       "elapsed_ms": 5
     },
     {
@@ -23,32 +23,32 @@
     {
       "name": "start_with_share_stage",
       "ok": true,
-      "detail": "vesperd listening on /Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-suite/a.sock (backend systemvm, microVM vesper-snap-a, Firecracker 1.16.0 pid 14972) after 427 ms; --stage copied: FILE /d1.img uid=20000 mode=600 links=1 bytes=1048576",
-      "elapsed_ms": 444
+      "detail": "vesperd listening on /Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-suite/a.sock (backend systemvm, microVM vesper-snap-a, Firecracker 1.16.0 pid 15044) after 430 ms; --stage copied: FILE /d1.img uid=20000 mode=600 links=1 bytes=1048576",
+      "elapsed_ms": 441
     },
     {
       "name": "stage_into_running_jail",
       "ok": true,
       "detail": "STAGED share:/Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-share/d2.img /d2.img copy bytes=1048576; FILE /d2.img uid=20000 mode=600 links=1 bytes=1048576",
-      "elapsed_ms": 54
+      "elapsed_ms": 45
     },
     {
       "name": "boot_with_both_drives",
       "ok": true,
-      "detail": "PUT /drives d1 (staged at start) and d2 (staged while Firecracker ran) -> 204, so Firecracker opens files staged into its running jail; InstanceStart 7 ms; VESPER-MARK token=51e94d64ec7ec934 tick=1",
-      "elapsed_ms": 1555
+      "detail": "PUT /drives d1 (staged at start) and d2 (staged while Firecracker ran) -> 204, so Firecracker opens files staged into its running jail; InstanceStart 6 ms; VESPER-MARK token=13df49a0e337a804 tick=1",
+      "elapsed_ms": 1564
     },
     {
       "name": "refuses_symlinked_src",
       "ok": true,
       "detail": "share:/Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-share/link -> /link: exit 1: vesperd stage: /Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-share/link: symlink at /Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-share/link; PLANTED vesper-snap-a; jail:/planted-link -> store:vesper-snap-probe: exit 1: vesperd stage: symlink at /planted-link",
-      "elapsed_ms": 53
+      "elapsed_ms": 54
     },
     {
       "name": "refuses_symlinked_dest",
       "ok": true,
       "detail": "share:/Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-share/d1.img -> /planted-dir/evil: exit 1: vesperd stage: symlink at /planted-dir; nothing written into the store",
-      "elapsed_ms": 55
+      "elapsed_ms": 54
     },
     {
       "name": "refuses_src_outside_roots",
@@ -65,7 +65,7 @@
     {
       "name": "reserve_refuses_breach",
       "ok": true,
-      "detail": "RESERVE bytes=53521039360 avail=53521563648; share:/Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-share/d1.img -> store:vesper-snap-probe: exit 1: vesperd stage: reserve: copying 1048576 bytes would leave 53520515072 of the 53521039360-byte free-space reserve (avail 53521563648); share:/Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-share/d1.img -> /d3.img: exit 1: vesperd stage: reserve: copying 1048576 bytes would leave 53520515072 of the 53521039360-byte free-space reserve (avail 53521563648); RESERVE bytes=2068926464 (default)",
+      "detail": "RESERVE bytes=53213265920 avail=53213790208; share:/Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-share/d1.img -> store:vesper-snap-probe: exit 1: vesperd stage: reserve: copying 1048576 bytes would leave 53212741632 of the 53213265920-byte free-space reserve (avail 53213790208); share:/Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-share/d1.img -> /d3.img: exit 1: vesperd stage: reserve: copying 1048576 bytes would leave 53212741632 of the 53213265920-byte free-space reserve (avail 53213790208); RESERVE bytes=2068926464 (default)",
       "elapsed_ms": 108
     },
     {
@@ -77,86 +77,86 @@
     {
       "name": "pause_and_create",
       "ok": true,
-      "detail": "paused at tick 3 (token 51e94d64ec7ec934); PUT /snapshot/create (Full, 256 MiB) -> 204 in 192 ms, jail on the data disk; MEMORY vesper-snap-a current=390967296 peak=391110656 max=671088640 anon=113463296 file=268550144 shmem=0 ",
-      "elapsed_ms": 2222
+      "detail": "paused at tick 3 (token 13df49a0e337a804); PUT /snapshot/create (Full, 256 MiB) -> 204 in 187 ms, jail on the data disk; MEMORY vesper-snap-a current=390967296 peak=391106560 max=671088640 anon=113463296 file=268550144 shmem=0 ",
+      "elapsed_ms": 2217
     },
     {
       "name": "copy_into_store",
       "ok": true,
-      "detail": "STAGED jail:/snap.mem store:vesper-snap.mem copy bytes=268435456 in 724 ms; STAGED jail:/snap.vmstate store:vesper-snap.vmstate copy bytes=6186 in 33 ms; STAGED jail:/d1.img store:vesper-snap-d1.img copy bytes=1048576 in 35 ms; STAGED jail:/d2.img store:vesper-snap-d2.img copy bytes=1048576 in 35 ms; STORE vesper-snap.mem bytes=268435456 links=1",
-      "elapsed_ms": 853
+      "detail": "STAGED jail:/snap.mem store:vesper-snap.mem copy bytes=268435456 in 749 ms; STAGED jail:/snap.vmstate store:vesper-snap.vmstate copy bytes=6186 in 33 ms; STAGED jail:/d1.img store:vesper-snap-d1.img copy bytes=1048576 in 35 ms; STAGED jail:/d2.img store:vesper-snap-d2.img copy bytes=1048576 in 35 ms; STORE vesper-snap.mem bytes=268435456 links=1",
+      "elapsed_ms": 878
     },
     {
       "name": "stop_original",
       "ok": true,
-      "detail": "SIGTERM: exit 0 after 54 ms; ABSENT vesper-snap-a 4 ms later",
-      "elapsed_ms": 60
+      "detail": "SIGTERM: exit 0 after 60 ms; ABSENT vesper-snap-a 4 ms later",
+      "elapsed_ms": 66
     },
     {
       "name": "uffd_load_refused",
       "ok": true,
       "detail": "PUT /snapshot/load (Uffd; no userfaultfd in the kernel) -> 400 {\"fault_message\":\"Load snapshot error: Failed to restore from snapshot: Failed to load guest memory: Error creating guest memory from uffd: Failed to UFFD object: System error\"}",
-      "elapsed_ms": 246
+      "elapsed_ms": 249
     },
     {
       "name": "new_vesperd_stages_by_link",
       "ok": true,
-      "detail": "vesperd listening on /Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-suite/b.sock (backend systemvm, microVM vesper-snap-b, Firecracker 1.16.0 pid 16645) after 320 ms; FILE /snap.mem uid=0 mode=440 links=2 bytes=268435456; FILE /snap.vmstate uid=0 mode=440 links=2 bytes=6186; FILE /d1.img uid=20000 mode=600 links=1 bytes=1048576",
-      "elapsed_ms": 369
+      "detail": "vesperd listening on /Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-suite/b.sock (backend systemvm, microVM vesper-snap-b, Firecracker 1.16.0 pid 16692) after 308 ms; FILE /snap.mem uid=0 mode=440 links=2 bytes=268435456; FILE /snap.vmstate uid=0 mode=440 links=2 bytes=6186; FILE /d1.img uid=20000 mode=600 links=1 bytes=1048576",
+      "elapsed_ms": 354
     },
     {
       "name": "load_and_resume",
       "ok": true,
-      "detail": "PUT /snapshot/load -> 204 in 28 ms; PATCH /vm Resumed -> 204; GET / -> {\"id\":\"vesper-snap-b\",\"state\":\"Running\",\"vmm_version\":\"1.16.0\",\"app_name\":\"Firecracker\"}",
-      "elapsed_ms": 31
+      "detail": "PUT /snapshot/load -> 204 in 27 ms; PATCH /vm Resumed -> 204; GET / -> {\"id\":\"vesper-snap-b\",\"state\":\"Running\",\"vmm_version\":\"1.16.0\",\"app_name\":\"Firecracker\"}",
+      "elapsed_ms": 29
     },
     {
       "name": "guest_state_survives",
       "ok": true,
-      "detail": "the guest kept token 51e94d64ec7ec934 in memory and counts on: tick 3 before the snapshot, ticks 4..6 after the restore in vesper-snap-b",
-      "elapsed_ms": 3018
+      "detail": "the guest kept token 13df49a0e337a804 in memory and counts on: tick 3 before the snapshot, ticks 4..6 after the restore in vesper-snap-b",
+      "elapsed_ms": 3020
     },
     {
       "name": "create_onto_linked_file_fails",
       "ok": true,
       "detail": "PUT /snapshot/create onto /snap.mem and /snap.vmstate -> 400 {\"fault_message\":\"Create snapshot error: Cannot perform open on the snapshot backing file: Permission denied (os error 13)\"} (upstream overwrites; CE-0008); the store file is unchanged (STORE vesper-snap.mem bytes=268435456 links=2); a create onto new paths -> 204",
-      "elapsed_ms": 252
+      "elapsed_ms": 426
     },
     {
       "name": "jail_write_stops_at_root_reserve",
       "ok": true,
-      "detail": "ROOT-RESERVE blocks=8388605 nonroot_avail=50331648; PUT /snapshot/create -> 400 {\"fault_message\":\"Create snapshot error: Cannot write memory file: Cannot dump memory: Guest memory error: No space left on device (os error 28)\"}; ROOT-RESERVE rootwrite=ok; ROOT-RESERVE blocks=838860 (boot sizing)",
-      "elapsed_ms": 163
+      "detail": "ROOT-RESERVE blocks=8388606 nonroot_avail=50331648; PUT /snapshot/create -> 400 {\"fault_message\":\"Create snapshot error: Cannot write memory file: Cannot dump memory: Guest memory error: No space left on device (os error 28)\"}; ROOT-RESERVE rootwrite=ok; ROOT-RESERVE blocks=838860 (boot sizing)",
+      "elapsed_ms": 148
     },
     {
       "name": "stop_restored",
       "ok": true,
-      "detail": "SIGTERM: exit 0 after 59 ms; ABSENT vesper-snap-b 4 ms later; STORE vesper-snap.mem bytes=268435456 links=1",
-      "elapsed_ms": 92
+      "detail": "SIGTERM: exit 0 after 55 ms; ABSENT vesper-snap-b 3 ms later; STORE vesper-snap.mem bytes=268435456 links=1",
+      "elapsed_ms": 88
     },
     {
       "name": "stage_refused_at_start",
       "ok": true,
       "detail": "exit Some(1): vesperd failed: LAUNCHAPI vesper-snap-c: stage share:/etc/passwd:/passwd: /etc/passwd is not inside a configured share; ABSENT vesper-snap-c after 3 ms",
-      "elapsed_ms": 108
+      "elapsed_ms": 110
     },
     {
       "name": "host_free_space_bounds_launches",
       "ok": true,
-      "detail": "the guest counts 53303930880 free bytes, the Mac volume has 262661763072; with HOSTFREE 1: exit Some(1): vesperd failed: LAUNCHAPI vesper-snap-c: the macOS volume that holds the data disk has 1 bytes free, under the 2068926464-byte reserve (TD-053); ABSENT vesper-snap-c after 3 ms",
-      "elapsed_ms": 89
+      "detail": "the guest counts 52996157440 free bytes, the Mac volume has 261056634880; with HOSTFREE 1: exit Some(1): vesperd failed: LAUNCHAPI vesper-snap-c: the macOS volume that holds the data disk has 1 bytes free, under the 2068926464-byte reserve (TD-053); ABSENT vesper-snap-c after 3 ms",
+      "elapsed_ms": 85
     },
     {
       "name": "measure_create_at_default_ceiling",
       "ok": true,
-      "detail": "640 MiB guest, VESPER-FILL-OK mib=512, memory.max 640 MiB: PUT /snapshot/create -> 204 in 1353 ms (ceiling 120 s); before: MEMORY vesper-snap-m current=645791744 peak=645996544 max=671088640 anon=644009984 file=57344 shmem=0 ; after: MEMORY vesper-snap-m current=670953472 peak=671088640 max=671088640 anon=644034560 file=23007232 shmem=0 ; GET / Paused; SIGTERM: exit 0 after 60 ms; ABSENT vesper-snap-m 4 ms later",
-      "elapsed_ms": 4234
+      "detail": "640 MiB guest, VESPER-FILL-OK mib=512, memory.max 640 MiB: PUT /snapshot/create -> 204 in 1340 ms (ceiling 120 s); before: MEMORY vesper-snap-m current=647876608 peak=648089600 max=671088640 anon=646098944 file=57344 shmem=0 ; after: MEMORY vesper-snap-m current=671051776 peak=671088640 max=671088640 anon=646123520 file=21037056 shmem=0 ; GET / Paused; SIGTERM: exit 0 after 52 ms; ABSENT vesper-snap-m 4 ms later",
+      "elapsed_ms": 4216
     },
     {
       "name": "store_rm",
       "ok": true,
       "detail": "REMOVED vesper-snap.mem; REMOVED vesper-snap.vmstate; REMOVED vesper-snap-d1.img; REMOVED vesper-snap-d2.img; a second rm and a bad name are refused",
-      "elapsed_ms": 131
+      "elapsed_ms": 132
     },
     {
       "name": "nothing_left",

@@ -1,20 +1,20 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-11T15:29:52Z",
+  "generated_at": "2026-12-11T19:00:05Z",
   "host": "27.2.1 Mac15,6",
-  "commit": "3357b53",
+  "commit": "333ff2c",
   "cycles": 10,
   "boot_stress": {
     "status": "ok",
     "cycles": 10,
     "successful": 10,
     "failed": 0,
-    "max_boot_ms": 3159,
-    "mean_boot_ms": 3119,
+    "max_boot_ms": 3194,
+    "mean_boot_ms": 3101,
     "threshold_ms": 5000,
     "failure_messages": [],
-    "drift_first5_ms": 3124,
-    "drift_last5_ms": 3114,
+    "drift_first5_ms": 3107,
+    "drift_last5_ms": 3095,
     "drift_ok": true
   },
   "control_suite": {
