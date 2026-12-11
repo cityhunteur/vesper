@@ -108,12 +108,12 @@ server therefore runs:
   the nest is the second layer;
 - with `no_new_privs`, a capability bounding set of only what NFS service needs to act as each caller
   (`CAP_SETUID`, `CAP_SETGID`, `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_FOWNER`, `CAP_FSETID`), and an arm64 seccomp
-  denylist (`shim/internal/unfs/seccomp_linux.go`, blocking `unshare`, `clone` with `CLONE_NEWUSER`, `clone3`, `setns`,
-  `mount`, `umount2`, `pivot_root`, `chroot`, `open_tree`, `move_mount`, `fsopen`, `fsconfig`, `fsmount`, `fspick`,
-  `mount_setattr`, `ptrace`, `process_vm_readv`, `process_vm_writev`, `bpf`, `init_module`, `finit_module`,
-  `delete_module`, `kexec_load`, `kexec_file_load`, `reboot`, `swapon`, `swapoff`, `io_uring_setup`, `keyctl`,
-  `add_key`, `request_key`, `perf_event_open`, `userfaultfd`); without `CAP_SYS_CHROOT` and `CAP_SYS_ADMIN`, the
-  nested-chroot escape and new mounts fail.
+  denylist (`shim/internal/unfs/seccomp_linux.go`, blocking `unshare` and `clone` when `CLONE_NEWUSER` is set,
+  `clone3` (`ENOSYS`), `setns`, and 26 unconditionally denied syscalls: `keyctl`, `add_key`, `request_key`,
+  `io_uring_setup`, `io_uring_enter`, `io_uring_register`, `userfaultfd`, `perf_event_open`, `bpf`, `ptrace`,
+  `process_vm_readv`, `process_vm_writev`, `init_module`, `finit_module`, `delete_module`, `kexec_load`, `mount`,
+  `umount2`, `pivot_root`, `open_tree`, `move_mount`, `fsopen`, `fsconfig`, `fsmount`, `fspick`, `mount_setattr`);
+  without `CAP_SYS_CHROOT` and `CAP_SYS_ADMIN`, the nested-chroot escape and new mounts fail.
 
 **Privilege model.** The preferred server is not root: `all_squash` with a fixed unprivileged uid and no
 capabilities, because writes reach macOS as the sharing user whatever the guest uid, and a server with no
@@ -228,9 +228,10 @@ record kind or unreadable file fails closed (`ROFS` on all mutating RPCs).
   shell. It mounts under the task's root before the workload starts, shallowest destination first, with
   `addr=169.254.77.1,vers=3,proto=tcp,port=2049,mountport=2050,mountproto=tcp,nolock,hard,actimeo=1,lookupcache=positive`,
   plus `ro` for a read-only mount.
-- Before the first `hard` mount it probes the server's port with `MountTimeout = 5 s` (`StaleWait = 15 s` on rebind)
-  and fails the `RUN` with an error naming the share if there is no answer, so a stalled server cannot hang session
-  start until its 30 s deadline.
+- Before the first `hard` mount the guest probes the server's port with `ProbeTimeout = 3 s` (each individual mount
+  child is bounded by `MountTimeout = 5 s`; host-side `vesper-unfs` `OpenSources` uses `StaleWait = 15 s` when retrying
+  macOS directory replacement) and fails the `RUN` with an error naming the share if there is no answer, so a stalled
+  server cannot hang session start until its 30 s deadline.
 
 ### Shim
 

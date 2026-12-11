@@ -19,9 +19,9 @@ See [index.md](index.md) for notation and [security-model.md](../../security/sec
 | MicroVM vsock relay | `shim/internal/dockersock/dockersock.go`, `relay/relay.go`, `relay/give_linux.go`, `shim/internal/backend/docker_linux.go` | Bridges Firecracker host-side `<jailRoot>/v.sock_1040` (`uid=10000, gid=10000, 0600`) to `/run/vesper/docker-ro.sock` |
 | `runc` wrapper | `shim/cmd/vesper-runc/main.go`, `shim/internal/runcwrap/runcwrap.go`, `runcwrap/dockersock.go` | Rewrites `/var/run/docker.sock` and `/run/docker.sock` bind sources in OCI `config.json` to `/run/vesper/docker-ro.sock` before `exec("/usr/bin/runc")` |
 
-Relied-on axioms: `TCB-1` (System VM Linux kernel `SO_PEERCRED`, `/proc/<pid>/cgroup`, Unix socket permissions, `setuid`/`setgid`/`setgroups`, `prctl`), `TCB-4` (Firecracker vsock transport), `TCB-6` (Go `net/http` parser and transport), `TCB-7` (`dockerd` listening on `/var/run/docker.sock` with a non-root `docker` group).
+Relied-on axioms: `TCB-3` (System VM Linux kernel `SO_PEERCRED`, `/proc/<pid>/cgroup`, Unix socket permissions, `setuid`/`setgid`/`setgroups`, `prctl`), `TCB-4` (`dockerd` listening on `/var/run/docker.sock` with a non-root `docker` group; Go `net/http` framing matching `dockerd`), `TCB-5` (Firecracker vsock transport), `TCB-6` (pinned Go binary).
 
-Adversaries addressed: `ADV-1` (compromised microVM guest connecting on vsock port `1040`) and `ADV-2` (compromised userns-remapped `vesper-runc` container connecting directly to `/run/vesper/docker-ro.sock`).
+Adversaries addressed: `ADV-1` (compromised microVM guest connecting on vsock port `1040`), `ADV-2` (compromised userns-remapped `vesper-runc` container connecting directly to `/run/vesper/docker-ro.sock`), and `ADV-3` (untrusted container with `/var/run/docker.sock` bind).
 
 ## 2. Constants and parameters
 
@@ -36,7 +36,7 @@ Adversaries addressed: `ADV-1` (compromised microVM guest connecting on vsock po
 | `MaxPerClient` | `16` | `shim/internal/dockerro/dockerro.go:45` |
 | `MaxRejecting` | `16` (`MaxPerClient`) | `shim/internal/dockerro/dockerro.go:246` |
 | `WorkerUID`, `WorkerGID` | `10040`, `10040` | `shim/cmd/vesper-docker-ro/main.go:21` |
-| `JailUID`, `JailGID` | `10000`, `10000` | `shim/internal/backend/docker_linux.go:65` |
+| `JailUID`, `JailGID` | `10000`, `10000` | `shim/internal/backend/docker_linux.go:49-50, 65` |
 | `ReadHeaderTimeout` | `10 s` | `shim/internal/dockerro/dockerro.go:242` |
 | `IdleTimeout` | `60 s` | `shim/internal/dockerro/dockerro.go:243` |
 | `MaxHeaderBytes` | `16384` B (`16 KiB`) | `shim/internal/dockerro/dockerro.go:244` |
@@ -46,11 +46,11 @@ Adversaries addressed: `ADV-1` (compromised microVM guest connecting on vsock po
 | `ResponseHeaderTimeout` | `60 s` | `shim/internal/dockerro/dockerro.go:119` |
 | `NonStreamWriteDeadline` | `60 s` | `shim/internal/dockerro/dockerro.go:207` |
 | `DefaultGrace` | `30 s` | `shim/internal/dockerro/dockerro.go:100` |
-| `RejectIODeadline` | `2 s` | `shim/internal/dockerro/dockerro.go:317, 330` |
-| `RejectDrainLimit` | `16384` B (`16 KiB`) | `shim/internal/dockerro/dockerro.go:322` |
+| `RejectIODeadline` | `2 s` | `shim/internal/dockerro/dockerro.go:316, 334` |
+| `RejectDrainLimit` | `16384` B (`16 KiB` loop guard; reads up to `16 KiB + 1023 B` in `1024 B` chunks) | `shim/internal/dockerro/dockerro.go:320-322` |
 | `StreamChunkBytes` | `32768` B (`32 KiB`) | `shim/internal/dockerro/dockerro.go:215` |
 | `UpstreamPollMax` | `300 * 200 ms = 60 s` | `shim/cmd/vesper-docker-ro/main.go:46-51` |
-| `WorkerRestartDelay` | `1 s` | `shim/cmd/vesper-docker-ro/main.go:105` |
+| `WorkerRestartDelay` | `1 s` | `shim/cmd/vesper-docker-ro/main.go:107` |
 | `RelayUpstreamDialCheck` | `2 s` | `shim/internal/dockersock/relay/relay.go:40` |
 | `RelayUpstreamCloseGrace` | `1 s` | `shim/internal/dockersock/relay/relay.go:51` |
 
@@ -175,7 +175,7 @@ Accept loop transitions (`dockerro.go:265-305`):
 Rejection transition `reject(c)` (`dockerro.go:306-337`):
 
 - If `rejecting == 16` (non-blocking channel full): call `c.Close()` immediately (0 bytes written).
-- Otherwise: `rejecting' = rejecting + 1`; spawn goroutine that sets a `2 s` read deadline, drains up to `16 KiB` or `\r\n\r\n`, sets a `2 s` write deadline, writes raw `HTTP/1.1 503 Service Unavailable` with `Connection: close` and JSON body, closes `c`, and decrements `rejecting`.
+- Otherwise: `rejecting' = rejecting + 1`; spawn goroutine that sets a `2 s` read deadline, drains in `1024`-byte chunks while `seen < 16384` (up to `16 KiB + 1023 B`) until a tail of `len(tail) > 4` ends with `\r\n\r\n` or an error occurs (`dockerro.go:318-333`), sets a `2 s` write deadline, writes raw `HTTP/1.1 503 Service Unavailable` with `Connection: close` and JSON body, closes `c`, and decrements `rejecting`.
 
 ## 6. Supervisor privilege drop
 
@@ -207,15 +207,15 @@ Startup sequence (`shim/cmd/vesper-docker-ro/main.go:46-120`):
 
 - Non-`create` subcommands `syscall.Exec("/usr/bin/runc", argv, env)` unchanged.
 - On `create`: parses bundle path (default `"."`), verifies `Lstat(bundle/config.json)` is a regular file, replaces `"source"` with `"/run/vesper/docker-ro.sock"` on every entry of top-level `"mounts"` where `IsDockerd(source)` holds (preserving all other JSON fields verbatim), verifies `Stat("/run/vesper/docker-ro.sock")` is `ModeSocket`, writes `config.json.vesper.<pid>` preserving mode and `uid:gid`, and atomically renames over `config.json`.
-- Any swap error is non-fatal and leaves the original `config.json` intact (under `TCB-1`, userns-remapped `vesper-runc` containers cannot open root/docker-group `/var/run/docker.sock`).
+- Any swap error is non-fatal and leaves the original `config.json` intact (under `TCB-3`, userns-remapped `vesper-runc` containers cannot open root/docker-group `/var/run/docker.sock`).
 
 ## 8. Proof obligations and known bounds
 
 | ID | Statement | Proof engine | Preconditions / bounds |
 |---|---|---|---|
-| `T-DRO-1` | **Mutation exclusion**: no request forwarded to upstream `dockerd` uses a method outside `{GET, HEAD}`, carries a non-empty body, carries `Upgrade`, or targets a path outside `R_1 .. R_11` after canonicalisation. | Lean 4 / Verus | `TCB-6` (Go `net/http` framing matches `dockerd` framing; `r.URL.EscapedPath()` equals path sent on wire). |
-| `T-DRO-2` | **No protocol upgrade**: neither client-initiated `Upgrade` nor upstream `101 Switching Protocols` ever switches a connection to a raw bidirectional stream. | Lean 4 | Steps 3 and 7 of Section 4. |
-| `T-DRO-3` | **Bounded resource reservation**: `slots <= 64`, `streams <= 48`, `forall k != "": held[k] <= 16`, `rejecting <= 16`, and at least `64 - 48 = 16` connection slots remain available for finite requests under maximum `/events` stream load. | TLA+ | Non-empty `peerKey`; `slotConn.Close` executes `sync.Once`. |
-| `T-DRO-4` | **Non-starvation of finite slots by gone stream clients**: once a client disconnects, its `/events` stream slot is released within `Grace` (`30 s`) and its per-microVM relay slot is released within `upstreamCloseGrace` (`1 s`) after upstream EOF. | TLA+ | `TCB-1`, `TCB-6` (kernel delivers EOF on peer close). |
-| `T-DRO-5` | **Non-root worker invariant**: worker process executes with `euid = ruid = suid = 10040`, `egid = rgid = sgid = 10040`, supplementary groups `[docker_gid]` where `docker_gid != 0`, and `dumpable == 0`. | Verus / audit | `TCB-1` (POSIX credential transitions and `prctl`). |
+| `T-DRO-1` | **Mutation exclusion**: no request forwarded to upstream `dockerd` uses a method outside `{GET, HEAD}`, carries a non-empty body, carries `Upgrade`, or targets a path outside `R_1 .. R_11` after canonicalisation. | Lean 4 / Verus | `TCB-4` (`dockerd` HTTP framing agrees with Go `net/http`; `r.URL.EscapedPath()` equals path sent on wire), `TCB-6`. |
+| `T-DRO-2` | **No protocol upgrade**: neither client-initiated `Upgrade` nor upstream `101 Switching Protocols` ever switches a connection to a raw bidirectional stream. | Lean 4 | Steps 3 and 7 of Section 4; `TCB-4`. |
+| `T-DRO-3` | **Bounded resource reservation**: `slots <= 64`, `streams <= 48`, `forall k != "": held[k] <= 16`, `rejecting <= 16`. Under maximum `/events` stream load alone (`streams == 48`, zero idle keep-alive finite connections), at least `64 - 48 = 16` connection slots remain available for finite requests (note: 4 collaborating non-stream clients holding `16` keep-alive connections each can still saturate all `64` slots, `dockerro.go:44`). | TLA+ | Non-empty `peerKey`; `slotConn.Close` executes `sync.Once`. |
+| `T-DRO-4` | **Non-starvation of finite slots by gone stream clients**: once a client disconnects, its `/events` stream slot is released within `Grace` (`30 s`) and its per-microVM relay slot is released within `upstreamCloseGrace` (`1 s`) after upstream EOF. | TLA+ | `TCB-3`, `TCB-4` (kernel delivers EOF on peer close). |
+| `T-DRO-5` | **Non-root worker invariant**: when started as System VM root (`Getuid() == 0`), the worker process executes with `euid = ruid = suid = 10040`, `egid = rgid = sgid = 10040`, supplementary groups `[docker_gid]` where `docker_gid != 0`, and requests `PR_SET_DUMPABLE = 0` (`dump_linux.go:9` ignores `prctl` return error). | Verus / audit | `Getuid() == 0`; `TCB-3` (POSIX credential transitions and `prctl`). |
 | `T-DRO-6` | **Known bound (single-client bucket for unnamed peers)**: peers whose `SO_PEERCRED` fails share the `"unnamed"` bucket (`cap = 16`); a host process running outside any 64-hex container cgroup uses `"pid:<pid>"` (each distinct PID gets its own 16-slot bucket). | Model note | `peer_linux.go:25-41`; all microVM relays run inside the shim process (one PID per container shim, so each microVM's relay is bounded by both `RelayMaxConnections = 8` and `MaxPerClient = 16`). |

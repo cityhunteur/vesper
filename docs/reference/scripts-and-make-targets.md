@@ -57,7 +57,7 @@ Lookup table for `Makefile` targets and operational scripts under `scripts/`. No
 | `make systemvm-shim-suite`, `make systemvm-bundle-suite`, `make systemvm-restart-suite`, `make systemvm-exec-suite`, `make ctr-conformance` | `containerd-shim-vesper-v2` task lifecycle, layer cache, restart resilience, exec/TTY, and ctr conformance |
 | `make docker-smoke`, `make docker-conformance`, `make ports-suite`, `make binds-suite`, `make data-disk-suite`, `make dns-suite`, `make workflow-suite`, `make crossarch-suite` | macOS Docker UX, published ports, virtio-fs binds, persistent data disk, DNS, workflows, and amd64 emulation |
 | `make systemvm-confine-suite`, `make systemvm-unfs-suite`, `make systemvm-microvm-shares-suite`, `make systemvm-microvm-binds-suite`, `make systemvm-microvm-size-suite` | Container confinement (`ADR 0010`), `vesper-unfs` sandbox escapes, microVM shares, and guest sizing |
-| `make systemvm-docker-microvm-suite`, `make systemvm-builder-suite`, `make vesper-overcommit-check`, `make vesper-default-gate`, `make systemvm-upstream-suite`, `make nightly` | Docker `--runtime vesper` suite (33 steps), BuildKit builder suite, overcommit protection, G1–G3 gate, upstream Firecracker suite, and nightly bundle |
+| `make systemvm-docker-microvm-suite`, `make systemvm-builder-suite`, `make vesper-overcommit-check`, `make vesper-default-gate`, `make systemvm-upstream-suite`, `make nightly` | Docker `--runtime vesper` suite (34 steps), BuildKit builder suite, overcommit protection, G1–G3 gate, upstream Firecracker suite, and nightly bundle |
 
 ## Scripts directory map
 

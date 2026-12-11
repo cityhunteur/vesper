@@ -20,7 +20,7 @@ Symptom-to-remediation tables for common Vesper runtime, Docker microVM, and Sys
 | Container exits `137` (`OOMKilled=true`) on default 2 GiB System VM | `docker inspect`, `systemvmctl control microvm log <id>` | Unreserved guests on a 2 GiB System VM get 494 MiB (`TD-117`); databases (`mysql:9.3`), multi-service Compose stacks, and concurrent `vesper-buildkit` builds should pass `--memory 512m` (or larger) or boot Vesper with `--memory-mib 4096` (or higher). |
 | `docker build` fails or refuses legacy `/build` | `docker buildx ls`, `vesper status` | `vesper-authz` blocks dockerd's BuildKit (`ADR 0010`) and, when `default-runtime` is `vesper`, also refuses dockerd's legacy `POST /build` (`D-140`). Start the BuildKit microVM (`vesper start --builder` or `make docker-builder-up`) and export `BUILDX_BUILDER=vesper` if `DOCKER_HOST` is set (`TD-112`). |
 | `Stale file handle` (`ESTALE`) inside a bind-mounted directory | `vesper-microvm unfs-log <id>` | macOS atomically replaced a bound file (1 to 3 s reattach window; open descriptors stay stale, `TD-074`), removed and recreated the bound directory, or the task's `vesper-unfs` server restarted (`TD-083`, `D-062`). Reopen the file or restart the container to rebind a recreated directory. |
-| `preserved image(s) exist for volume ...` on `docker run` | `/var/lib/vesper/state/volumes/.preserved/` | A previous sweep preserved a generation-mismatched volume image instead of silently reseeding from dockerd's stale directory (`D-140`, `TD-108`). Inspect or recover the `.preserved/` image inside the System VM, or run `docker volume rm <name>` to discard the preserved backup and recreate the volume cleanly. |
+| `preserved image(s) exist for volume ...` on `docker run` | `/var/lib/vesper/state/microvm/volumes/.preserved/` | A previous sweep preserved a generation-mismatched volume image instead of silently reseeding from dockerd's stale directory (`D-140`, `TD-108`). Inspect or recover the `.preserved/` image inside the System VM, or run `docker volume rm <name>` to discard the preserved backup and recreate the volume cleanly. |
 | `vesper doctor` fails nested virtualisation check | `systemvmctl backend-select` | Backend A requires an Apple M3 or later Mac on macOS 15 or later. On M1/M2 Macs, use `vesperd --backend model` and `cargo test`. |
 
 ## Containerd shim and System VM symptoms
@@ -32,12 +32,12 @@ Symptom-to-remediation tables for common Vesper runtime, Docker microVM, and Sys
 | `ctr run` fails with `FailedPrecondition: rootfs: …` | the error text, `systemvmctl control ctr cache` | Root drive build or copy failed: free space in `/var/lib/vesper/rootfs-cache` or the bundle, or `mke2fs` missing. `rm -rf /var/lib/vesper/rootfs-cache` in the guest resets the cache. |
 | Task shows `RUNNING` but the microVM is gone | `systemvmctl control microvm status <id>`, `ctr state-file <id>` | Kill the shim (`systemvmctl control ctr kill-shim <id>`): containerd runs the shim's `delete`, which reconciles from `vesper-task.json` and cleans the jail. |
 | Leftover jails, cgroups or processes | `systemvmctl control ctr leftovers` | `DIRTY firecracker=N shims=N jails=N tasks=N containers=N`; `ctr task delete -f`, `ctr container delete`, then `systemvmctl control microvm cleanup <id>`. |
-| `ctr task metrics` returns nothing | `systemvmctl control ctr metrics <id>` | The VMM must be running in its cgroup (`/sys/fs/cgroup/firecracker/<id>`); `status` must say RUNNING. |
+| `ctr task metrics` returns nothing | `systemvmctl control ctr metrics <id>` | The VMM must be running in its cgroup (`/sys/fs/cgroup/vesper-vms/firecracker/<id>`); `status` must say RUNNING. |
 | containerd restarted | `systemvmctl control health` | Tasks survive; containerd reconnects to live shims through the bundle's bootstrap record. In-flight `ctr` clients get `EOF` and must retry. |
 | `--platform linux/amd64` says `exec format error` | `systemvmctl control arch status` | `vesper-binfmt` did not register qemu; `rc-service vesper-binfmt restart` in the guest. Other architectures are unsupported (TD-040). |
-| Published port not reachable on localhost | `run/vesper/ports.json`, `run/vesper/vesper-proxy.log` | `conflict`: the macOS port is taken; `unsupported`: UDP or a non-loopback host ip. The container stays reachable inside the guest. |
+| Published port not reachable on localhost | `run/vesper/ports.json`, `run/vesper/vesper-proxy.log` | `conflict`: the macOS port is taken; `unsupported`: a protocol other than TCP/UDP or a non-loopback host IP. The container stays reachable inside the guest. |
 | Bind mount is empty | `systemvmctl control share list` | The host path is not in `VESPER_SHARES`; only configured shares map host paths. |
-| Whole System VM gone | `run/systemvm/vmlauncher.log`, `console.log` | `make systemvm-down && make systemvm-up`; everything in the guest is tmpfs and is rebuilt from the pinned image. |
+| Whole System VM gone | `run/systemvm/vmlauncher.log`, `console.log` | `make systemvm-down && make systemvm-up`; the guest rootfs is tmpfs and rebuilt from the pinned image, while `/var/lib/docker`, `/var/lib/containerd`, and `/var/lib/vesper/{rootfs,rootfs-cache,workloads,state}` persist on the ext4 data disk (`run/systemvm/data.img`). |
 
 ## Exporting data from a `vesper` named volume
 
@@ -79,7 +79,7 @@ Alternatively, export `VESPER_DEFAULT_RUNTIME=vesper-runc` before running `vespe
    `curl --unix-socket run/vesperd.sock -X PUT http://localhost/machine-config -d '{"vcpu_count":2,"mem_size_mib":512}'`,
    and compare the body with the expected `ErrorEnvelope` or status in
    [docs/generated/firecracker-api-behavior-matrix.json](../generated/firecracker-api-behavior-matrix.json).
-3. Inspect logs. `tail run/vesperd.log run/vesper-proxy.log`. Expect only the startup line and fatal errors.
+3. Inspect logs. `tail run/vesperd.log run/vesper-proxy.log`. Default `tracing` level is `INFO` (startup lines, per-request model logs, connection lifecycle lines, and errors; override with `VESPER_LOG`).
 4. Query metrics and traces. **Not supported.**
 5. Validate the fix. Re-run the targeted test (`cargo test --test api_contract <name>`) and the reproduction.
 6. Capture evidence. `scripts/harness/init_issue_run.sh <ISSUE-ID>` then

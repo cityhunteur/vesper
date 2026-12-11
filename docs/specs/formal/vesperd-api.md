@@ -14,8 +14,8 @@ See [index.md](index.md) for notation and [security-model.md](../../security/sec
 
 | Component | Source files | Role |
 |---|---|---|
-| Model-backend API | `src/api.rs`, `src/api/*.rs`, `src/error.rs` | Serves 38 pinned Firecracker v1.16.0 OpenAPI routes with `ErrorEnvelope` baseline stamping |
-| System VM relay | `src/proxy/relay.rs`, `src/vesperd/systemvm.rs` | Relays client HTTP traffic on `vesperd` socket through `vesper-agent` `FCAPI` to jailed Firecracker |
+| Model-backend API | `src/api.rs`, `src/api/*.rs`, `src/api/errors.rs` | Serves 38 pinned Firecracker v1.16.0 OpenAPI routes with `ErrorEnvelope` baseline stamping |
+| System VM relay | `src/proxy/relay.rs`, `src/bin/vesperd/systemvm.rs` | Relays client HTTP traffic on `vesperd` socket through `vesper-agent` `FCAPI` to jailed Firecracker |
 | Control-channel agent | `systemvm/overlay/usr/local/bin/vesper-agent` | Text-line vsock port `1024` protocol inside System VM |
 | Egress & NAT | `systemvm/overlay/usr/local/bin/vesper-vesperd` | Tap validation, RFC 1918/6890 filtering, `198.18.0.0/16` `/30` pool, `NAT_FLOWS=1024` cap |
 
@@ -61,7 +61,7 @@ Noteworthy field-level rules verified against code:
 - `PUT /mmds/config` rejects link-local subranges `169.254.0.0/24` and `169.254.255.0/24`.
 - `AppState` stores 17 independent `RwLock` fields; cross-field invariants assume sequential requests (no multi-lock transaction across concurrent HTTP requests).
 
-## 3. `--backend systemvm` relay automaton (`src/proxy/relay.rs`, `src/vesperd/systemvm.rs`)
+## 3. `--backend systemvm` relay automaton (`src/proxy/relay.rs`, `src/bin/vesperd/systemvm.rs`)
 
 ### 3.1 Constants
 
@@ -114,13 +114,13 @@ Tokenisation: `set -f; set -- $line; set +f` (whitespace-delimited, glob expansi
 Request      ::= ControlVerb [ SP Arg ]* LF
                | ToolVerb [ SP Arg ]* LF
 
-ControlVerb  ::= "PING" | "INFO" | "RUN" | "STOP" | "STATUS" | "LOGS"
-               | "READY" | "POWEROFF" | "LAUNCHAPI" | "FCAPI"
-               | "LEASE" | "HOSTFREE" | "TIME" | "VERSION"          // 14 control verbs
+ControlVerb  ::= "PING" | "HOSTFREE" | "VERSION" | "ECHO" | "HEALTH"
+               | "KILL" | "LOGPIPES" | "LOGS" | "LAUNCHAPI" | "FCAPI"
+               | "DROP" | "SHUTDOWN" | "QUIT"                        // 13 control verbs (vesper-agent:94-200)
 
 ToolVerb     ::= "MICROVM" | "ROOTFS" | "WORKLOAD" | "FCPARITY"
                | "CTR" | "SHARE" | "ARCH" | "DATA" | "VESPERD"
-               | "CONTAINERS"                                        // 10 tool verbs
+               | "CONTAINERS"                                        // 10 tool verbs (vesper-agent:187-197)
 ```
 
 Restrictions:
@@ -152,7 +152,7 @@ Restrictions:
 | ID | Statement | Proof engine | Preconditions / bounds |
 |---|---|---|---|
 | `T-VPD-1` | **Deterministic model-backend error stamping**: every `4xx`/`5xx` reply from `--backend model` is a valid `ErrorEnvelope` containing the pinned baseline lock revision, and every state-guarded route rejects invalid `VmState` before JSON parsing. | Lean 4 / Kani | Sequential requests (17 independent `RwLock`s in `AppState`). |
-| `T-VPD-2` | **Control-channel handler reservation**: even under maximum `LAUNCHAPI`/`FCAPI` load (`56` slots), `8` control handlers remain available for `PING`, `STOP`, `POWEROFF`, and `LEASE`. | TLA+ | `vesper-agent` `HANDLERS_MAX = 64`, `CONTROL_RESERVE = 8`. |
-| `T-VPD-3` | **Egress non-overlap and RFC 6890 filtering**: every `net=nat` microVM receives a unique `/30` from `198.18.0.0/16` and cannot initiate new flows to any of the 15 RFC 6890 special-purpose prefixes or `eth0`. | Lean 4 / Verus | `TCB-1` (nftables/netfilter). |
+| `T-VPD-2` | **Control-channel handler reservation**: even under maximum `LAUNCHAPI`/`FCAPI` load (`56` slots), `8` control handlers remain available for `PING`, `HEALTH`, `KILL`, `SHUTDOWN`, `HOSTFREE`, and tool verbs. | TLA+ | `TCB-4`; `vesper-agent` `HANDLERS_MAX = 64`, `CONTROL_RESERVE = 8`. |
+| `T-VPD-3` | **Egress non-overlap and RFC 6890 filtering**: every `net=nat` microVM receives a unique `/30` from `198.18.0.0/16` and cannot initiate new flows to any of the 15 RFC 6890 special-purpose prefixes or `eth0`. | Lean 4 / Verus | `TCB-3` (Linux netfilter programmed via `iptables`/`iptables-restore`, `vesper-vesperd:339-424`), `TCB-4`. |
 | `T-VPD-4` | **Known bound (DHCP resolver refresh and conntrack residual)**: upstream DHCP changes to `eth0` or `/etc/resolv.conf.upstream` take effect on the next `net=nat` launch; established conntrack entries expire after Linux defaults (`30 s` UDP, `5 d` TCP). | Model note | `vesper-vesperd` ADR 0008. |
 | `T-VPD-5` | **Known bound (HTTP pipelining on relay turn clock)**: pipelined requests over `--backend systemvm` reset `client_last` on the first response while a second request is still in flight. | Model note | `src/proxy/relay.rs`. |

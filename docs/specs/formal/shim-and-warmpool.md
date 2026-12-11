@@ -14,10 +14,10 @@ See [index.md](index.md) for notation and [security-model.md](../../security/sec
 
 | Component | Source files | Role |
 |---|---|---|
-| Task v3 RPC service & state | `shim/internal/task/service.go`, `state.go`, `state_file.go`, `stats.go`, `shim/internal/shim/manager.go` | Implements 17 containerd Task v3 RPCs, exit republishing, port allocation, crash recovery |
-| Guest port-1025 server | `shim/internal/guest/serve_linux.go`, `configure_linux.go`, `volumes_linux.go` | Runs inside microVM guest on vsock port `1025` (host CID `2` only) |
+| Task v3 RPC service & state | `shim/internal/task/service.go`, `state.go`, `state_file.go`, `stats.go`, `shim/internal/manager/manager.go` | Implements 17 containerd Task v3 RPCs, exit republishing, port allocation, crash recovery |
+| Guest port-1025 server | `shim/cmd/vesper-console/serve_linux.go`, `configure_linux.go`, `volumes_linux.go` | Runs inside microVM guest on vsock port `1025` (host CID `2` only) |
 | Host session client | `shim/internal/backend/session.go` | Talks port-1025 protocol over Firecracker `v.sock`, manages `ErrBeforeExec`, `OOM`, `KillGrace` |
-| Warm pool & fast delete | `systemvm/overlay/usr/local/bin/vesper-microvm`, `shim/internal/ctrns/ctrns.go`, `shim/internal/backend/warm_handoff_linux.go`, `shim/internal/warm/fc_linux.go`, `shim/cmd/vesper-warm/main_linux.go` | Manages standby slots, `SO_PEERCRED` hardening, `cgroup.<id>` adoption, atomic handoff, fast delete |
+| Warm pool & fast delete | `systemvm/overlay/usr/local/bin/vesper-microvm`, `shim/internal/ctrns/ctrns.go`, `shim/internal/backend/warm_handoff_linux.go`, `shim/internal/warmpool/fc_linux.go`, `shim/cmd/vesper-warm/main_linux.go` | Manages standby slots, `SO_PEERCRED` hardening, `cgroup.<id>` adoption, atomic handoff, fast delete |
 | Lower-layer drive cache & OCI | `shim/internal/backend/drive_cache_linux.go`, `docker_linux.go`, `shim/internal/bundle/guest.go`, `docker.go` | Content-addressed sparse ext4 cache and OCI spec transformation |
 | DNS forwarder & netns isolation | `shim/cmd/vesper-dns/main.go`, `shim/internal/dnsfwd/dnsfwd.go`, `serve.go`, `vesper-microvm`, `warm_handoff_linux.go` | `vesper-dns` server and `D-136` `tc`/iptables DNS isolation |
 
@@ -62,7 +62,7 @@ Transport: `AF_VSOCK` stream port `1025`, enforcing `sa.CID == 2` (`VMADDR_CID_H
 ```abnf
 request      = header LF [ payload ]
 header       = op SP port SP arg3 SP arg4          ; exact 4 whitespace-delimited fields
-port         = %d1028 / (1032 + 4*k)               ; uint32 in [1028..65528], port mod 4 == 0
+port         = 1*DIGIT                             ; decimal uint32 in 1028..=65528 with port mod 4 == 0
 op           = "MOUNT_ROOT" / "UNMOUNT_ROOT" / "CONFIGURE" / "RUN" / "EXEC"
              / "SIGNAL" / "RESIZE" / "ABORT" / "RELEASE" / "PAUSE" / "RESUME"
 error-reply  = "ERROR {\"stage\":\"" stage "\",\"message\":\"" sanitized "\"}" LF
@@ -136,8 +136,8 @@ Written atomically (`0600`) on `Create`, init `Start`, init `Kill` (from `create
 
 | ID | Statement | Proof engine | Preconditions / bounds |
 |---|---|---|---|
-| `T-SHM-1` | **One-shot configuration finality**: a warm standby guest executes `CONFIGURE` at most once; any failed `CONFIGURE` leaves `/run/vesper-configure.lock` in place, preventing reuse or `RUN`. | TLA+ | `TCB-1` (`O_CREAT \| O_EXCL` on guest `/run` tmpfs). |
-| `T-SHM-2` | **No PID-reuse kill or socket spoofing**: every warm-holder check/kill verifies `(pidfd, ProcStartTime)` after `PidfdOpen`, every cgroup kill verifies `procCgroup(pid)`, and every jail API/vsock connection verifies `SO_PEERCRED` `(uid == 10000, pid == fcPid)`. | Verus / audit | `TCB-1`, `TCB-4`. |
-| `T-SHM-3` | **Port-allocator non-aliasing**: no exec port in `[1032..65528]` is reallocated to a new exec while the guest still holds `/run/sessions/p<port>`. | TLA+ | Port pushed to `freePorts` only if `!t.guestKnows` or `RELEASE` returns `OK`. |
-| `T-SHM-4` | **Drive preservation on uncertain start**: a newly built container drive is discarded on `Start` error ONLY when `Launch` fails or `OpenSession` returns `ErrBeforeExec` (strictly before `runc` starts). | TLA+ | Section 3 `ErrBeforeExec` cases 1..4. |
-| `T-SHM-5` | **DNS isolation (`D-136`)**: unsolicited traffic on `ethK` cannot reach the netns stack unless it matches `ESTABLISHED` sport `53` dport `61000-61999` (disjoint from guest ephemeral range `32768-60999`), and `vdK` cannot spoof another MAC or IP. | Lean 4 / Verus | `TCB-1` (`tc` flower + iptables conntrack). |
+| `T-SHM-1` | **One-shot configuration finality**: a warm standby guest executes `CONFIGURE` at most once; any failed `CONFIGURE` leaves `/run/vesper-configure.lock` in place, preventing reuse or `RUN`. | TLA+ | `TCB-7` (`O_CREAT \| O_EXCL` on guest `/run` tmpfs and `vesper-console` before untrusted workload starts). |
+| `T-SHM-2` | **No PID-reuse kill or socket spoofing**: every warm-holder check/kill verifies `(pidfd, ProcStartTime)` after `PidfdOpen`, every cgroup kill verifies `procCgroup(pid)`, and every jail API/vsock connection verifies `SO_PEERCRED` `(uid == 10000, pid == fcPid)`. | Verus / audit | `TCB-3`, `TCB-4`, `TCB-5`. |
+| `T-SHM-3` | **Port-allocator non-aliasing**: no exec port in `1032..=65528` is reallocated to a new exec while the guest still holds `/run/sessions/p<port>`. | TLA+ | `TCB-4`; port pushed to `freePorts` only if `!t.guestKnows` or `RELEASE` returns `OK`. |
+| `T-SHM-4` | **Drive preservation on uncertain start**: a newly built container drive is discarded on `Start` error ONLY when `Launch` fails or `OpenSession` returns `ErrBeforeExec` (strictly before `runc` starts). | TLA+ | `TCB-4`, `TCB-7`; Section 3 `ErrBeforeExec` cases 1..4. |
+| `T-SHM-5` | **DNS isolation (`D-136`)**: unsolicited traffic on `ethK` cannot reach the netns stack unless it matches `ESTABLISHED` sport `53` dport `61000..=61999` (disjoint from guest ephemeral range `32768..=60999`), and `vdK` cannot spoof another MAC or IP. | Lean 4 / Verus | `TCB-3` (`tc` flower + iptables conntrack), `TCB-4`, `TCB-5`. |

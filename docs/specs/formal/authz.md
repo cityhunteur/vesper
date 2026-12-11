@@ -19,10 +19,10 @@ See [index.md](index.md) for notation and [security-model.md](../../security/sec
 | Honesty checks | `shim/internal/authz/honesty.go` | Rejects `diff`, `export`, `cp`, `commit`, and `network connect/disconnect` where host state would diverge from microVM state |
 | Default runtime reader | `shim/internal/authz/defaultruntime.go` | Reads `default-runtime` from `/etc/docker/daemon.json` per request (`D-140`) |
 | Container store scanner | `shim/internal/authz/store.go` | Reads `config.v2.json` and `hostconfig.json` from `dockerd` data root |
-| Share and source checks | `shim/internal/authz/source_linux.go` | Checks `statfs` `FUSE_SUPER_MAGIC` (`0x65735546`) for virtiofs share paths |
+| Share and source checks | `shim/cmd/vesper-authz/source_linux.go` | Checks `statfs` `FUSE_SUPER_MAGIC` (`0x65735546`) for virtiofs share paths |
 | Volume ownership and cleanup | `shim/internal/volumes/volumes.go`, `volumes_linux.go` | Checks `Named(n)`, `Owned(n)`, `SweepRemoved()`, and `RemovePreserved(name)` |
 
-Relied-on axioms: `TCB-1` (System VM Linux kernel), `TCB-7` (`dockerd` invokes `AuthZReq` before executing every external API call and `AuthZRes` after responses, and writes container metadata under `/var/lib/docker`).
+Relied-on axioms: `TCB-3` (System VM Linux kernel), `TCB-4` (`dockerd` invokes `AuthZReq` before executing every external API call and `AuthZRes` after responses, and writes container metadata under `/var/lib/docker`), `TCB-6`.
 
 ## 2. Envelope, URI canonicalisation and route matching
 
@@ -83,9 +83,9 @@ All other Docker routes (including Swarm `/swarm`, `/services`, `/nodes`, `/secr
 
 ### 3.1 `DefaultRuntime()` (`defaultruntime.go:10-32`)
 
-Reads `/etc/docker/daemon.json` and decodes `{"default-runtime": string}`:
-- Missing file or empty string yields `"runc"`.
-- Any read error (other than `ENOENT`) or JSON parse error returns an error and causes callers to fail closed.
+Reads `/etc/docker/daemon.json` and decodes `{"default-runtime": *string}`:
+- Any `os.ReadFile` error (including `ENOENT` when `/etc/docker/daemon.json` is missing) or JSON parse error returns an error and causes callers (`checkCreate`, `checkBuild`) to fail closed (`defaultruntime.go:18-27`).
+- A present, valid JSON file with omitted, `null`, or `""` `"default-runtime"` yields `"runc"` (`defaultruntime.go:28-30`).
 
 ### 3.2 Store resolution (`store.go:20-160`)
 
@@ -99,11 +99,15 @@ Reads `/etc/docker/daemon.json` and decodes `{"default-runtime": string}`:
 
 ### 3.3 Volume and share predicates
 
-- `volumes.Named(n)` (`volumes.go:22-35`): `n` matches `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` AND does NOT match `^[0-9a-f]{64}$`.
+- `volumes.Named(n)` (`volumes.go:36-47`): `n` matches `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$` AND does NOT match `^[0-9a-f]{64}$`.
 - `volumes.Owned(n)` (`volumes.go:88-114`, `volumes_linux.go:10-19`): computes `<gen> = "%x-%x-%x"` from `statx(AT_SYMLINK_NOFOLLOW, STATX_BTIME | STATX_INO)` on the dockerd volume directory and checks `Lstat("/var/lib/vesper/state/microvm/volumes/<n>@<gen>.ext4") == nil`. Errors fail closed.
-- `OnShare(p)` (`source_linux.go:10-40`): checks `statfs.Type == 0x65735546` (`FUSE_SUPER_MAGIC`) on `path.Clean(p)` or its deepest existing ancestor.
-- `MissingSourceOK(p)` (`source_linux.go:10-40`): true iff `Lstat(p) == nil` OR `OnShare(p)` is true.
-- `vesperVolumeProblem(n)`: denies if `!Named(n)`, if state or store is unreadable, or if any stored container `c` with `c.runtime != "vesper"` has `n in c.volumes`.
+- `OnShare(p)` (`shim/cmd/vesper-authz/source_linux.go:10-25`): checks `statfs.Type == 0x65735546` (`FUSE_SUPER_MAGIC`) on `path.Clean(p)` or its deepest existing ancestor.
+- `MissingSourceOK(p)` (`shim/cmd/vesper-authz/source_linux.go:27-40`): returns `(exists, creatable bool)` where `exists <=> Lstat(p) == nil` (note: true for a dangling symlink) and, if `!exists`, `creatable` checks `FUSE_SUPER_MAGIC` on the deepest existing ancestor starting at `filepath.Dir(p)`. `bindProblem` allows iff `exists || creatable`.
+- `vesperVolumeProblem(n)` (`policy.go:363-388`):
+  1. Deny if `Anonymous(n)` or `!Named(n)`.
+  2. Call `owned, err = volumes.Owned(n)`: deny on error; if `owned == true`, **return allow immediately without reading the container store** (`policy.go:374-376`).
+  3. Call `all, err = readStore()`: deny if `err != nil && !errors.Is(err, errNoStore)` (`errNoStore` is allowed, `policy.go:378`).
+  4. Deny if any stored container `c` with `c.runtime != "vesper"` has `n in c.volumes`.
 
 ## 4. Per-route decision predicates
 
@@ -133,8 +137,8 @@ Evaluated in order; the first failing condition denies the request:
    - Query `p = u.Query().Get("platform")`: require `p == "" || HasPrefix(p, "linux/arm64")`.
 7. Require `h.VolumeDriver in {"", "local"}`.
 8. If `rt != "vesper"`, run `otherRuntimeVolumeProblem(h)` (`policy.go:410-461`):
-   - For every non-`/` bind source and every non-empty `volume` mount source `n`: deny if `volumes.Owned(n)` (or error) or if any stored `vesper` container lists `n in c.volumes`.
-   - For every `vf in h.VolumesFrom` with `ref = Cut(vf, ":").before`: deny if store unreadable, `!found`, `c.runtime == "vesper"`, or any `n in c.volumes` satisfies `volumes.Owned(n)`.
+   - For every non-`/` bind source and every non-empty `volume` mount source `n`: deny if `volumes.Owned(n)` (or error) or if any stored `vesper` container lists `n in c.volumes` (`errNoStore` allows when `len(h.VolumesFrom) == 0`, `policy.go:431`).
+   - For every `vf in h.VolumesFrom` with `ref = Cut(vf, ":").before`: deny if store unreadable (including `errNoStore`), `!found`, `c.runtime == "vesper"`, or any `n in c.volumes` satisfies `volumes.Owned(n)`.
 9. For every `Binds` source `src` and every `bind` `Mounts` source `src`, run `bindProblem(src)` (`policy.go:527-550`):
    - If `!HasPrefix(src, "/")`: allow (handled as named volume).
    - Deny if `path.Clean(src) != src`.
@@ -182,7 +186,7 @@ Evaluated in order; the first failing condition denies the request:
 
 | ID | Statement | Proof engine | Preconditions / bounds |
 |---|---|---|---|
-| `T-AZ-1` | **Default-deny soundness**: any request whose canonicalised `(method, path)` is not matched by entries 1..32, or whose URI has a scheme, host, uncleaned path, or non-JSON/oversized body (`> 4 MiB`), yields `Allow = false`. | Lean 4 / Verus | `TCB-7` (`dockerd` forwards verbatim request URI and method). |
+| `T-AZ-1` | **Default-deny soundness**: any request whose canonicalised `(method, path)` is not matched by entries 1..32, or whose URI has a scheme, host, uncleaned path, or non-JSON/oversized body (`> 4 MiB`), yields `Allow = false`. | Lean 4 / Verus | `TCB-4` (`dockerd` forwards verbatim request URI and method). |
 | `T-AZ-2` | **No host-bind or raw-volume escape for `vesper` containers**: no `checkCreate` with effective runtime `"vesper"` permits a bind mount outside `{OnShare, IsDockerd}`, a `volumes/_data` host bind (`TD-108`), a direct bind of `docker-ro.sock` (`BUG-04`), privileged mode, host devices, `network=host`, or `container:` namespace sharing. | Lean 4 | Combined steps 5, 6, and 9 of Section 4.1. |
 | `T-AZ-3` | **Runtime-class volume disjointness (sequential)**: under sequential API execution, no named volume is simultaneously owned by a `vesper` container and mounted by a `vesper-runc` or `runc` container. | TLA+ | Sequential `create`/`start`; see TOCTOU bound 2 below for concurrent starts. |
 | `T-AZ-4` | **Known TOCTOU 1 (rename race on unresolved `checkStart`)**: if a container is renamed and started before `config.v2.json` flushes, `resolveContainer` returns `!found`. `checkStart` fails closed if any non-vesper container holds an owned volume, but falls through to allow if none does (relying on `dockerd` 404 or assuming no concurrent namespace-join rename). | Model note | `policy.go:480-493`. |

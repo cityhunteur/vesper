@@ -143,9 +143,11 @@ D-090, so runc's state is never snapshotted; task checkpoint and restore are ref
 
 Several details of the 9 November 2026 implementation have since evolved:
 
-- **Direct `AF_VSOCK` server in `vesper-console serve`**: `vesper-microvm-init` now always execs
+- **Direct `AF_VSOCK` server in `vesper-console serve`**: for warm standby (`vesper_warm_standby=1`) and shim/Docker
+  guest-exec boots (`vesper_rootfs=1` with `vesper_guest_exec=1`), `vesper-microvm-init` execs
   `tini-static -- /usr/bin/vesper-console serve [--warm-standby]` listening directly on `AF_VSOCK` port `1025`
-  (requiring `peer.CID == 2`) and per-session stdio ports; `socat` + `vesper-guest-session` is no longer started.
+  (requiring `peer.CID == 2`) and per-session stdio ports; `socat` + `vesper-guest-session` is no longer started (other
+  kernel-cmdline test/workload modes keep their dedicated branches in `vesper-microvm-init`).
 - **Guest OCI security posture (`CE-0004` closed, `D-140`)**: `shim/internal/bundle/{guest,docker}.go` now honours
   requested `Capabilities`, `NoNewPrivileges`, `Linux.Seccomp`, and `OOMScoreAdj` on `run` and `exec`, and creates
   non-user/non-net namespaces (`pid`, `ipc`, `uts`, `mount`, `cgroup`) for Docker tasks.

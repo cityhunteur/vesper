@@ -44,7 +44,7 @@ See [index.md](index.md) for notation and [security-model.md](../../security/sec
 | `UNFS_MEM`, `UNFS_PIDS`, `UNFS_CPU` | `33554432` B (`32 MiB`), `32`, `"100000 100000"` | `vesper-microvm:170-174` |
 | `WARM_TARGET` | `2` slots | `vesper-microvm:150` |
 | `VPD_DEFAULT_CEILING`, `VPD_MIN_CEILING` | `671088640` B (`640 MiB`), `134217728` B (`128 MiB`) | `vesper-vesperd:104-105` |
-| `PIDS_MAX_MICROVM` | `256` | `vesper-microvm:1625`; `vesper-vesperd:935` |
+| `PIDS_MAX_MICROVM` | `256` | `vesper-microvm:1628`; `vesper-vesperd:933` |
 
 ## 3. Closed-form sizing and ceiling functions
 
@@ -60,7 +60,7 @@ Inputs: OCI `spec`, `systemCPUs : Nat`, `systemMemMiB : Nat`.
      - `p = *CPU.Period` if `CPU.Period != nil && *CPU.Period > 0` else `100000`.
      - Reject if `p < 1000 || p > 1000000 || *CPU.Quota < 1000`.
      - `most = min(32, systemCPUs)` if `systemCPUs > 0` else `32`.
-     - `q = *CPU.Quota`; `v = min((q + p - 1) / p, most)`.
+     - `q = *CPU.Quota`; `v = min((q / p) + (if q mod p != 0 then 1 else 0), most)` (overflow-safe ceiling division, `size.go:136-139`).
    - If `CPU.Cpus != ""`: parse comma-separated integers or `a-b` ranges into a set `S`; reject if syntax invalid or `|S| > 32`; override `v = |S|`.
    - Clamp quota (`size.go:89-91`): if `q > 0`, `q = min(q, v * p)`.
 
@@ -93,7 +93,7 @@ For any valid even `M >= 256` (MiB):
 ```text
 ceiling_of(M)   = (M + 96 + ((M - 256) / 128)) * 1048576             (vesper-microvm:113)
 ceiling'(M)     = ceiling_of(M) + (if snaproom then M * 1048576 else 0)  (vesper-microvm:1460)
-idle_of(M)      = (128 + ((M - 256) / 64)) * 1048576                 (vesper-microvm:120)
+idle_of(M)      = (128 + ((M - 256) / 64)) * 1048576                 (vesper-microvm:121)
 cpu_max_of(q,p) = (q + (p / 4), p)                                   (vesper-microvm:131)
 ```
 
@@ -199,7 +199,7 @@ Directory safety guard on every lock acquisition (`vesper-memadmit:120-123`): `D
    - Write `"bytes outside reserved"` to `$DIR/<owner>.<id>`.
 2. `release(owner, id)` (`vesper-memadmit:156-161`):
    - Unlink `$DIR/<owner>.<id>`, run `committed()`, and call `setup(sum_out, sum_rshim, sum_rvesp)` (ignoring setup error so `cap` remains safely conservative).
-   - Go shim's `releaseMemAdmit` (`warm_handoff_linux.go:865-876`) unlinks `shim.<id>` under `mem.lock` without calling `setup`; valid because warm-handoff entries always have `outside = 0, reserved = 0`.
+   - Go shim's `releaseMemAdmit` (`warm_handoff_linux.go:865-876`) unlinks `shim.<id>` under `mem.lock` without calling `setup`. For warm-handoff containers (`outside = 0, reserved = 0`), cgroup `cap` and `memory.min` are unaffected. Note: `FastDeleteDocker` (`warm_handoff_linux.go:467-586`) can also run on cold-launched `--reserve-memory` containers that lack shares/volumes/OOM, in which case `PARENT/memory.min` and `PARENT/firecracker/memory.min` remain stale-high until the next `vesper-memadmit` call runs `setup` (documented in `T-MEM-7`).
 3. `transfer(owner, old_id, new_id)` (`vesper-memadmit:162-170`, `warm_handoff_linux.go:838-863`):
    - Requires `ledger[(owner, old_id)] != None` and `ledger[(owner, new_id)] == None`.
    - Atomically renames ledger file and refreshes `mtime = now` (resetting the `30 s` `PENDING_S` guard).
@@ -255,9 +255,10 @@ Verified lock-nesting paths:
 
 | ID | Statement | Proof engine | Preconditions / bounds |
 |---|---|---|---|
-| `T-MEM-1` | **Budget conservation**: at every quiescent state (outside `mem.lock`), `sum_bytes <= budget`, `sum_out <= sum_bytes`, `cap == align64k(budget - sum_out) > 0`, and `min_fc + min_vpd <= min_top <= cap` (when `min_fc` and `min_vpd` do not exceed `cap`). | TLA+ / Lean 4 | `TCB-1` (`flock`, atomic rename, cgroup v2 enforcement); all writers use `vesper-memadmit` or `warm_handoff_linux.go` under `L_mem`. |
-| `T-MEM-2` | **Deadlock freedom**: no execution of `launch`, `cleanup`, `reap`, `warm_refill`, `warm_drain`, `tryWarmLaunch`, `FastDeleteDocker`, or `vesper-vesperd launch` can form a circular wait over `{L_mvm, L_vpd, L_wb, L_warm, L_mem, L_stat}`. | TLA+ | Strictly acyclic lock order plus `SIGKILL` preemption of `warm_refill` by `warm_drain`. |
-| `T-MEM-3` | **No ledger loss across warm handoff**: `transferJailAndMemAdmit` preserves `committed()` liveness across the rename from `slot` to `id` with no window where both `oldJail` and `newJail` are absent while `mem.lock` is unlocked. | TLA+ | `warm_handoff_linux.go:838-863` holds `L_mem` across both renames and refreshes `mtime`. |
-| `T-MEM-4` | **Sizing monotonicity and evenness**: for all `v in [1, 32]` and `l in [1, 1 TiB]`, `SizeOf` terminates without signed 64-bit overflow, returns an even `MemMiB >= 256 + 8*(v - 1)`, and is monotonically non-decreasing in `l` and `v`. | Lean 4 / Kani | Exact integer bounds in Section 3.1. |
-| `T-MEM-5` | **OOM kill ordering**: under System VM memory pressure outside `vesper-vms`, the kernel OOM killer targets unreserved microVMs (`oom_score_adj = 0`) before reserved microVMs (`-500`) and before control-plane daemons (`-900`). | Audit / model note | `TCB-1` (Linux OOM badness score); note that reapers and `vesper-share-notify` run at `oom_score_adj = 0` (`init.d/vesper-*-reaper`). |
+| `T-MEM-1` | **Budget conservation (without `test-reserve` tightening)**: at every quiescent state (outside `mem.lock`) not preceded by a `test-reserve` call that lowered `budget` below existing commitments, `sum_bytes <= budget`, `sum_out <= sum_bytes`, `cap == align64k(budget - sum_out) > 0`, and `su_rs + su_rv <= cap` implies `min_fc + min_vpd <= min_top <= cap` (with `min_fc`/`min_vpd` subject to `T-MEM-7` after `FastDeleteDocker` on reserved cold containers). | TLA+ / Lean 4 | `TCB-3` (`flock`, atomic rename, cgroup v2 enforcement), `TCB-4`; excludes `test-reserve` test hook (`vesper-memadmit:179-195`). |
+| `T-MEM-2` | **Deadlock freedom**: no execution of `launch`, `cleanup`, `reap`, `warm_refill`, `warm_drain`, `tryWarmLaunch`, `FastDeleteDocker`, or `vesper-vesperd launch` can form a circular wait over `{L_mvm, L_vpd, L_wb, L_warm, L_mem, L_stat}`. | TLA+ | Strictly acyclic lock order plus `SIGKILL` preemption of `warm_refill` by `warm_drain`; `TCB-3`, `TCB-4`. |
+| `T-MEM-3` | **No ledger loss across warm handoff**: `transferJailAndMemAdmit` preserves `committed()` liveness across the rename from `slot` to `id` with no window where both `oldJail` and `newJail` are absent while `mem.lock` is unlocked. | TLA+ | `warm_handoff_linux.go:838-863` holds `L_mem` across both renames and refreshes `mtime`; `TCB-3`, `TCB-4`. |
+| `T-MEM-4` | **Sizing monotonicity and evenness**: for all `v in 1..=32` and `l in 1..=1 TiB`, `SizeOf` terminates without signed 64-bit overflow, returns an even `MemMiB >= 256 + 8*(v - 1)`, and is monotonically non-decreasing in `l` and `v`. | Lean 4 / Kani | Exact integer bounds in Section 3.1. |
+| `T-MEM-5` | **OOM kill ordering**: under System VM memory pressure outside `vesper-vms`, the kernel OOM killer targets unreserved microVMs (`oom_score_adj = 0`) before reserved microVMs (`-500`) and before control-plane daemons (`-900`). | Audit / model note | `TCB-3` (Linux OOM badness score); note that reapers and `vesper-share-notify` run at `oom_score_adj = 0` (`init.d/vesper-*-reaper`). |
 | `T-MEM-6` | **Known bound (`--snapshot-room` without `--reserve-memory`)**: books `ceiling'(M) + outside` against `budget` but sets `res_min = 0` (`vesper-microvm:1487-1489`), so the snapshot-room guest is protected from admission overcommit but not from kernel reclaim (`memory.min = 0`). | Model note | By design for unreserved snapshot workloads. |
+| `T-MEM-7` | **Known bound (stale `memory.min` after `FastDeleteDocker` on reserved cold containers)**: `FastDeleteDocker` (`warm_handoff_linux.go:584`) unlinks `shim.<id>` via `releaseMemAdmit` without running `vesper-memadmit setup`, so if the deleted container was cold-launched with `--reserve-memory`, `PARENT/memory.min` and `PARENT/firecracker/memory.min` stay at the prior sum until the next `vesper-memadmit` `acquire`/`release`/`setup` reconciles them. | Model note | `warm_handoff_linux.go:467-586, 865-876`; ledger admission sum `sum_bytes` is immediately updated. |

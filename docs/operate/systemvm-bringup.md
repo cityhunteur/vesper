@@ -217,7 +217,7 @@ to the guest's `vesper-port-relay`, a supervised `socat` invoking `vesper-port-r
 for TCP, `vesper-udp-relay` for UDP) that connects to the guest loopback port dockerd published. `run/vesper/ports.json`
 lists the path, the gateway and every mapping (`listening`, `conflict` when the macOS port is taken, `unsupported` for
 a non-loopback host ip) and the proxy log names binds and releases. `make ports-suite` runs the GH #28 checklist
-(21 steps) into `run/systemvm/ports-report.json`. The launcher ignores SIGPIPE since this slice: a proxy dying with a
+(20 steps) into `run/systemvm/ports-report.json`. The launcher ignores SIGPIPE since this slice: a proxy dying with a
 live bridge stream used to take the VM down.
 
 
@@ -337,7 +337,7 @@ Paths in requests are paths inside the jail. Before `LAUNCHAPI`, `vesperd` refus
 reports the data disk `formatted` or `mounted`. `vesperd` lives as long as its microVM: SIGTERM or SIGINT stops the microVM and exits 0; a SIGKILL of
 `vesperd` closes the lease through the kernel, so the agent stops the microVM, but leaves the socket file (the next
 `vesperd` on the path replaces it); when Firecracker exits or the System VM goes away, `vesperd` removes its socket
-and exits 1. `make systemvm-vesperd-suite` (20 steps, `run/systemvm/vesperd-report.json`) checks each of these
+and exits 1. `make systemvm-vesperd-suite` (19 steps, `run/systemvm/vesperd-report.json`) checks each of these
 through the socket. On 2026-11-12 (M3 Pro): listening 0.4 s after start (1.9 s on the first launch after
 boot), a SIGTERM stop in 56 ms, `vesperd` exiting 1 s after Firecracker was killed (the lease poll).
 

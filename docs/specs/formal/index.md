@@ -26,6 +26,7 @@ All specifications rely on the shared trusted computing base axioms (`TCB-1` thr
 ## Notation and conventions
 
 - Integer arithmetic: `/` denotes integer floor division (`floor(a / b)`); `mod` denotes non-negative remainder; `align64k(x) = (x / 65536) * 65536`; `even(x) = x + (x mod 2)`.
+- Slice and integer ranges: `[a..b)` denotes a half-open slice or integer interval `{x | a <= x < b}` (matching Go `s[a:b]`); `a..=b` denotes a closed inclusive interval `{x | a <= x <= b}`.
 - Logical operators: `&&` (and), `||` (or), `!` (not), `in` / `not in` (set membership), `->` (transition or implication), `<=>` (if and only if).
 - Wire grammars: RFC 5234 ABNF inside fenced `abnf` blocks; exact byte widths and endianness stated for binary headers.
 - Global lock ordering: all System VM file locks obey the strict partial order `{L_mvm, L_vpd, L_wb} < L_warm < L_mem`, with `L_stat` as a non-nesting leaf (proved in [memadmit.md](memadmit.md#6-global-lock-ordering-dag)) and `AdmitLock` (`/var/lib/vesper/state/microvm/drives/.admit`) independent of the memory/lifecycle locks ([volumes.md](volumes.md)).

@@ -127,8 +127,8 @@ naming it. Until TD-111 (D-121) the limit was one interface; a Compose service o
   `route_localnet` on `vn0`; no process. `INPUT` filters after DNAT, so its accept rule matches the original
   destination: `-i vn0 -m conntrack --ctstate DNAT --ctorigdst 169.254.78.1 --ctorigdstport 53`, for UDP and TCP;
   the answers leave from `127.0.0.11`, which `route_localnet` lets out of `vn0`. Built in slice 3 (`D-073`) and
-  hardened in `D-136`: the rules are in chains of their own (`VESPER_DNS` in `nat`, `VESPER_DNS_IN` in `filter`, and
-  `VESPER_DNS_REPLY` in `nat` `POSTROUTING`), flushed when the links go down; `net.ipv4.ip_local_port_range` is set to
+  hardened in `D-136`: the rules are in chains of their own (`VESPER_DNS` in `nat` `PREROUTING`, `VESPER_DNS_IN` in
+  `filter` `INPUT` on `vn0`, and `VESPER_DNS_REPLY` in `filter` `INPUT` on `eth+`), flushed when the links go down; `net.ipv4.ip_local_port_range` is set to
   `61000 61999` and `tc` prio `1`–`3` filters keep DNS reply traffic isolated;
   each names the guest's address; new TCP connections above 16 are dropped (`--syn`, `connlimit`); a launch fails
   with a reason when dockerd's `DOCKER_OUTPUT` chain names no ports. In the guest, socat forwarders (UDP with a 5 s
@@ -200,7 +200,7 @@ This table is verified by unit tests in `shim/internal/bundle/` and `shim/intern
   extract owners outside the mapping, so such an owner fails the build. Shown in slice 2.
 - Size and admission (`D-134`): `DriveAllowanceKiB = 4 GiB` is a compile-time constant. Container drives use thin
   admission against a shared `DriveGrowthPoolBytes = 4 GiB` pool (requiring data-disk free space above the reserve plus
-  used bytes), paired with an 8-entry / 512 MiB lower-layer drive cache (`shim/internal/backend/drivecache.go`).
+  used bytes), paired with an 8-entry / 512 MiB lower-layer drive cache (`shim/internal/backend/drive_cache_linux.go`).
   `fstrim` is invoked directly on the data disk after removals. Drives are sparse, so drives admitted one by one can
   later together pass the reserve: a recorded residual, bounded by the allowance.
 

@@ -18,10 +18,10 @@ See [index.md](index.md) for notation and [security-model.md](../../security/sec
 | Durable protection & holds | `shim/internal/unfs/protect.go`, `hold_linux.go` | Persists `ID.prot`, manages persistent hold namespace `ID.prot.d/ns`, writes/appends `ID.prot.list` |
 | File reattach & anchor watcher | `shim/internal/unfs/reattach_linux.go`, `anchor_linux.go` | Watches replaced RO files and ancestor anchor chains on `1 s` ticks, enforces rate limit and `1 MiB` list rotation |
 | Patched `unfs3` server | `third_party/unfs3/patches/0001..0008*.patch`, `third_party/unfs3/unfsd-aarch64.sha256` | Serves NFSv3 over `169.254.77.1:2049` with identity and anchor protection |
-| Guest NFS mount client | `shim/internal/shares/guest_linux.go`, `plan.go` | Probes `169.254.77.1:2049` and mounts exports with bounded per-mount timeout |
+| Guest NFS mount client | `shim/internal/shares/guest_linux.go`, `shares.go` | Probes `169.254.77.1:2049` and mounts exports with bounded per-mount timeout |
 | Launcher & cgroup wiring | `systemvm/overlay/usr/local/bin/vesper-microvm` | Places `vesper-unfs` in `/sys/fs/cgroup/vesper-unfs/<id>`, supervises respawn, rate-limits share tap |
 
-Relied-on axioms: `TCB-1` (Linux VFS, `openat2`, `open_tree`, `mount_setattr`, `seccomp`, `nsfs`), `TCB-3` (virtiofs / FUSE `FUSE_SUPER_MAGIC = 0x65735546`), `TCB-4` (Firecracker tap rate limiter).
+Relied-on axioms: `TCB-1` (Apple virtio-fs host-directory boundary), `TCB-3` (System VM Linux VFS, FUSE `FUSE_SUPER_MAGIC = 0x65735546`, `openat2`, `open_tree`, `mount_setattr`, `seccomp`, `nsfs`), `TCB-4` (`vesper-unfs` supervisor), `TCB-5` (Firecracker tap rate limiter), `TCB-6` (pinned `unfsd-aarch64` binary).
 
 ## 2. Inline `ID.prot.list` grammar and fail-closed parser (`0006-protect-by-identity.patch`)
 
@@ -167,8 +167,8 @@ Open-file rlimit raised before opening sources (`sandbox_linux.go:501-525`): `fi
 
 | ID | Excluded host-race window / proof obligation | Status / target |
 |---|---|---|
-| `T-UNFS-2` | **Parser fail-closed soundness**: every malformed `ID.prot.list` condition in Section 2.3 sets `prot_broken = TRUE`, causing all mutating RPCs to return `NFS3ERR_ROFS`. | Kani / Verus |
-| `T-UNFS-3` | **Told-before-attached atomicity**: supervisor never attaches a replacement file or anchor change before writing its `s`/`a` line and verifying no write error. | TLA+ |
+| `T-UNFS-2` | **Parser fail-closed soundness**: every malformed `ID.prot.list` condition in Section 2.3 sets `prot_broken = TRUE`, causing all mutating RPCs to return `NFS3ERR_ROFS`. | Kani / Verus (`TCB-3`, `TCB-6`) |
+| `T-UNFS-3` | **Told-before-attached atomicity**: supervisor never attaches a replacement file or anchor change before writing its `s`/`a` line and verifying no write error. | TLA+ (`TCB-3`, `TCB-4`) |
 | `T-UNFS-4` | **Excluded window `TD-074` (RO file replaced on macOS inside RW bind, open / accepted `D-140`)**: between macOS atomic rename-over of an RO file and the next `FileCheck` (`1 s`, or `15 s` if `swapBudget` exhausted) + `AppendSeen`, the new file's `(dev, ino)` is unknown to `unfsd`; a task can mutate or rename it away in that window. | Accepted bound (`TD-074`) |
 | `T-UNFS-5` | **Excluded window `TD-080` (anchor-chain directory replaced/removed/symlinked on macOS)**: between host mutation of a chain directory and the next `checkChains()` (`1 s`), the new/absent chain entry is not in `prot_anch`. | Residual host-race bound (`TD-080`) |
 | `T-UNFS-6` | **Excluded window `TD-081` (RO directory replaced on macOS inside RW bind)**: between host replacement of an RO directory and `checkChains()` appending its `s` line (`~1 s`), a task can write into the new directory or hard-link a file out of it (which persists permanently). | Residual host-race bound (`TD-081`) |

@@ -130,7 +130,7 @@ Bounds:
 Each connection costs one agent shell and one `vesper-stream-relay` process in the System VM. Any client-visible effect of the bounds is
 a compat exception.
 
-The agent's `socat` listener runs with `-t 3600` (GH #167), and `FCAPI` execs `vesper-stream-relay unix-chroot` (`TD-093`).
+The agent's `socat` listener runs with `-t 86400` (`systemvm/overlay/etc/init.d/vesper-agent`, GH #167), and `FCAPI` execs `vesper-stream-relay unix-chroot` (`TD-093`).
 
 Startup: `vesperd --backend systemvm` takes a `flock` on `PATH.lock` and holds it across three steps: the
 live-socket check, the unlink and the bind. If `PATH` accepts a connection, `vesperd` refuses to start. It unlinks

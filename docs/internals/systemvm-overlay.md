@@ -77,7 +77,7 @@ To add a package: run `python3 -I scripts/systemvm/resolve-apks.py` with the thr
 writes `run/systemvm/vmlauncher.pid` and `run/systemvm/vmlauncher.log`, and returns once the probe succeeded and
 the bridge socket exists (about 3 s). The launcher serves the lock's `control` bridge at
 `run/systemvm/vsock/3.sock` (mode 0600): a client writes `CONNECT <port>\n` and is relayed to that guest vsock
-port. In the guest, OpenRC supervises `socat -t 3600 VSOCK-LISTEN:1024,reuseaddr,fork,max-children=64 EXEC:/usr/local/bin/vesper-agent`
+port. In the guest, OpenRC supervises `socat -t 86400 VSOCK-LISTEN:1024,reuseaddr,fork,max-children=64 EXEC:/usr/local/bin/vesper-agent`
 ([docs/internals/systemvm-overlay.md](../internals/systemvm-overlay.md) documents protocol version 1).
 
 `cargo run --bin systemvmctl -- control [--config build/systemvm/launch-config.json] <handshake|ping|version|

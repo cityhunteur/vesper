@@ -63,7 +63,7 @@ shares (`ADR 0009`).
 
 `shim/` (Go 1.27.2, containerd 2.1.5) now builds ten static `linux/arm64` binaries (`containerd-shim-vesper-v2`,
 `vesper-authz`, `vesper-console`, `vesper-dns`, `vesper-docker-ro`, `vesper-runc`, `vesper-stream-relay`,
-`vesper-udp-relay`, `vesper-unfs`, `vesper-warm`) across 16 internal packages.
+`vesper-udp-relay`, `vesper-unfs`, `vesper-warm`) across 17 internal package trees (19 Go packages).
 
 ## Implementation and migration impact
 
