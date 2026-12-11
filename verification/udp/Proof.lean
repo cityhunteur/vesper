@@ -27,17 +27,45 @@ private def env (k n : BitVec 128) : SymEnv
   | 0 => .scalar ⟨.i8, false, k⟩
   | _ => .scalar ⟨.i16, false, n⟩
 
--- Separate symbolic evaluation from the execution theorem so the kernel
--- only normalizes the scalar comparisons once.
-set_option maxHeartbeats 2000000 in
+-- Evaluate each connective independently. Reducing the entire expression
+-- in one step repeatedly normalizes symbolic 128-bit truncations.
+private theorem evalOr (e : SymEnv) (a b : SymBool) :
+    (SymBool.bin .bitOr a b).eval e = (a.eval e || b.eval e) := rfl
+
+private theorem evalAnd (e : SymEnv) (a b : SymBool) :
+    (SymBool.bin .bitAnd a b).eval e = (a.eval e && b.eval e) := rfl
+
+private theorem evalEq (e : SymEnv) (a b : SymScalar) (w : IntWidth)
+    (x y : BitVec 128)
+    (ha : a.eval e = ⟨w, false, x⟩) (hb : b.eval e = ⟨w, false, y⟩)
+    (hx : truncateBitsComp w x = x) (hy : truncateBitsComp w y = y) :
+    (SymBool.cmp .eq a b).eval e = Nat.beq x.toNat y.toNat := by
+  rw [SymBool.eval, ha, hb]
+  have width : intWidthBeqComp w w = true := by cases w <;> rfl
+  simp only [evalBinOpComp, width, decodeScalarComp, hx, hy]
+  <;> rfl
+
+private theorem evalLe (e : SymEnv) (a b : SymScalar) (x y : BitVec 128)
+    (ha : a.eval e = ⟨.i16, false, x⟩) (hb : b.eval e = ⟨.i16, false, y⟩)
+    (hx : truncateBitsComp .i16 x = x) (hy : truncateBitsComp .i16 y = y) :
+    (SymBool.cmp .le a b).eval e = Nat.ble x.toNat y.toNat := by
+  rw [SymBool.eval, ha, hb]
+  simp only [evalBinOpComp, decodeScalarComp, hx, hy]
+  <;> rfl
+
 private theorem evaluate (k n : BitVec 128)
     (tk : truncateBitsComp .i8 k = k) (tn : truncateBitsComp .i16 n = n) :
     (SymVal.bool decision).eval (env k n) = .bool (Spec.admits k.toNat n.toNat) := by
-  calc
-    _ = Val.bool (Spec.admits
-      (truncateBitsComp .i8 (truncateBitsComp .i8 k)).toNat
-      (truncateBitsComp .i16 (truncateBitsComp .i16 n)).toNat) := rfl
-    _ = _ := by rw [tk, tk, tn, tn]
+  have kind : (SymScalar.var 0 .i8 false).eval (env k n) = ⟨.i8, false, k⟩ :=
+    congrArg (fun bits => ScalarVal.mk .i8 false bits) tk
+  have len : (SymScalar.var 1 .i16 false).eval (env k n) = ⟨.i16, false, n⟩ :=
+    congrArg (fun bits => ScalarVal.mk .i16 false bits) tn
+  rw [SymVal.eval, decision, evalOr, evalAnd, evalAnd]
+  rw [evalEq _ _ (.lit ⟨.i8, false, 0⟩) .i8 k 0 kind rfl tk rfl,
+      evalLe _ _ (.lit ⟨.i16, false, 65507⟩) n 65507 len rfl tn rfl,
+      evalEq _ _ (.lit ⟨.i8, false, 1⟩) .i8 k 1 kind rfl tk rfl,
+      evalEq _ _ (.lit ⟨.i16, false, 0⟩) .i16 n 0 len rfl tn rfl]
+  <;> rfl
 
 private theorem correct : Spec.headerContract Captured.program := by
   intro k n hk hn
