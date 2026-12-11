@@ -1,12 +1,12 @@
 ---
 status: accepted
 owner: cityhunteur
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-11
 ---
 
 # 0003. Control channel: launcher-served vsock bridge and a socat-backed guest agent
 
-Date: 2026-11-06. Supersedes: none. Superseded by: none.
+Date: 2026-11-06. Supersedes: none. Superseded by: none. Amended by: `TD-027` (bridge allow-list), `ADR 0007`, `ADR 0009`, `ADR 0010` (see [Current state](#current-state-2026-12-11)).
 
 ## Context and problem
 
@@ -40,8 +40,9 @@ and `make systemvm-up` / `systemvm-down` keep the VM running between calls.
 
 Everything stays inside the pinned image plus the overlay, with no new host dependency. The proxy's existing
 bridge convention now has a server, so the Docker socket path (GH #15) can reuse it unchanged. Harder: the bridge is
-a host-visible Unix socket that reaches any guest vsock port; it is owner-only (0600) and lives under `run/`, and
-`vesperd`/`vesper-proxy` remain the only intended consumers (ARCHITECTURE invariant 1). The shell agent is a
+a host-visible Unix socket (owner-only `0600` under `run/`); since `TD-027` (`2026-11-12`), `vesper-vmlauncher` enforces
+`bridge_allowed_ports` (`1024, 2375, 2400, 2401`) and exits `3` if a bridge is configured without an allow-list, and
+`vesperd`/`vesper-proxy` remain the intended consumers (ARCHITECTURE invariant 1). The shell agent is a
 line protocol, not an RPC schema; `ECHO` streams the payload back as it arrives, so clients must read while they
 write (`control::Session::echo` does).
 
@@ -51,6 +52,16 @@ write (`control::Session::echo` does).
 `usr/local/bin/vesper-agent`, `src/control.rs`, `systemvmctl control …`, image lock schema 5 (`control`),
 `scripts/systemvm/up.sh` / `down.sh`. ExecPlan:
 [2026-11-06-WOR-25-systemvm-control-channel.md](../../exec-plans/completed/2026-11-06-WOR-25-systemvm-control-channel.md).
+
+## Current state (2026-12-11)
+
+- `docs/specs/systemvm-image.lock.yaml` is now schema `6`.
+- Launcher bridge enforces `bridgeMax = 512`, `backlog = 128`, 10 s `CONNECT` preface timeout, and `bridge_allowed_ports`
+  (`1024, 2375, 2400, 2401`), exiting `3` if omitted.
+- Guest `vesper-agent` listener checks `vsock_host_only` (CID `2` only), runs with `max-children=64`, `oom_score_adj=-900`,
+  `AGENT_IDLE_S=900`, `CONTROL_RESERVE=8`, and `set -f` around `set -- $line` (preventing pathname globbing).
+- Protocol version 1 adds verbs `HOSTFREE`, `KILL`, `LOGS`, `LOGPIPES`, `LAUNCHAPI`, `FCAPI`, `MICROVM`, `ROOTFS`, `WORKLOAD`,
+  `FCPARITY`, `CTR`, `SHARE`, `ARCH`, `DATA`, `CONTAINERS`, and `VESPERD`.
 
 ## References
 

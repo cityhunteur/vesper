@@ -1,7 +1,7 @@
 ---
 status: accepted
 owner: cityhunteur
-last_reviewed: 2026-11-14
+last_reviewed: 2026-12-11
 ---
 
 # 0009. Host shares into shim microVMs: one `unfs3` server per microVM, inside that microVM's network namespace
@@ -10,9 +10,9 @@ Date: 2026-11-13. Supersedes: none. Superseded by: none. Revised twice the same 
 reviews (`docs/exec-plans/completed/2026-11-13-GH160-shares-into-microvms.md`, Decision Log) and accepted by the owner
 with the second review's fixes (D-032). On 2026-11-14 the owner added the host-root container to the threat table
 (D-034); [ADR 0010](0010-no-container-is-systemvm-root.md) is the mechanism. On 2026-11-17 the owner chose to run a
-patched build of unfs3 0.10.0 (D-044, [third_party/unfs3](../../../third_party/unfs3/README.md)) after a council
-review found data loss on appends (TD-068), a crash on malformed handles (TD-065) and whole-second times (TD-066) in
-the packaged one.
+patched build of unfs3 0.10.0 (D-044, [third_party/unfs3](../../../third_party/unfs3/README.md), patches `0001`–`0008`) after a council
+review found data loss on appends (TD-068), a crash on malformed handles (TD-065), whole-second times (TD-066),
+read-only protection across names/anchors (patch `0006`), and mount/handle edge cases (`0004`, `0005`, `0007`, `0008`).
 
 ## Context and problem
 
@@ -70,8 +70,8 @@ alone, and inside a sandbox that does not rely on `unfs3`'s own checks.
   drops the rest. It does not carry condition 3; it keeps the server private if a later uplink (TD-032, GH #53) joins
   the namespace. `vesper-microvm` installs the rule from outside (`ip netns exec`) before the server starts, so the
   server's sandbox needs no `iptables` binary.
-- **Helpers:** `netns_up` and `netns_down` move from `vesper-vesperd` into a sourced file,
-  `/usr/local/lib/vesper/netns.sh`, that takes the TAP owner's uid and a state directory. The shim's namespaces live
+- **Helpers:** shared namespace helpers live in `/usr/local/lib/vesper/netns.sh` (`vnetns_up`, `vnetns_down`,
+  `vnetns_mounted`, `vnetns_tap`), taking the TAP owner's uid and a state directory. The shim's namespaces live
   under `/run/vesper/microvm/netns/`, which the `vesperd` reaper never scans, with TAPs owned by the shim's jail uid
   (10000), not `vesperd-jail` (20000). The two backends may reuse ids, so they share no directory.
 
@@ -84,10 +84,11 @@ alone, and inside a sandbox that does not rely on `unfs3`'s own checks.
 - **Exports:** the exports file names generated paths, `/s/0`, `/s/1` and so on, never a user path, so a source with
   spaces or shell characters never enters the file. Each line is `/s/N 169.254.77.2(rw|ro,no_root_squash)`.
 - **Supervision:** `supervise-daemon` runs each server as `vesper-unfs-<id>` with `--respawn-delay 1` and a bounded
-  `--respawn-max` in its period. It runs in its own memory-capped cgroup beside the microVM's; M3 sizes the cap,
-  and `vesper-memadmit` (TD-056) admits the microVM's ceiling plus that cap as one entry, so a launch that the two
-  together would take over the budget is refused. `vesper-microvm status` reports the server's state, its respawn
-  count and its cgroup's OOM kills.
+  `--respawn-max` in its period. It runs in its own cgroup (`memory.max = 32 MiB`, `pids.max = 32`, 1 CPU) beside the
+  microVM's, and `vesper-memadmit` (TD-056) admits the microVM's ceiling plus that cap as one entry, so a launch that
+  the two together would take over the budget is refused; the Firecracker share-net tap is rate-limited to `400 MB/s`
+  and `20,000 ops/s` (`TD-069`, `D-045`). `vesper-microvm status` reports the server's state, its respawn count and its
+  cgroup's OOM kills.
 
 ### Sandbox
 
@@ -95,7 +96,7 @@ A chroot alone does not contain a root process: a root `unfsd` that a client exp
 server therefore runs:
 
 - in new mount, pid, ipc and uts namespaces, with `pivot_root` into an empty tmpfs and the old root unmounted;
-- with its sources bind-mounted at `/s/N` with `nosuid,nodev`, and remounted `ro` at the kernel when the OCI mount is
+- with its sources bind-mounted at `/s/N` with `nosuid,nodev,noexec` (`MOUNT_ATTR_NOEXEC` in `shim/internal/unfs/sandbox_linux.go`), and remounted `ro` at the kernel when the OCI mount is
   read-only, so read-only does not rest on the exports file;
 - with every read-only source bound again, read-only, at its place inside each read-write source that contains
   it. Without this, `-v $PWD:/app -v $PWD/conf:/app/conf:ro` would leave `conf` writable through `/s/0/conf`: the
@@ -105,9 +106,14 @@ server therefore runs:
   macOS volume that ignores case, or after moving its directory into a second read-write bind), where no mount
   covers it. Since D-053 the server also refuses by the object's device and inode number (unfs3 patch 0006), and
   the nest is the second layer;
-- with `no_new_privs` and a capability bounding set of only what NFS service needs to act as each caller
-  (`CAP_SETUID`, `CAP_SETGID`, `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_FOWNER`, `CAP_FSETID`); without
-  `CAP_SYS_CHROOT` and `CAP_SYS_ADMIN`, the nested-chroot escape and new mounts fail.
+- with `no_new_privs`, a capability bounding set of only what NFS service needs to act as each caller
+  (`CAP_SETUID`, `CAP_SETGID`, `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_FOWNER`, `CAP_FSETID`), and an arm64 seccomp
+  denylist (`shim/internal/unfs/seccomp_linux.go`, blocking `unshare`, `clone` with `CLONE_NEWUSER`, `clone3`, `setns`,
+  `mount`, `umount2`, `pivot_root`, `chroot`, `open_tree`, `move_mount`, `fsopen`, `fsconfig`, `fsmount`, `fspick`,
+  `mount_setattr`, `ptrace`, `process_vm_readv`, `process_vm_writev`, `bpf`, `init_module`, `finit_module`,
+  `delete_module`, `kexec_load`, `kexec_file_load`, `reboot`, `swapon`, `swapoff`, `io_uring_setup`, `keyctl`,
+  `add_key`, `request_key`, `perf_event_open`, `userfaultfd`); without `CAP_SYS_CHROOT` and `CAP_SYS_ADMIN`, the
+  nested-chroot escape and new mounts fail.
 
 **Privilege model.** The preferred server is not root: `all_squash` with a fixed unprivileged uid and no
 capabilities, because writes reach macOS as the sharing user whatever the guest uid, and a server with no
@@ -183,8 +189,10 @@ the nest is placed again at the next start of the server (D-059).
 while the server runs. The newest 50 replaced files and the first 150 start objects: also across a restart of the
 server. Nothing carries over to a new launch of the task.
 
-**The list's format** is defined in one place, the comment above `PROT_FIXED` in `Config/exports.y` of unfs3 patch
-0006. `shim/internal/unfs/protect.go` writes it. The two ship in one image.
+**The list's format** consists of newline-terminated records written by `shim/internal/unfs/protect.go` and parsed by
+unfs3 patch `0006` (`PROT_FIXED` in `Config/exports.y`): `p <path>` (protected place), `i <dev> <ino>` (fixed recorded
+inode), `s <dev> <ino>` (dynamic/staged protected inode), and `a <dev> <ino>` (protected anchor directory); any unknown
+record kind or unreadable file fails closed (`ROFS` on all mutating RPCs).
 
 ### Lifecycle
 
@@ -196,7 +204,7 @@ server. Nothing carries over to a new launch of the task.
   idempotently.
 - **Kill:** `Kill` forwards the signal to the guest, as today. The process exits, its files close and NFS flushes
   them; the guest unmounts its shares before it reports `EXIT`. A `SIGKILL` to the init process also starts a
-  bounded wait (5 s; M5 settles the number) for that `EXIT`, outside the task's operation lock. Only if it runs out,
+  bounded wait (`KillGrace = 10 s`, `shim/internal/task/service.go`) for that `EXIT`, outside the task's operation lock. Only if it runs out,
   which is the case of a process stuck in a `hard` NFS call to a dead server, does the shim stop the Firecracker
   VMM (`vesper-microvm stop`). `Wait` then returns and `Delete` can run `Cleanup`. So `docker kill` and `docker rm -f`
   keep the writes the guest had buffered whenever the server is alive, and a task stop never waits on a dead
@@ -220,14 +228,15 @@ server. Nothing carries over to a new launch of the task.
   shell. It mounts under the task's root before the workload starts, shallowest destination first, with
   `addr=169.254.77.1,vers=3,proto=tcp,port=2049,mountport=2050,mountproto=tcp,nolock,hard,actimeo=1,lookupcache=positive`,
   plus `ro` for a read-only mount.
-- Before the first `hard` mount it probes the server's port with a 3 s timeout and fails the `RUN` with an error
-  naming the share if there is no answer, so a stalled server cannot hang session start until its 30 s deadline.
+- Before the first `hard` mount it probes the server's port with `MountTimeout = 5 s` (`StaleWait = 15 s` on rebind)
+  and fails the `RUN` with an error naming the share if there is no answer, so a stalled server cannot hang session
+  start until its 30 s deadline.
 
 ### Shim
 
 An OCI bind mount whose resolved source (symlinks followed, checked against the mount table) is under a virtio-fs
-share mount becomes one of these NFS mounts. A source that is a file, not a directory, is refused with an error
-naming the mount, until a later change supports it. Any other bind mount keeps today's behaviour.
+share mount becomes one of these NFS mounts (both directories and, since 2026-11-17/18 below, files). Any other bind
+mount keeps its existing policy.
 
 Update 2026-11-17 (GH #207, D-047): binds from several shares are served by the task's one server. Each source is
 opened beneath its own share mount and keyed by it, read-only nests stay within one share, and a source that holds
@@ -268,7 +277,7 @@ is looked up again. So:
 
 Left open (TD-074): a descriptor the workload opened before stays stale; reads fail for one to three seconds; a
 write the guest made to the old file after macOS replaced it is lost; and the window of a read-only file inside a
-read-write source, which SECURITY.md describes. Docker on Linux leaves that file writable for good.
+read-write source, which [threat-model.md](../../security/threat-model.md) describes. Docker on Linux leaves that file writable for good.
 
 Nothing in the root namespace listens for NFS, so no rule there has to hold for condition 3.
 
@@ -352,4 +361,4 @@ device. Rollback is the removal of the shim mapping, after which shares again re
 - `docs/exec-plans/completed/2026-11-11-GH159-share-into-microvm-prototype.md` (evidence under `run/GH-159/`).
 - ADR 0010 (no container is root on the System VM), D-034 and GH #194.
 - ADR 0008 (egress for `vesperd` microVMs) and CE-0010 (a network namespace per `vesperd` microVM).
-- `systemvm/overlay/usr/local/bin/vesper-microvm`, `vesper-vesperd` (`netns_up`, `netns_down`, `reap_pass`), `shim/`.
+- `systemvm/overlay/usr/local/bin/vesper-microvm`, `vesper-vesperd`, `systemvm/overlay/usr/local/lib/vesper/netns.sh` (`vnetns_up`, `vnetns_down`, `vnetns_mounted`, `vnetns_tap`), `shim/`.

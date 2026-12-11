@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: explanation
 audience: users
 ---
@@ -39,7 +39,7 @@ vsock 2375"]
     shim["containerd-shim-vesper-v2
 warm pool & shares"]
     mvm1["Firecracker microVM
-Docker --runtime vesper"]
+default runtime (vesper)"]
     mvm2["Firecracker microVM
 vesperd API lease"]
   end
@@ -69,9 +69,9 @@ vesperd API lease"]
 
 By default (`--backend systemvm`), `vesperd` opens a `LAUNCHAPI` lease to `vesper-agent`, starts one jailed Firecracker process inside the System VM, and relays HTTP bytes unchanged to its API socket (`ADR 0007`). With `--backend model`, `vesperd` serves the pinned OpenAPI route set from an in-memory Rust state machine for fast host-side development and contract tests.
 
-### Docker and containerd path (`--runtime vesper`)
+### Docker and containerd path (default runtime `vesper`)
 
-When you run `docker run --runtime vesper ...`, `dockerd` validates the request through `vesper-authz` (`ADR 0010`) and delegates task creation to `containerd-shim-vesper-v2` (`ADR 0004`, `ADR 0011`). The shim boots (or claims from the warm standby pool) a jailed Firecracker microVM, attaches its ext4 root drive and any named volume drives, mounts host directory binds over an isolated NFSv3 share network (`ADR 0009`), and streams exec, TTY, and signals over private guest vsock ports (`ADR 0006`).
+When you run `docker run ...` (using the default `vesper` runtime since `D-140`, or explicit `--runtime vesper`), `dockerd` validates the request through `vesper-authz` (`ADR 0010`) and delegates task creation to `containerd-shim-vesper-v2` (`ADR 0004`, `ADR 0011`). The shim boots (or claims from the warm standby pool) a jailed Firecracker microVM, attaches its ext4 root drive and any named volume drives, mounts host directory binds over an isolated NFSv3 share network (`ADR 0009`), and streams exec, TTY, and signals over private guest vsock ports (`ADR 0006`).
 
 ## Where to read next
 

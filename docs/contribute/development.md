@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: how-to
 audience: contributors
 ---
@@ -28,7 +28,7 @@ otherwise.
 
 Supported host: macOS for the dev loop and entitlements. Linux CI runs `cargo test`, the matrix checks and the
 entitlement lint for every `src/**`, `tests/**`, `docs/generated/**` and `docs/specs/*.yaml` change
-(`.github/workflows/rust-tests.yml`), plus the Python sensors; [TESTING.md](testing.md) lists which workflow runs what.
+(`.github/workflows/rust-tests.yml`), plus the Python sensors; [testing.md](testing.md) lists which workflow runs what.
 
 ## Setup
 
@@ -46,7 +46,7 @@ There is no `.env` file. The binaries take flags, not environment variables; see
 | `VESPER_DATA_DISK` | Persistent System VM data disk image on macOS (GH #164); a relative path is taken from the repository root; `none` attaches no disk, so the System VM keeps its state in tmpfs. Created sparse on first use; delete it with the System VM stopped to reset all container state ([systemvm-bringup.md](../operate/systemvm-bringup.md#persistent-data-disk-gh-164)); read by `make systemvm-launch-config` | no | `run/systemvm/data.img` |
 | `VESPER_DATA_DISK_GIB` | Size in GiB of a data disk image that `make systemvm-launch-config` creates; an existing image is never resized | no | `64` |
 | `VESPER_SYSTEMVM_CPUS` | The System VM's CPUs, read by `make systemvm-launch-config` and `make systemvm-up-shares` (`systemvmctl launch-config --cpus`). A shim microVM can have at most this many vCPUs (TD-048) | no | `2` |
-| `VESPER_SYSTEMVM_MEMORY_MIB` | The System VM's memory in MiB, at least 1024 (`systemvmctl launch-config --memory-mib`). The microVM memory budget is this less a 256 MiB reserve, so a task with a large memory limit needs a larger System VM (TD-048, TD-056) | no | `2048` |
+| `VESPER_SYSTEMVM_MEMORY_MIB` | The System VM's memory in MiB, at least 1024 (`systemvmctl launch-config --memory-mib`). The microVM memory budget is this less a `640 MiB` reserve (`vesper-memadmit`), so a task with a large memory limit needs a larger System VM (TD-048, TD-056, `D-107`) | no | `2048` |
 | `VALIDATE_ENTITLEMENTS_FORCE_PYTHON` | Force the Python plist validator | no | `0` |
 | `REPO` | Target repo for `scripts/update-issue-checklists.sh` | no | `cityhunteur/vesper` |
 | `VESPER_ISSUE_ID`, `VESPER_RUN_DIR`, `VESPER_BUNDLE_DIR` | Exported by the `env.sh` that `scripts/harness/init_issue_run.sh` writes | no | per issue |
@@ -85,7 +85,7 @@ cached under `build/systemvm/cache/`), verifies every digest and unpacks the ker
 Virtualization.framework (macOS, Apple silicon). `make systemvm-prepare` runs all four steps; `make systemvm-up`, `make systemvm-control-suite` and
 `make systemvm-down` keep the VM running and exercise the guest agent over the vsock bridge; `make docker-up`
 then exposes the guest's Docker on `run/vesper/docker.sock` for the host Docker CLI
-(see [process/systemvm-bringup.md](../operate/systemvm-bringup.md)).
+(see [systemvm-bringup.md](../operate/systemvm-bringup.md)).
 
 A published port (`-p 8080:80`) listens on `127.0.0.1`. A host port below 1024 (`-p 80:80`) listens on all addresses,
 because macOS refuses it on `127.0.0.1` without privilege, and serves only clients on `127.0.0.1` (D-126); macOS's
@@ -126,8 +126,9 @@ authorisation plugin, so some `docker` commands that work on other hosts fail he
 
 `docker build` with BuildKit (TD-107): `make docker-builder-up` starts `buildkitd` in a `vesper` microVM and registers
 it as the buildx builder `vesper`; `docker compose build` and `docker buildx build` then use it. For plain
-`docker build`, also `export BUILDX_BUILDER=vesper`. The builder books 2 GiB (`VESPER_BUILDER_MEMORY`) and 2 vCPUs
-(`VESPER_BUILDER_CPUS`), so start the System VM with more than its default memory
+`docker build`, also `export BUILDX_BUILDER=vesper`. By default the builder auto-sizes its memory (`768m` on the
+default 2 GiB System VM, or `2g` on larger System VMs; override via `VESPER_BUILDER_MEMORY` and `VESPER_BUILDER_CPUS`).
+For heavy builds alongside application containers, start the System VM with more memory
 (`VESPER_SYSTEMVM_MEMORY_MIB=8192 make systemvm-launch-config`). `make docker-builder-down` removes it and keeps the
 cache volume `vesper-buildkit-state`.
 
@@ -187,7 +188,7 @@ Type checking happens through `cargo build` and `cargo test`. Repository-level s
 ```sh
 python3 scripts/harness/check_structure.py --root .   # dependency allowlist and line budgets (CI: harness-structure.yml)
 python3 scripts/harness/janitor_scan.py --root .      # broken links, absolute paths, missing route handlers, oversized files, retired workflows; exit 1 on errors
-make validate-entitlements                            # plist lint (CI: rust-tests.yml). With plutil present only syntax is checked; VALIDATE_ENTITLEMENTS_FORCE_PYTHON=1 also checks the required keys
+make validate-entitlements                            # plist syntax + exact required keys on macOS and Linux (CI: rust-tests.yml; TD-010 resolved)
 ```
 
 ## Code generation
@@ -219,7 +220,7 @@ These need Python 3.11 or later, and nothing outside the standard library. See [
 | Symptom | Cause and recovery |
 |---|---|
 | `check_docs` reports "document is not reachable from AGENTS.md" | Link the file from its directory `index.md` (or `README.md`); every `docs/` directory needs one. |
-| `make validate-entitlements` fails on Linux | `plutil` is absent, so the Python path runs and also checks the required keys. Reproduce on macOS with `VALIDATE_ENTITLEMENTS_FORCE_PYTHON=1`. |
+| `make validate-entitlements` fails | `scripts/ci/validate-entitlements.sh` checks exact required keys on every host (via `plutil` + Python `plistlib`; `VALIDATE_ENTITLEMENTS_FORCE_PYTHON=1` skips `plutil`). Verify the plist keys match `ADR 0012`. |
 | `vesperd` or `vesper-proxy` exits with "cannot apply the sandbox profile" | Its parent process is sandboxed (an IDE or agent sandbox). Start it from a normal shell; `--no-sandbox` runs it without the profile for diagnosis only (`ADR 0012`). |
 | Model-backend request gets "Operation not permitted (os error 1)" for a host path | The path is outside the `--host-root` directories (default: the working directory and the per-user temporary directory macOS assigns via `confstr`, not `$TMPDIR`). Pass `--host-root DIR` (`CE-0013`). From a working directory over your home directory (`~` or `/`), the model backend needs `--host-root`. |
 | Duplicate `vesperd` processes after `make dev-up` | The pid files were overwritten. Kill the strays by hand, then run `make dev-down` and `make dev-up`. |

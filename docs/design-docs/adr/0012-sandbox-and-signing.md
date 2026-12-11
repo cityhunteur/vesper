@@ -1,7 +1,7 @@
 ---
 status: accepted
 owner: cityhunteur
-last_reviewed: 2026-11-23
+last_reviewed: 2026-12-11
 ---
 
 # 0012. Host binaries apply a seatbelt profile to themselves at start, and are ad-hoc signed with the hardened runtime
@@ -10,8 +10,9 @@ Date: 2026-11-22. Supersedes: none. Superseded by: none.
 
 ## Context and problem
 
-The owner approved sandboxing and ad-hoc signing for the host binaries in D-066 (programme step E). Three binaries
-run on macOS: `vesper-vmlauncher` (Swift, Virtualization.framework), `vesperd` and `vesper-proxy` (Rust). Today:
+The owner approved sandboxing and ad-hoc signing for the host daemons in D-066 (programme step E). Three host daemons
+run on macOS: `vesper-vmlauncher` (Swift, Virtualization.framework), `vesperd` and `vesper-proxy` (Rust); a fourth
+macOS binary, the operator CLI `vesper` (`src/bin/vesper.rs`), spawns those daemons and `docker` and runs unsandboxed. Today:
 
 - Only the launcher is signed (`scripts/macos/build-vmlauncher.sh`, ad hoc, `com.apple.security.virtualization`).
   `cargo` builds of `vesperd` and `vesper-proxy` are not signed with their plists, so they run with no sandbox,
@@ -31,8 +32,10 @@ run on macOS: `vesper-vmlauncher` (Swift, Virtualization.framework), `vesperd` a
   - The launcher: the launch config, kernel, initramfs and boot media under `build/systemvm`, the console log, the
     vsock bridge socket it creates, the data disk image, every share the user names (any absolute path, with
     FSEvents on them), and Virtualization.framework's services.
-  - `vesper-proxy`: its listen socket and `<socket>.lock`, the bridge socket, `run/vesper/ports.json`, loopback TCP
-    and UDP ports of any number, its `--entitlements-file`.
+  - `vesper-proxy`: its listen socket (`WriteTree` on `listen.parent()`, no `<socket>.lock` because `run_server` does
+    not call `claim_socket`), the bridge socket, `run/vesper/ports.json` (`WriteTree` on `ports_status.parent()`),
+    loopback TCP and UDP ports of any number (`LoopbackUdpOutbound` and `ConnectLoopbackTcp` when `--publish-ports` or
+    TCP upstream is used), and its `--entitlements-file`.
   - `vesperd`: its socket and `<socket>.lock` (`--socket`, else the first of `XDG_RUNTIME_DIR`, `TMPDIR` and `HOME`), the bridge socket, the baseline
     lock (a path relative to the working directory), `--launch-config`, and on the model backend the host paths
     named in API requests (`boot_source.rs`, `logger_metrics.rs`, `pmem.rs`). It runs no other program: the
@@ -50,11 +53,12 @@ run on macOS: `vesper-vmlauncher` (Swift, Virtualization.framework), `vesperd` a
    - A path with NUL, a newline or another control character is refused. Backslash and double quote are escaped as
      SBPL string escapes. A unit test builds profiles from paths with `"`, `)`, `\` and spaces and checks the parsed
      result.
-   - Network rules are exact. `vesper-proxy`: `network-bind` and `network-inbound` on `localhost:*` only, and
-     `network-outbound` only to its named Unix sockets. `vesperd`: its socket inbound and the bridge outbound.
+   - Network rules are exact. `vesper-proxy`: `network-bind` and `network-inbound` on `localhost:*` (or `*:<port>` for
+     `< 1024` fallback per `D-126`), `LoopbackUdpOutbound` and `ConnectLoopbackTcp` for published ports / TCP
+     upstreams, and `network-outbound` to its named Unix sockets. `vesperd`: its socket inbound and the bridge outbound.
      Neither may start a process.
    - **Fail closed.** If `sandbox_init` fails, for example under a parent that is already sandboxed, the binary
-     refuses to start and says so: "cannot apply the sandbox profile: <error>; is the parent process sandboxed?".
+     refuses to start and reports the exact `sandbox_init` error ("cannot apply the sandbox profile: <error> ...").
      After the call, it checks itself: opening a canary path the profile denies must fail with `EPERM`, or it
      refuses to start. `--no-sandbox`, a command-line flag (no environment variable), runs without the profile for
      diagnosis; it prints a warning in the first log line and on every start, and suites and CI assert it is not
@@ -76,7 +80,7 @@ run on macOS: `vesper-vmlauncher` (Swift, Virtualization.framework), `vesperd` a
    `vesper-proxy` plists: it removes a restriction that never took effect, and the seatbelt profile replaces it
    (D-066). `vesperd` does not call Virtualization.framework, so its plist loses
    `com.apple.security.virtualization` as well, and `vesperd --entitlements-file` stops requiring it, in the same
-   change as `scripts/ci/validate-entitlements.sh`, `scripts/macos/dev-up.sh` and SECURITY.md. No key is added; no
+   change as `scripts/ci/validate-entitlements.sh`, `scripts/macos/dev-up.sh` and [security-model.md](../../security/security-model.md). No key is added; no
    `com.apple.security.cs.*` exception is needed; `get-task-allow` is never shipped (debug an unsigned `cargo` build
    with `--no-sandbox`).
 3. **Tests.** A sandbox suite runs `make docker-conformance`, `make binds-suite`, `make ports-suite` and
@@ -140,7 +144,7 @@ home directory from the user database, or the per-user temporary directory when 
 
 ## References
 
-- D-066 (owner approval), D-065 (programme step E), D-080 (this ADR), TD-010, TD-046, TD-089, SECURITY.md,
-  `packaging/macos/`, `scripts/macos/sandbox-spike/run.sh`.
+- D-066 (owner approval), D-065 (programme step E), D-080 (this ADR), TD-010, TD-046, TD-089,
+  [security-model.md](../../security/security-model.md), `packaging/macos/`, `scripts/macos/sandbox-spike/run.sh`.
 - Reviews on 2026-11-22: an EGM design review and a security council, both "accept with changes"; their changes
   are in this text (`run/egm/ADR-0012-review.md`).

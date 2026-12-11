@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: reference
 audience: contributors
 ---
@@ -42,6 +42,7 @@ then copy the stable numbers here, summarise the deltas, and link the artifact f
 
 | Date | Score | Notes |
 |---|---:|---|
+| 2026-12-11 | 96 / 100 (A) | Full conformance & formal-proof sync: `src/api.rs` at 2043 lines (under 2500 warn budget), 38/38 golden routes dispatched, 9/9 `CORE_DOCS` preserved, `TD-003`/`TD-004`/`TD-011` resolved |
 | 2026-12-09 | 96 / 100 (A) | Docs and README overhaul (`#319`, `D-138`): Diátaxis layout, thin subsystem READMEs, code-coupled doc checks (`make`, CLI, registry IDs, threat fact boxes); 9/9 `CORE_DOCS` preserved |
 | 2026-11-21 | 96 / 100 (A) | `src/api.rs` reduced to 1958 lines under `TD-001`; 38/38 golden routes dispatched |
 
@@ -59,8 +60,7 @@ or CI coverage. Read it together with the [parity matrix](../specs/firecracker-f
 
 ## Current debt anchors
 
-- `src/api.rs` is under its warning budget since TD-001 (2026-11-21); the families still inline are listed in
+- `src/api.rs` is under its warning budget (2043 lines) since TD-001; the families still inline are listed in
   [ARCHITECTURE.md](../../ARCHITECTURE.md#hotspots-and-decomposition-queue).
-- Expand behaviour-level parity tests beyond dispatch presence and make a regression to a stub fail CI (TD-003).
-- Add runtime evidence paths for System VM and proxy work (TD-004, TD-005).
-- Add structured logging and request logging so bundles carry API and proxy evidence (TD-007, TD-011).
+- Run System VM runtime suites in CI on Apple Silicon runners when available (`TD-005`; `TD-003`, `TD-004`, and `TD-011` are resolved).
+- Expand metrics and per-API audit logging beyond `tracing` request/connection logs (`TD-007`).

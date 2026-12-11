@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: explanation
 audience: users
 ---
@@ -26,9 +26,9 @@ Vesper exposes two Docker runtimes inside the Alpine System VM: `vesper` (`conta
 
 To meet startup-latency targets without weakening isolation, `containerd-shim-vesper-v2` maintains a warm standby pool of idle jailed Firecracker microVMs (`TD-100`, `D-133`):
 
-1. At container create time, the shim pre-stages the container's ext4 root drive using a sparse-copy lower-layer drive cache and thin disk admission (allocated blocks plus a single shared 4 GiB growth pool, `D-134`, `TD-115`).
-2. When the task starts, the shim claims a warm standby microVM, hands off the root drive, volume drives, networking links, and environment to `vesper-console serve`, and launches the container workload under `runc` inside the guest.
-3. On exit, in-process `FastDeleteDocker` tears down the microVM and releases its memory booking promptly.
+1. At container `Create`, the shim prepares the container's ext4 root drive using the 8-entry / 512 MiB sparse-copy lower-layer drive cache and thin disk admission (allocated blocks plus a single shared 4 GiB growth pool, `D-134`, `TD-115`). For eligible single-network, unreserved containers without named volumes, host shares, or `--docker-api`, it also claims a warm standby microVM slot under `warm.lock` and pre-stages the root drive via `MOUNT_ROOT`.
+2. When the task starts (`Start`), the shim hands off network configuration (`CONFIGURE`) to the claimed warm microVM (or cold-launches a jailed Firecracker microVM if ineligible or pool empty) and starts the container OCI spec (`RUN`) under `runc` inside the guest via `vesper-console serve`.
+3. On exit and `Delete`, in-process `FastDeleteDocker` tears down the microVM and releases its memory booking promptly.
 
 ## Host shares, named volumes, and BuildKit
 

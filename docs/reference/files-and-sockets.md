@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: reference
 audience: operators
 ---
@@ -16,7 +16,7 @@ Authoritative map of host paths, System VM paths, vsock ports separated by bound
 |---|---|---|
 | `build/systemvm/` | build user | Unpacked kernel, initramfs (`initramfs-vesper`), boot media ISO, `image-manifest.json`, `launch-config.json`, `cache/{apks,archives}` |
 | `build/vmlauncher/vesper-vmlauncher` | build user | Ad-hoc signed Swift `Virtualization.framework` launcher |
-| `build/shim/` | build user | Cross-compiled static Linux arm64 binaries (`containerd-shim-vesper-v2`, `vesper-authz`, `vesper-runc`, `vesper-console`, `vesper-docker-ro`, `vesper-dns`, `vesper-unfs`, `vesper-warm`) |
+| `build/shim/` | build user | Ten cross-compiled static Linux arm64 binaries (`containerd-shim-vesper-v2`, `vesper-authz`, `vesper-console`, `vesper-dns`, `vesper-docker-ro`, `vesper-runc`, `vesper-stream-relay`, `vesper-udp-relay`, `vesper-unfs`, `vesper-warm`) |
 | `run/systemvm/data.img` | `0600` | Sparse persistent ext4 data disk image (default apparent size 64 GiB) |
 | `run/systemvm/vsock/3.sock` | `0600` | Launcher vsock bridge socket (accepts `CONNECT <port>\n` for allowlisted ports only) |
 | `run/systemvm/vmlauncher.{pid,log}`, `console.log` | user | Launcher PID, JSON status lines, and System VM serial console log |
@@ -66,10 +66,14 @@ Vsock ports exist on two separate virtualisation boundaries and must not be conf
 | Variable | Consumed by | Purpose |
 |---|---|---|
 | `VESPER_ROOT` | `vesper` CLI | Default repository or installation root |
+| `VESPER_LOG` | `vesperd`, `vesper-proxy` | `tracing` log filter (default `info`) |
+| `VESPER_DEFAULT_RUNTIME` | `vesper start`, `generate-launch-config.sh` | Default Docker runtime (`vesper` or `vesper-runc`) |
+| `VESPER_VMLAUNCHER` | `vesper`, `scripts/systemvm/` | Override path to `vesper-vmlauncher` binary |
 | `DOCKER_HOST` | `docker` CLI, suites | Point Docker CLI at `unix://<repo>/run/vesper/docker.sock` when not using the `vesper` context |
+| `DOCKER_SOCKET` | `scripts/systemvm/docker-up.sh` | Override host Docker ingress socket path (default `run/vesper/docker.sock`) |
 | `VESPER_SHARES` | `scripts/systemvm/generate-launch-config.sh` | Space-separated `PATH[:ro][:nowatch]` host shares |
 | `VESPER_SYSTEMVM_CPUS`, `VESPER_SYSTEMVM_MEMORY_MIB` | `generate-launch-config.sh` | Override System VM vCPUs (default `2`) and RAM in MiB (default `2048`) |
 | `VESPER_DATA_DISK`, `VESPER_DATA_DISK_GIB` | `generate-launch-config.sh` | Override data disk path (default `run/systemvm/data.img`, or `none`) and sparse size (default `64`) |
 | `VESPER_BUILDER_PRUNE` | `scripts/systemvm/builder-down.sh` | Set `1` to delete the `vesper-buildkit-state` volume on teardown |
 | `BUILDX_BUILDER` | `docker buildx` | Select the `vesper` builder microVM when using `DOCKER_HOST` directly |
-| `VALIDATE_ENTITLEMENTS_FORCE_PYTHON` | `scripts/ci/validate-entitlements.sh` | Set `1` to enforce required entitlement keys via Python `plistlib` on macOS |
+| `VALIDATE_ENTITLEMENTS_FORCE_PYTHON` | `scripts/ci/validate-entitlements.sh` | Set `1` to skip `plutil` and run the Python `plistlib` validator directly (required keys are enforced on every host regardless) |

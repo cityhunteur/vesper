@@ -399,6 +399,7 @@ class Checker:
         self.check_cli()
         self.check_registry_ids()
         self.check_threat_model()
+        self.check_legacy_paths()
         if self.prose_lint:
             self.check_prose_lint()
         return sorted(set(self.findings))
@@ -957,6 +958,28 @@ class Checker:
                         self.report(doc.rel, res_line, "error",
                                     f"threat {title!r} 'Residual' cites unknown ID {token!r}",
                                     "use an existing TD/CE/D/ADR ID or `none`")
+
+    def check_legacy_paths(self) -> None:
+        cfg = self.config.get("legacy_paths")
+        if not cfg:
+            return
+        disallowed = cfg.get("disallowed", [])
+        if not disallowed:
+            return
+        docs = self.maintained_docs() if cfg.get("paths", "maintained") == "maintained" else [
+            self.docs.get(p) or load_doc(p, self.root) for p in discover(self.root, cfg["paths"])
+        ]
+        for doc in docs:
+            for n, line in enumerate(doc.lines, 1):
+                for needle in disallowed:
+                    if needle in line:
+                        self.report(
+                            doc.rel,
+                            n,
+                            "error",
+                            f"references retired pre-D-138 path {needle!r}",
+                            "replace with the current Diataxis path under docs/",
+                        )
 
     def check_prose_lint(self) -> None:
         for doc in self.maintained_docs():

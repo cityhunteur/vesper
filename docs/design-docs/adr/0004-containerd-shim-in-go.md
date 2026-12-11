@@ -1,10 +1,12 @@
 ---
 status: accepted
 owner: cityhunteur
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-11
 ---
 
 # 0004. containerd shim v2 in Go, cross-built on the host and shipped in the System VM overlay
+
+Date: 2026-11-06. Supersedes: none. Superseded by: none. Amended by: [ADR 0006](0006-guest-exec-via-runc-delegation.md), [ADR 0009](0009-shares-into-microvms-over-nfs.md), [ADR 0010](0010-no-container-is-systemvm-root.md), [ADR 0011](0011-docker-containers-in-microvms.md).
 
 ## Context and problem
 
@@ -54,8 +56,14 @@ on macOS.
 ## Later execution changes
 
 [ADR 0006](0006-guest-exec-via-runc-delegation.md) replaces the Phase 3.1 command-line and console-log
-execution path with runc sessions over vsock. It resolves the shell, terminal, stdin, exec and resize limits below.
-The block-first cache also replaces the original per-create conversion (GH #24).
+execution path with `runc` sessions over vsock (now served directly by `vesper-console serve` on `AF_VSOCK` port `1025`).
+The block-first cache replaces the original per-create conversion (GH #24), and Docker workloads add thin drives with a
+lower-layer drive cache (`D-134`), warm standby pool handoff (`D-133`), named volumes (`ADR 0011`), and per-microVM NFSv3
+shares (`ADR 0009`).
+
+`shim/` (Go 1.27.2, containerd 2.1.5) now builds ten static `linux/arm64` binaries (`containerd-shim-vesper-v2`,
+`vesper-authz`, `vesper-console`, `vesper-dns`, `vesper-docker-ro`, `vesper-runc`, `vesper-stream-relay`,
+`vesper-udp-relay`, `vesper-unfs`, `vesper-warm`) across 16 internal packages.
 
 ## Implementation and migration impact
 

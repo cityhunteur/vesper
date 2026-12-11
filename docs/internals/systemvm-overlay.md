@@ -1,20 +1,20 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: explanation
 audience: contributors
 ---
 
 # System VM overlay
 
-The Alpine `apkovl` tree under `systemvm/overlay/` is packed by `scripts/systemvm/build-initramfs.py` together with pinned APKs (`/var/lib/vesper/apks/`), Firecracker v1.16.0 binaries (`/var/lib/vesper/firecracker/{firecracker,jailer}`), Go binaries from `shim/`, and `docs/specs/design-v0.baselines.lock.yaml` into a deterministic `localhost.apkovl.tar.gz` appended to the pinned initramfs (`ADR 0002`). Alpine unpacks it onto a tmpfs root before OpenRC starts; only state directories bind-mounted by `vesper-data` persist across reboots.
+The Alpine `apkovl` tree under `systemvm/overlay/` is packed by `scripts/systemvm/build-initramfs.py` together with pinned APKs (`/var/lib/vesper/apks/`), Firecracker v1.16.0 binaries (`/var/lib/vesper/firecracker/{firecracker,jailer}`), the ten static Go binaries from `shim/`, the digest-checked `unfsd-aarch64` binary, and `docs/specs/design-v0.baselines.lock.yaml` into a deterministic `localhost.apkovl.tar.gz` appended to the pinned initramfs (`ADR 0002`). Alpine unpacks it onto a tmpfs root before OpenRC starts; only state directories bind-mounted by `vesper-data` persist across reboots.
 
 ## Boot order and OpenRC services
 
 1. `etc/.default_boot_services` keeps Alpine default early services enabled; `etc/rc.conf` sets `rc_cgroup_mode="unified"` (cgroup v2 required by Docker 28); `etc/modprobe.d/vesper.conf` blacklists `vsock_loopback`.
-2. `etc/init.d/vesper-packages` installs offline APKs from `/var/lib/vesper/apks/*.apk` (verified against Alpine boot-media keys) and writes `/run/vesper/packages-ready`.
-3. `etc/init.d/vesper-services` loads `tun`, starts `networking` (`/run/vesper/net-ready`), sets `vm.watermark_scale_factor=1000` (`D-128`), runs `vesper-data mount`, starts `vesper-dns` and `vesper-authz` (in mapped boots), runs `vesper-containers prepare`, starts `containerd` and `docker` detached under `supervise-daemon`, starts `vesper-docker-ro`, writes `/run/vesper/services-ready`, and enables the warm standby pool asynchronously unless `vesper.warm-pool=0` is on the kernel command line.
+2. `etc/init.d/vesper-packages` installs offline APKs from `/var/lib/vesper/apks/*.apk` (verified against Alpine boot-media keys), removes the `.apk` files afterwards, and writes `/run/vesper/packages-ready`.
+3. `etc/init.d/vesper-services` loads `tun`, starts `networking` (`/run/vesper/net-ready`), sets `vm.watermark_scale_factor=1000` (`D-128`), runs `vesper-data mount`, starts `vesper-dns`, runs `vesper-containers prepare`, starts `vesper-authz` (in mapped boots), starts `containerd` and `docker` detached under `supervise-daemon`, starts `vesper-docker-ro`, writes `/run/vesper/services-ready`, and enables the warm standby pool asynchronously unless `vesper.warm-pool=0` is on the kernel command line.
 4. Supervised listeners and reapers:
    - `vesper-agent` (`vsock:1024`, max 64 children)
    - `vesper-docker-relay` (`vsock:2375`, max 256 children, `vesper-stream-relay` to `/var/run/docker.sock`)
@@ -30,13 +30,13 @@ All host-facing vsock handlers source `usr/local/lib/vesper/vsock-peer.sh` (`vso
 
 | Script | Responsibility |
 |---|---|
-| `vesper-agent` | Line protocol on vsock port `1024` (`VESPER-AGENT 1 <hostname>`): `PING`, `VERSION`, `ECHO`, `HEALTH`, `KILL`, `LOGS`, `DROP`, `SHUTDOWN`, `QUIT`, `LAUNCHAPI`, `FCAPI`, and buffered tool dispatch (`MICROVM`, `ROOTFS`, `WORKLOAD`, `FCPARITY`, `CTR`, `SHARE`, `DATA`, `ARCH`, `VESPERD`). |
-| `vesper-containers` | Enforces mapped (`userns-remap` `100000:65536`, `vesper-authz`, `vesper` default runtime since `D-140` with `vesper-runc` override and diskless tmpfs fallback, `host-gateway-ips`) vs `vesper.containers=unmapped` boot modes against `/var/lib/vesper/state/containers-mode` (`ADR 0010`); tightens state directories to `0700` and daemon logs to `0600`. |
+| `vesper-agent` | Line protocol on vsock port `1024` (`VESPER-AGENT 1 <hostname>`): `PING`, `VERSION`, `ECHO`, `HEALTH`, `HOSTFREE`, `KILL`, `LOGS`, `LOGPIPES`, `DROP`, `SHUTDOWN`, `QUIT`, `LAUNCHAPI`, `FCAPI`, and buffered tool dispatch (`MICROVM`, `ROOTFS`, `WORKLOAD`, `FCPARITY`, `CTR`, `SHARE`, `DATA`, `ARCH`, `CONTAINERS`, `VESPERD`). Runs `set -f` around command word-splitting. |
+| `vesper-containers` | Enforces mapped (`userns-remap` `100000:65536`, `vesper-authz`, `vesper` default runtime since `D-140` with `vesper-runc` override and diskless tmpfs fallback, `host-gateway-ips`) vs `vesper.containers=unmapped` boot modes against `/var/lib/vesper/state/containers-mode` (`ADR 0010`); sets traversal-only `0711` on `/var/lib/vesper/state` and `vesperd` parent dirs, `0700` on private state dirs, and `0600` on daemon logs. |
 | `vesper-data` | Formats an empty `vesper_data=/dev/vdX` disk as ext4 labelled `vesper-data`, refuses foreign filesystems, bind-mounts `/var/lib/{docker,containerd,vesper/{rootfs,rootfs-cache,workloads,state}}`, runs `vesper-vesperd sweep` and `vesper-microvm disk-sweep` on fresh boot, supports `trim`, `status`, `stop`, and `legacy import-volume|delete`. |
 | `vesper-memadmit` | Shared `flock` memory ledger under `/run/vesper/mem` governing both `vesper-microvm` and `vesper-vesperd` against `MemTotal - 640 MiB`, updating `/sys/fs/cgroup/vesper-vms/memory.max` (`TD-056`, `D-107`, `D-135`). |
 | `vesper-microvm` | Manages shim and Docker Firecracker microVMs (uid `10000`, `/sys/fs/cgroup/vesper-vms/firecracker/<id>`): initramfs `prepare`, `launch` (`--ctrns`, `--share-net`, `--volume`, `--docker-api`, `--reserve-memory`, `--mem-mib`, `--vcpus`, `--cpu-quota`), warm standby pool (`warm-pool on|off|status|drain|refill`, up to 2 slots), `ctrns-up`/`ctrns-down`, `drives-sweep`, `volumes-sweep`, `stop`, `cleanup`, `reap`. |
 | `vesper-vesperd` | Manages `vesperd --backend systemvm` microVMs (uid `20000`, `/var/lib/vesper/state/vesperd/jailer`, `/sys/fs/cgroup/vesper-vms/vesperd/<id>`): lease-coupled `launch` (`LAUNCHAPI`), `connect` (`FCAPI`), `stage` / `store-list` / `store-rm` with `vesperd-jail` privilege drop (`ADR 0007`), `sweep`, and `reap`. |
-| `vesper-microvm-init` | Guest microVM PID 1 init inside the microVM initramfs: loads virtio/ext4/vsock/nfsv3 modules, configures up to 4 data links (`vd0`..`vd3`) and optional DNS link (`vn0`, `169.254.78.2/30`), mounts rootfs/volumes/NFS shares, and runs `vesper-console serve` on guest vsock port `1025` (plus optional `1026` share replay and `1040` Docker RO API). |
+| `vesper-microvm-init` | Guest microVM PID 1 init inside the microVM initramfs: loads virtio/ext4/vsock/nfsv3 modules, configures up to 4 guest NICs (`eth0`..`eth3`) and optional DNS link (`169.254.78.2/30`), mounts `/dev/vda` rootfs (volumes and NFS shares are mounted by `vesper-console`), and execs `tini-static -- /usr/bin/vesper-console serve [--warm-standby]` on guest vsock port `1025` (plus optional `1026` share replay and host-side `VSOCK-CONNECT:2:1040` Docker RO API). |
 | `vesper-share` | Mounts/unmounts virtio-fs host shares and replays macOS host edits (`touch`, `notify`) as remapped container root (`setpriv`, `CAP_FOWNER`) while validating paths strictly inside read-write shares (`TD-062`). |
 | `vesper-rootfs`, `vesper-workload`, `vesper-fcparity`, `vesper-ctr`, `vesper-arch`, `vesper-boundlog` | Content-addressed ext4 rootfs builder, standalone microVM workload driver, Firecracker conformance/perf probes, containerd test driver, binfmt arch inspector, and 1 MiB rotating console logger (`TD-055`). |
 
@@ -44,7 +44,7 @@ All host-facing vsock handlers source `usr/local/lib/vesper/vsock-peer.sh` (`vso
 
 - Every file under `systemvm/overlay/` lands at the same path under `/` in the System VM with owner `root`, preserved executable bits, and `mtime 0`.
 - No secrets, host paths, or binary APKs are committed under `systemvm/overlay/`; packages come from `docs/specs/systemvm-packages.lock.yaml`.
-- All overlay scripts are POSIX `sh` (BusyBox); services depending on installed APKs declare `need vesper-packages`.
+- Overlay scripts run under BusyBox `/bin/sh` (`ash`, using `ash` extensions such as `read -n`, `read -t`, and `set -o pipefail` where needed); services depending on installed APKs declare `need vesper-packages`.
 - Management scripts (`vesper-microvm`, `vesper-vesperd`, `vesper-workload`, `vesper-memadmit`, `vesper-fcparity`, `vesper-boundlog`) run with `umask 077` (`ADR 0010`).
 
 ## Verification
@@ -57,12 +57,14 @@ python3 -m unittest discover -s harness/tests
 ## Overlay and packages (ADR 0002)
 
 `systemvm/overlay/` is an Alpine `apkovl` tree applied over the tmpfs root at boot. `make systemvm-overlay`
-downloads the packages pinned in `docs/specs/systemvm-packages.lock.yaml` (`socat`, `containerd` with `ctr`,
-Docker, `unfs3`, `setpriv` and their closure, 32 files, verified by digest), packs the tree plus the packages into
+downloads the packages pinned in `docs/specs/systemvm-packages.lock.yaml` (13 requested packages: `socat`,
+`containerd` with `ctr`, Docker, `e2fsprogs`, `e2fsprogs-extra`, `qemu-x86_64`, `runc`, `tini-static`, `setpriv`,
+`unfs3`, `iproute2-tc`, plus their dependency closure, 35 `.apk` files, and 1 `archives` entry for Firecracker/jailer, all
+verified by digest), packs the tree plus the packages, the ten Go binaries, and `unfsd-aarch64` into
 `build/systemvm/localhost.apkovl.tar.gz` with owner root and mtime 0, appends it to the pinned initramfs as a
 second cpio archive at `/vesper/localhost.apkovl.tar.gz` (`build/systemvm/initramfs-vesper`), and re-verifies the
-image. The kernel command line names it with `apkovl=`; `etc/local.d/10-vesper-packages.start` installs the
-packages and creates `/run/vesper/packages-ready`. The pinned ISO and initramfs stay byte-identical; `verify-image`
+image. The kernel command line names it with `apkovl=`; `etc/init.d/vesper-packages` installs the
+packages, deletes the `.apk` archives, and creates `/run/vesper/packages-ready`. The pinned ISO and initramfs stay byte-identical; `verify-image`
 checks that the derived file starts with the pinned one and records its digest in the manifest.
 
 To add a package: run `python3 -I scripts/systemvm/resolve-apks.py` with the three APKINDEX files (boot ISO,
@@ -75,7 +77,7 @@ To add a package: run `python3 -I scripts/systemvm/resolve-apks.py` with the thr
 writes `run/systemvm/vmlauncher.pid` and `run/systemvm/vmlauncher.log`, and returns once the probe succeeded and
 the bridge socket exists (about 3 s). The launcher serves the lock's `control` bridge at
 `run/systemvm/vsock/3.sock` (mode 0600): a client writes `CONNECT <port>\n` and is relayed to that guest vsock
-port. In the guest, OpenRC supervises `socat -t 86400 VSOCK-LISTEN:1024,fork,max-children=64 EXEC:/usr/local/bin/vesper-agent`
+port. In the guest, OpenRC supervises `socat -t 3600 VSOCK-LISTEN:1024,reuseaddr,fork,max-children=64 EXEC:/usr/local/bin/vesper-agent`
 ([docs/internals/systemvm-overlay.md](../internals/systemvm-overlay.md) documents protocol version 1).
 
 `cargo run --bin systemvmctl -- control [--config build/systemvm/launch-config.json] <handshake|ping|version|
@@ -105,22 +107,22 @@ The packages lock's `archives` section pins the Firecracker v1.16.0 aarch64 rele
 the baseline revision of `docs/specs/design-v0.baselines.lock.yaml`, GH #162); `make systemvm-overlay` places
 `firecracker` and `jailer` under `/var/lib/vesper/firecracker/` in the guest. Both launchers of Firecracker
 microVMs, `vesper-microvm` (the shim's) and `vesper-vesperd` (`vesperd`'s), share two bounds (TD-055, TD-056,
-decision D-029). `vesper-memadmit` keeps one memory budget: a launch is admitted only when the ceilings
-(`memory.max`) of every live microVM of either owner, plus the new one, stay within `MemTotal` less a 256 MiB reserve,
+decision D-029, D-135). `vesper-memadmit` keeps one memory budget: a launch is admitted only when the booked ceilings
+of every live microVM of either owner, plus the new one, stay within `MemTotal` less a `640 MiB` reserve (`DEFAULT_RESERVE = 671088640`),
 and is refused otherwise with `ERR memory: …`. `vesper-boundlog` writes each console log, which is at most 1 MiB, the
 previous 1 MiB kept as `<log>.1`. `vesperd`'s reaper removes the logs of a microVM gone for 10 minutes; the shim's
 delete removes its logs (`vesper-microvm cleanup ID --logs`), and failure paths keep them for diagnosis.
 `vesper-microvm` (overlay,
 `usr/local/bin`) manages jailed microVMs: `prepare` unpacks the ISO's zboot kernel into a raw Image and builds a
 busybox initramfs whose init prints `VESPER-MICROVM-OK` (and powers off when the command line has `vesper_exit=1`);
-`launch ID [--exit]` copies kernel and initramfs into `/srv/jailer/firecracker/ID/root`, writes a single-file
-Firecracker config (1 vCPU, 256 MiB, no drives, `console=ttyS0 reboot=k panic=1 pci=off`) and starts
-`jailer --id ID --exec-file … --uid 10000 --gid 10000 --chroot-base-dir /srv/jailer --cgroup-version 2 --cgroup
-pids.max=256 --cgroup memory.max=671088640 -- --config-file /vm.json --api-sock /run/firecracker.socket` (the
-640 MiB cap leaves room for a full snapshot's memory file in the tmpfs jail, which is charged to the same cgroup;
-`vesperd` microVMs have the same default, measured in ADR 0007 slice 5 with jails on the data disk), waiting
+`launch ID [--exit]` copies kernel and initramfs into the jail root (`/srv/jailer/firecracker/ID/root` for bare `ctr`
+/ tmpfs, or `/var/lib/vesper/state/microvm/jailer/firecracker/ID/root` for `--ctrns` Docker containers on the data
+disk), writes a single-file Firecracker config (default 1 vCPU, 256 MiB, `console=ttyS0 reboot=k panic=1 pci=off`) and
+starts `jailer --id ID --exec-file … --uid 10000 --gid 10000 --chroot-base-dir <jail_base> --parent-cgroup vesper-vms/firecracker --cgroup-version 2 --cgroup pids.max=256 --cgroup memory.max=369098752 -- --config-file /vm.json --api-sock /run/firecracker.socket`
+(default shim ceiling is `352 MiB`, calculated as `(mem + 96 + (mem-256)/128) MiB`), waiting
 for the marker; `isolation ID` reports uid, jail contents, mount namespace, cgroup path and seccomp mode from
-`/proc/<pid>`; the manager finds its Firecracker with `pgrep -u 10000 -f "firecracker --id ID "`, so it never acts
+`/proc/<pid>`; the manager locates its Firecracker PID from the microVM's `cgroup.procs`
+(`/sys/fs/cgroup/vesper-vms/firecracker/<id>/cgroup.procs`, never `pgrep`), so it never acts
 on a `vesperd` microVM with the same id (uid 20000, ADR 0007); `stop`, `crash` (SIGKILL), `cleanup` (kill, remove jail and cgroup, report `CLEAN` or `DIRTY <kind>`),
 `status`, `log`. From the host, `cargo run --bin systemvmctl -- control microvm <args>` runs any of these and
 `make systemvm-microvm-suite` runs the GH #18 checklist (13 steps) and writes `run/systemvm/microvm-report.json`.
@@ -172,7 +174,7 @@ independent stdin, stdout and stderr streams. runc executes argv inside the moun
 The console remains available for boot and runtime diagnostics.
 
 The shim supports init and exec lifecycle, terminal resize, stdin EOF, signals and exit status (ADR 0006).
-`make systemvm-shim-suite` checks the original 21 lifecycle cases; `make systemvm-exec-suite` adds 19 exec cases.
+`make systemvm-shim-suite` checks 22 lifecycle cases; `make systemvm-exec-suite` adds 20 exec cases (including `exec_ports_reused`).
 See [shim/README.md](../../shim/README.md) for interfaces, protocol and limits.
 
 
@@ -203,10 +205,10 @@ delete it; SIGKILL a shim and see the task gone, the microVM EXITED and the jail
 `ctr run --rm` across a restart fails with EOF and leaves nothing) into `run/systemvm/restart-report.json`.
 
 
-## MicroVM vsock transport (GH #23, in progress)
+## MicroVM vsock transport (GH #23)
 
 `vesper-microvm launch ID --vsock` attaches a Firecracker vsock device (guest CID 3) whose host side is the
-Unix socket `/srv/jailer/firecracker/ID/root/v.sock`; a connection sends `CONNECT <port>\n` and gets `OK <port>`,
+Unix socket `<jail_base>/firecracker/ID/root/v.sock` (`/srv/jailer` for `ctr` / tmpfs, or `/var/lib/vesper/state/microvm/jailer` for Docker `--ctrns` tasks on the data disk); a connection sends `CONNECT <port>\n` and gets `OK <port>`,
 the same preface as the launcher bridge. The initramfs carries the guest transport modules and the init loads
 them (`VESPER-VSOCK-OK`); `status ID` shows `vsock=present`. `vesper-microvm --guest-exec` now uses this transport for runc sessions (ADR 0006).
 The shim sends OCI configs separately from the ext4 drive and connects three stream ports.
@@ -222,11 +224,11 @@ runs `vesper-microvm prepare`, copies the kernel and initramfs into
 `/var/lib/vesper/state/vesperd/jailer/firecracker/<id>/root` as `/Image` and `/initrd.gz`, stages each `stage=` token
 into that fresh jail (next section), creates the network namespace `/run/vesper/vesperd/netns/<id>` with `lo` and
 one tap per `tap=` token (busybox `tunctl -u vesperd-jail`, up, no uplink; CE-0010), and starts `jailer --id <id>
---uid 20000 --gid 20000 --chroot-base-dir /var/lib/vesper/state/vesperd/jailer --netns /run/vesper/vesperd/netns/<id> --parent-cgroup vesperd --cgroup-version 2 --cgroup pids.max=256 --cgroup
+--uid 20000 --gid 20000 --chroot-base-dir /var/lib/vesper/state/vesperd/jailer --netns /run/vesper/vesperd/netns/<id> --parent-cgroup vesper-vms/vesperd --cgroup-version 2 --cgroup pids.max=256 --cgroup
 memory.max=<ceiling> -- --api-sock /run/firecracker.socket`, with no configuration file, so the microVM is built from
 API requests. It replies `READY <id> pid=<n> firecracker_version=<v>` once the API socket exists, or `ERR <reason>`
 and closes. The connection is then the lease: when the client closes it, the agent stops Firecracker (SIGTERM, 3 s,
-SIGKILL) and removes the jail, the cgroup `/sys/fs/cgroup/vesperd/<id>`, the network namespace and the record
+SIGKILL) and removes the jail, the cgroup `/sys/fs/cgroup/vesper-vms/vesperd/<id>`, the network namespace and the record
 `/run/vesper/vesperd/leases/<id>`; when Firecracker exits, the agent does the same and closes the connection.
 `FCAPI <id>` replies `OK` and relays bytes to the API socket. `VESPERD <args…>` runs the helper's inspection
 commands (`status`, `isolation`, `files`, `memory`, `net`, `list`, `log`, `reap`), `stage`, `store-list`, `store-rm`, and test hooks with the buffered reply of the other guest

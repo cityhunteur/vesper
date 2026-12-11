@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: reference
 audience: security-reviewers
 ---
@@ -25,7 +25,8 @@ Reference for macOS entitlement plists and deny-by-default Seatbelt profiles app
 - `vesper-proxy` applies a deny-by-default seatbelt profile to itself with `sandbox_init` before any thread starts
   (`src/sandbox.rs`): it may use its socket's directory, its socket, the bridge socket, the ports status file and,
   with `--publish-ports`, loopback ports inbound and UDP replies to loopback. It refuses to start if the profile
-  cannot be applied (for example under a parent that is already sandboxed) or if its self-check, listing `$HOME`,
+  cannot be applied (for example under a parent that is already sandboxed) or if its self-check (listing the user's
+  home directory from `getpwuid_r`, or per-user temporary directory from `confstr`, not `$HOME`/`$TMPDIR`)
   succeeds. `--no-sandbox` runs without it for diagnosis and warns on every start. `cargo test --test proxy_sandbox`
   (macOS) shows six refusals: reading `~/.ssh`, writing in `$HOME`, starting `/bin/sh`, binding `0.0.0.0`, connecting
   to a loopback TCP port and to a Unix socket it does not name, each of which works with `--no-sandbox`.
@@ -44,8 +45,10 @@ Reference for macOS entitlement plists and deny-by-default Seatbelt profiles app
   host roots, and tests show a false `HOME` or `TMPDIR` does not widen the profile. The self-check's canary is the home
   directory from the user database (`getpwuid_r`). As for the proxy, a socket directory that is a symlink is refused.
 - `vesper-vmlauncher` does the same (slice 3, `launcher/Sources/vesper-vmlauncher/Sandbox.swift`), from its decoded
-  launch config, before the VM is built: it may read the config, kernel, initrd and boot media, read and write the
-  rootfs, data disk and console log, listen on the bridge socket, and use the shares (read-only ones read only).
+  launch config, before the VM is built: it decodes `launch-config.json` first and then applies a profile that does not
+  grant read access to `launch-config.json` itself; the profile allows reading kernel, initrd and boot media, reading
+  and writing the rootfs, data disk and console log, listening on the bridge socket, and using the shares (read-only
+  ones read only).
   Three rules beyond files and sockets each have a failed boot as evidence (`scripts/macos/sandbox-spike/launcher.sh`):
   issuing App Sandbox file extensions for those paths (read-write only where the launcher may write) and the
   "Fuse" extension (`generic-issue-extension`, not narrowed by class: its class name is not known) to

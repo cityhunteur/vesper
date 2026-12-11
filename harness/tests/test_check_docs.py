@@ -345,6 +345,21 @@ class CheckDocsTest(unittest.TestCase):
         msgs = [f"{f.path}: {f.message}" for f in check_docs.check(self.root, cfg, today=TODAY) if f.severity == "error"]
         self.assertTrue(any("[make_targets] source file is missing" in m for m in msgs), msgs)
 
+    def test_legacy_paths_check_rejects_retired_doc_paths(self) -> None:
+        cfg = {
+            **CONFIG,
+            "legacy_paths": {
+                "paths": ["docs/guide.md"],
+                "disallowed": ["docs/SECURITY.md", "src/bin/README.md"],
+            },
+        }
+        self.write("docs/README.md", FRONT + "[g](guide.md)\n")
+        self.write("docs/guide.md", FRONT + "# Guide\n\nSee docs/SECURITY.md and src/bin/README.md.\n")
+        msgs = [f"{f.path}: {f.message}" for f in check_docs.check(self.root, cfg, today=TODAY) if f.severity == "error"]
+        self.assertTrue(any("docs/SECURITY.md" in m for m in msgs), msgs)
+        self.assertTrue(any("src/bin/README.md" in m for m in msgs), msgs)
+        self.assertEqual(len(msgs), 2, msgs)
+
 
 class TemplateRepositoryTest(unittest.TestCase):
     """The template itself must pass the non-strict check with its shipped config."""

@@ -1,12 +1,12 @@
 ---
 status: accepted
 owner: cityhunteur
-last_reviewed: 2026-11-22
+last_reviewed: 2026-12-11
 ---
 
 # 0007. Connect `vesperd` to Backend A as a relay to one jailed Firecracker per socket
 
-Date: 2026-11-11. Accepted by the owner on 2026-11-12, with the three owner points confirmed as written (decision D-022). Supersedes: none. Superseded by: none.
+Date: 2026-11-11. Accepted by the owner on 2026-11-12, with the three owner points confirmed as written (decision D-022). Supersedes: none. Superseded by: none. Amended: `D-029` (`vesper-memadmit`), `D-063` (`systemvm` default), `TD-093` (`vesper-stream-relay`), `D-135` (hierarchical `vesper-vms/` cgroups).
 
 ## Context and problem
 
@@ -58,13 +58,12 @@ interfaces are out of scope, because microVMs have no network device yet (TD-032
 
 Clients stage files through `vesperd` itself, and no new socket is needed for it:
 
-- `vesperd --stage SRC:DEST` stages a file at startup. The flag can be repeated.
-- `vesperd stage --id ID SRC DEST` stages a file while the microVM runs.
+- `vesperd --stage SRC:DEST` stages a file at startup (passed as `stage=SRC:DEST` tokens on `LAUNCHAPI`). The flag can be repeated.
+- `vesperd stage --id ID SRC DEST` stages a file while the microVM runs (sends `VESPERD stage`).
 
-Both send the agent's `MICROVM stage`. `SRC` is one of:
+`SRC` is one of:
 
-- a macOS path inside a share named in the launch configuration (the System VM mounts each share at its macOS
-  path);
+- `share:/PATH` — a macOS path inside a share named in the launch configuration, with explicit `share:` scheme (the System VM mounts each share at its macOS path);
 - `store:<name>`;
 - `jail:<path>` in this microVM's own jail.
 
@@ -92,10 +91,7 @@ A compromised microVM controls the files in its jail, so `stage` follows these r
 - As defence in depth, `SRC` must be under the fixed roots. `stage` also refuses a symlink in any component of
   `SRC` or `DEST`, and any file that is not regular. `DEST` must stay under the jail root or the store. Because
   copies into a jail are written as uid 20000, no `chown` is needed.
-- The System VM has no `setpriv` that can change uids. Busybox's `setpriv` supports only `--nnp` and the
-  capability options, and util-linux is not in the package lock. So `stage` uses busybox `su -s /bin/sh vesperd-jail -c …`,
-  where the overlay creates the system user `vesperd-jail` (uid and gid 20000, no login) at boot. This needs no new
-  package. util-linux's `setpriv` would need one.
+- At acceptance, the System VM had no `util-linux` `setpriv` (`setpriv` was later pinned in `docs/specs/systemvm-packages.lock.yaml` for `vesper-share`), so `vesper-vesperd` uses busybox `su -s /bin/sh vesperd-jail -c …`, where the overlay creates the system user `vesperd-jail` (uid and gid 20000, no login) at boot.
 
 Reason: this is the jailer's own model. Rewriting macOS paths would also need undoing in `GET /vm/config` and in
 error messages. Bind-mounting shares into the jail is deferred: it exposes whole shares.
@@ -113,10 +109,10 @@ the microVM from API requests (`api_server_adapter.rs`). The reply grammar is:
 After `READY` the connection is the lease (question 4). `vesperd` refuses to serve if `<v>` is not the pinned
 swagger's `info.version`.
 
-Relay: `vesperd` reuses `proxy::run_server`. For each client connection it dials the bridge and sends
+Relay: `vesperd` calls `proxy::claim_socket`, `bind_owner_only`, and `proxy::serve` (not `proxy::run_server`). For each client connection it dials the bridge and sends
 `CONNECT 1024`. It reads the greeting, sends `FCAPI <id>`, waits for `OK`, and then copies bytes both ways without
 parsing HTTP. The agent's `FCAPI` checks that the id is valid and in the `vesperd` namespace, replies `OK`, and runs
-`exec socat -t <long> STDIO UNIX-CONNECT:<path relative to the jail directory>`. A half-close passes through
+`exec vesper-stream-relay unix-chroot <jail_root> /run/firecracker.socket` (replacing the initial `socat` plan per `TD-093`). A half-close passes through
 unchanged, which is what Firecracker itself does.
 
 Bounds:
@@ -129,14 +125,12 @@ Bounds:
   value from a measurement. The ceiling is recorded as a compat exception.
 - Without parsing HTTP, "waiting" is inferred from which side sent bytes last; pipelined requests defeat that
   inference.
-- `run_server` has a connection cap (a semaphore). The agent listener gets `max-children`.
+- `proxy::serve` enforces `Bounds` (`120 s` idle, `120 s` unanswered, `16` concurrent connections, `CE-0007`). The agent listener gets `max-children=64`.
 
-Each connection costs one agent shell and one `socat` in the System VM. Any client-visible effect of the bounds is
+Each connection costs one agent shell and one `vesper-stream-relay` process in the System VM. Any client-visible effect of the bounds is
 a compat exception.
 
-Every `socat` on the path runs with a long `-t`, because by default `socat` ends a connection 0.5 s after one side
-reaches EOF (GH #167). That fix is under way for the Docker and port relays; the agent's listener and `FCAPI` need
-it too.
+The agent's `socat` listener runs with `-t 3600` (GH #167), and `FCAPI` execs `vesper-stream-relay unix-chroot` (`TD-093`).
 
 Startup: `vesperd --backend systemvm` takes a `flock` on `PATH.lock` and holds it across three steps: the
 live-socket check, the unlink and the bind. If `PATH` accepts a connection, `vesperd` refuses to start. It unlinks
@@ -167,7 +161,7 @@ no state, so there is nothing to reconcile after a restart.
   (`snapshot-support.md`), and `vesperd` follows.
 - On SIGTERM `vesperd` closes the lease and waits for clean-up. A new `vesperd` whose id still has a jail waits at
   least one reaper interval, then refuses.
-- At boot, `vesper-services` removes every jail in the `vesperd` namespace. There is no reattach; Firecracker has
+- At boot, `vesper-data mount` removes every jail in the `vesperd` namespace. There is no reattach; Firecracker has
   none.
 
 ### 5. Snapshot persistence
@@ -196,12 +190,12 @@ can act on either owner's microVMs.
 
 | Resource | Shim | `vesperd` |
 | --- | --- | --- |
-| Jail root | `/srv/jailer/firecracker/<id>/root` | `/var/lib/vesper/state/vesperd/jailer/firecracker/<id>/root` |
-| cgroup | `/sys/fs/cgroup/firecracker/<id>` | `/sys/fs/cgroup/vesperd/<id>` (`--parent-cgroup vesperd`) |
+| Jail root | `/srv/jailer/firecracker/<id>/root` (`ctr` / tmpfs) or `/var/lib/vesper/state/microvm/jailer/firecracker/<id>/root` (`vesper` Docker data-disk) | `/var/lib/vesper/state/vesperd/jailer/firecracker/<id>/root` |
+| cgroup | `/sys/fs/cgroup/vesper-vms/firecracker/<id>` (hierarchical `vesper-vms/` parent since `D-135`) | `/sys/fs/cgroup/vesper-vms/vesperd/<id>` (`--parent-cgroup vesper-vms/vesperd`, `oom_score_adj = -500`) |
 | uid and gid | 10000 | 20000 for every `vesperd` microVM |
-| Process lookup | `pgrep -u 10000 -f "firecracker --id <id> "` (adds the uid filter) | the jailer's `firecracker.pid` in the jail root |
+| Process lookup | `cgroup.procs` in the microVM's cgroup | the jailer's `firecracker.pid` in the jail root and `cgroup.procs` |
 | Clean-up | `vesper-microvm cleanup`, called by the shim | the lease, the reaper and the boot sweep |
-| Ceiling | `memory.max` 640 MiB, `pids.max` 256 | `memory.max` from `LAUNCHAPI`; the default is measured in slice 5 |
+| Ceiling | `memory.max` default `352 MiB` (`(mem + 96 + (mem-256)/128) MiB`), `pids.max` 256 | `memory.max` from `LAUNCHAPI` (`vesper-memadmit`) |
 
 - Ids are not prefixed, because `GET /` returns the `--id`; the uid filter keeps the shim off `vesperd` processes.
 - The jailer accepts ids of up to 64 letters, digits and hyphens. `vesperd`, `LAUNCHAPI`, `FCAPI` and `stage` all
@@ -303,7 +297,7 @@ Firecracker's own. AGENTS.md and ARCHITECTURE.md are reworded when this ADR is a
 
 Tests:
 
-- The 122 tests in `tests/api_contract.rs` are unaffected and now test the model only.
+- The 123 tests in `tests/api_contract.rs` are unaffected and test the model only.
 - The behaviour matrix (173 cases) becomes the oracle for a replay through `vesperd` on Backend A (slice 6).
   Where the model and Backend A disagree, the Linux capture decides (D-014).
 - CI (which cannot boot the System VM, TD-005) tests `proxy.rs` against a fake upstream; suites on developer
@@ -337,7 +331,7 @@ The allow-list stops a later change from opening a port, not access to the liste
 
 ## Implementation and migration impact
 
-An ExecPlan follows acceptance ([PLANS.md](../../contribute/plans.md)). It sets the read limits, the idle timeout, the
+An ExecPlan follows acceptance ([plans.md](../../contribute/plans.md)). It sets the read limits, the idle timeout, the
 connection cap and `max-children`, the `socat -t` value, the wait times and reaper interval, the exact `stage`
 checks, the per-request ceiling, the store free-space reserve, the reaper grace period, and how `FCAPI` handles
 socket paths over the 108-byte `sun_path` limit.
@@ -356,7 +350,7 @@ gates (D-018). Slice 3 is the first to drive Backend A through the API, and it n
 
 Migration: none; the shim gains only the uid filter. New tech-debt rows: memory shared by both owners with no
 budget, no reattach, no network interfaces on `vesperd` microVMs. (Amended 2026-11-13, D-029: TD-056 is resolved by
-one admission budget over both owners' ceilings, `vesper-memadmit`; see RELIABILITY.md.)
+one admission budget over both owners' ceilings, `vesper-memadmit`; see [reliability.md](../../operate/reliability.md).)
 
 ### Upstream facts checked
 
@@ -386,7 +380,7 @@ Not verified, with the slice that settles each one:
 - [design-v0.md](../../specs/design-v0.md); [ADR 0003](0003-systemvm-control-channel.md),
   [ADR 0004](0004-containerd-shim-in-go.md), [ADR 0005](0005-published-ports-via-vsock-gateway.md),
   [ADR 0006](0006-guest-exec-via-runc-delegation.md).
-- [systemvm-bringup.md](../../operate/systemvm-bringup.md), [SECURITY.md](../../security/security-model.md),
+- [systemvm-bringup.md](../../operate/systemvm-bringup.md), [security-model.md](../../security/security-model.md),
   [ARCHITECTURE.md](../../../ARCHITECTURE.md).
 - [Tech-debt tracker](../../exec-plans/tech-debt-tracker.md): TD-003, TD-025, TD-026, TD-027, TD-032, TD-045, TD-048,
   TD-050. [compat-exceptions.yaml](../../specs/compat-exceptions.yaml): CE-0001, CE-0002, CE-0004.

@@ -1,17 +1,18 @@
 # shim/
 
-Go module (containerd 2.1.5) building `containerd-shim-vesper-v2` and the static Linux arm64 binaries installed inside the System VM for Docker confinement, DNS, NFSv3 shares, warm-pool handoff, and guest console execution.
+Go module (Go 1.27.2, containerd 2.1.5) building `containerd-shim-vesper-v2` and nine companion static Linux arm64 binaries (ten binaries in total) installed inside the System VM for Docker confinement, DNS, NFSv3 shares, stream/UDP relaying, warm-pool handoff, and guest console execution.
 
 ## Layout
 
 | Path | Role |
 |---|---|
 | `cmd/containerd-shim-vesper-v2/` | containerd runtime v2 shim (`io.containerd.vesper.v2`) |
-| `cmd/vesper-console/` | Guest `runc` runner and vsock port 1025 control daemon |
+| `cmd/vesper-console/` | Guest `runc` runner and vsock port 1025 control daemon (`serve`, `configure`, `wait-dns`, `prepare`, `resize`, `run`) |
 | `cmd/vesper-warm/` | Standby warm-pool namespace holder and jail handoff helper |
 | `cmd/vesper-authz/`, `cmd/vesper-docker-ro/` | `dockerd` authorisation plugin and read-only Docker API filter |
 | `cmd/vesper-dns/`, `cmd/vesper-runc/`, `cmd/vesper-unfs/` | Container DNS forwarder, `runc` wrapper, sandboxed NFSv3 share server |
-| `internal/` | Task lifecycle, OCI bundle sizing, thin drives, drive cache, warm handoff, volumes, shares |
+| `cmd/vesper-stream-relay/`, `cmd/vesper-udp-relay/` | Byte-stream Unix/TCP relay (`unix-chroot`, `tcp`) and guest UDP frame relay (`MaxFlows = 1280`) |
+| `internal/` | 16 internal packages: task lifecycle, OCI bundle sizing, thin drives, drive cache, warm handoff, volumes, shares, DNS, authz, relays |
 
 ## Build and test
 

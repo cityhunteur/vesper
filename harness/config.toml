@@ -141,6 +141,32 @@ ignore_dirs = ["third_party", "run", "build", "target"]
 [threat_model]
 path = "docs/security/threat-model.md"
 
+[legacy_paths]
+# Pre-D-138 filenames that must not reappear in active documentation.
+paths = [
+  "README.md",
+  "ARCHITECTURE.md",
+  "AGENTS.md",
+  "docs/start/*.md",
+  "docs/concepts/*.md",
+  "docs/operate/*.md",
+  "docs/security/*.md",
+  "docs/internals/*.md",
+  "docs/reference/*.md",
+  "docs/contribute/*.md",
+  "docs/specs/*.md",
+  "docs/design-docs/adr/*.md",
+  "docs/design-docs/core-beliefs.md",
+]
+disallowed = [
+  "docs/SECURITY.md",
+  "docs/TESTING.md",
+  "docs/DEVELOPMENT.md",
+  "docs/RELIABILITY.md",
+  "docs/PLANS.md",
+  "src/bin/README.md",
+]
+
 [exec_plans]
 dirs = ["docs/exec-plans/active", "docs/exec-plans/completed"]
 completed_dir = "docs/exec-plans/completed"

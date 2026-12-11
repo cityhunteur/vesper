@@ -1,12 +1,12 @@
 ---
 status: accepted
 owner: cityhunteur
-last_reviewed: 2026-11-09
+last_reviewed: 2026-12-11
 ---
 
 # 0006. Guest container execution through runc, driven over vsock
 
-Date: 2026-11-09. Supersedes: none. Superseded by: none.
+Date: 2026-11-09. Supersedes: none. Superseded by: none. Amended by: `D-090` (`Pause`/`Resume`), `TD-041` (port reuse), `D-133` (warm pool + `vesper-console serve`), `D-140` (`CE-0004` closed; see [Current state](#current-state-2026-12-11)).
 
 ## Context and problem
 
@@ -138,6 +138,22 @@ Malformed requests and runc startup failures return structured errors; the conso
 The initial terminal size is the OCI console size, or 24×80 when absent.
 Pause and snapshot parity remain deferred. (Resolved later: pause uses `runc pause` in the guest, ADR 0011 slice 5 and
 D-090, so runc's state is never snapshotted; task checkpoint and restore are refused, D-114.) Port reuse is a follow-up after 16,125 execs per task.
+
+## Current state (2026-12-11)
+
+Several details of the 9 November 2026 implementation have since evolved:
+
+- **Direct `AF_VSOCK` server in `vesper-console serve`**: `vesper-microvm-init` now always execs
+  `tini-static -- /usr/bin/vesper-console serve [--warm-standby]` listening directly on `AF_VSOCK` port `1025`
+  (requiring `peer.CID == 2`) and per-session stdio ports; `socat` + `vesper-guest-session` is no longer started.
+- **Guest OCI security posture (`CE-0004` closed, `D-140`)**: `shim/internal/bundle/{guest,docker}.go` now honours
+  requested `Capabilities`, `NoNewPrivileges`, `Linux.Seccomp`, and `OOMScoreAdj` on `run` and `exec`, and creates
+  non-user/non-net namespaces (`pid`, `ipc`, `uts`, `mount`, `cgroup`) for Docker tasks.
+- **Pinned `runc` version**: `docs/specs/systemvm-packages.lock.yaml` now pins `runc-1.3.7-r0` (updated from `1.3.4`).
+- **Port reclamation (`TD-041`) and expanded wire verbs**: `RELEASE` returns deleted execs' port blocks to `freePorts`,
+  allowing up to `16,125` *concurrent* open execs per task (`make ctr-conformance` step `exec_ports_reused`). The
+  port-1025 protocol also implements `PAUSE`, `RESUME`, `MOUNT_ROOT`, `UNMOUNT_ROOT`, `CONFIGURE`, `OOM <count>`
+  reporting on `RUN` exit, and `RLIMIT_NOFILE = 1048576` default.
 
 ## References
 

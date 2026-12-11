@@ -33,9 +33,10 @@ CHECKLIST = {
     "exec terminal resize": ("exec", "exec_tty_resize_exit7"),
     "SIGTERM reaches workload": ("exec", "signal_TERM_trap_exit0"),
     "SIGKILL reaches exec": ("exec", "exec_signal_kill137"),
+    "exec port reclamation": ("exec", "exec_ports_reused"),
     "init exit terminates exec": ("exec", "init_exit_terminates_exec"),
 }
-OPEN_GAPS = ["CI boots the System VM (TD-005)", "runc pause and snapshot compatibility (ADR 0006)", "reclaim guest exec ports after 16125 sessions per task (WOR-32)"]
+OPEN_GAPS = ["CI boots the System VM (TD-005)", "containerd task checkpoint / CRIU (ADR 0006)"]
 
 
 def read_lock(path):

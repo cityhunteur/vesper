@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 page_type: how-to
 audience: users
 ---
@@ -17,7 +17,7 @@ Vesper is pre-release software. The verified installation path is building from 
 | Hardware | Apple Silicon M3 or later | Required for Backend A nested virtualisation (`/dev/kvm` inside the System VM) |
 | Operating system | macOS 15 (Sequoia) or later | Required by Virtualization.framework nested virtualisation |
 | Rust toolchain | Pinned in `rust-toolchain.toml` | Installed automatically by `rustup` |
-| Go toolchain | Go 1.24 or later | Used to cross-build the Linux arm64 Go binaries under `shim/` |
+| Go toolchain | Go 1.27.2 or later (`shim/go.mod`) | Used to cross-build the ten Linux arm64 Go binaries under `shim/` |
 | Swift and codesign | Xcode Command Line Tools | Builds and ad-hoc signs `vesper-vmlauncher` |
 | Python | Python 3.11 or later | Runs overlay packing and harness verification scripts |
 | Archive extractor | `bsdtar` (`libarchive`) | Extracts kernel and initramfs from the pinned Alpine ISO |
@@ -49,7 +49,7 @@ make validate-entitlements
 
 The repository contains two pre-release packaging templates that are not yet wired for a standalone clean install (`TD-121`):
 
-- `packaging/homebrew/vesper.rb` is a HEAD-only Homebrew formula template. It installs `vesper-vmlauncher` under Homebrew `libexec`, whereas `scripts/systemvm/up.sh` and `src/bin/vesper.rs` currently resolve `build/vmlauncher/vesper-vmlauncher` relative to the repository root.
-- The `service` block in `packaging/homebrew/vesper.rb` and the sample plist in [Nightly evidence](../operate/nightly-evidence.md) are launchd templates, not a packaged installer.
+- `packaging/homebrew/vesper.rb` is a HEAD-only Homebrew formula template. `src/bin/vesper.rs` and `scripts/systemvm/up.sh` now honour `VESPER_VMLAUNCHER` and fallback paths (`D-139`), but full standalone Homebrew asset/overlay bootstrap remains open (`TD-121`).
+- `packaging/macos/com.vesper.systemvm.plist`, the `service` block in `packaging/homebrew/vesper.rb`, and the sample plist in [Nightly evidence](../operate/nightly-evidence.md) are `launchd` templates, not a signed packaged installer (`TD-046`).
 
 Do not rely on `brew install --HEAD` to boot a clean System VM until `TD-121` is resolved. For signing and entitlements details, see [macOS packaging](../operate/macos-packaging.md).

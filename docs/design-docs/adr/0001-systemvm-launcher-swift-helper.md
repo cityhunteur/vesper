@@ -1,12 +1,12 @@
 ---
 status: accepted
 owner: cityhunteur
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-11
 ---
 
 # 0001. Boot the System VM through a thin Swift Virtualization.framework helper
 
-Date: 2026-11-06. Supersedes: none. Superseded by: none.
+Date: 2026-11-06. Supersedes: none. Superseded by: none. Amended by: [ADR 0003](0003-systemvm-control-channel.md), [ADR 0005](0005-published-ports-via-vsock-gateway.md), [ADR 0012](0012-sandbox-and-signing.md) (see [Current state](#current-state-2026-12-11)).
 
 ## Context and problem
 
@@ -52,6 +52,18 @@ image files), `scripts/macos/build-vmlauncher.sh`, `make vmlauncher-build`, a `l
 `systemvm-image.yml`, and `boot_media_path` plus `ready_pattern` in the launch config. Nothing migrates; the
 placeholder boot-smoke defaults (`sh -c 'echo boot-ok'`) are replaced by the launcher in `scripts/systemvm/boot-smoke.sh`.
 ExecPlan: [2026-11-06-WOR-27-systemvm-image-pipeline.md](../../exec-plans/completed/2026-11-06-WOR-27-systemvm-image-pipeline.md).
+
+## Current state (2026-12-11)
+
+The Swift helper grew beyond the initial 250-line boot-smoke prototype to three files (`main.swift`, `ShareWatcher.swift`,
+`Sandbox.swift`, ~1,606 lines total) while keeping policy in `src/systemvm.rs` and `docs/specs/systemvm-image.lock.yaml`:
+
+- `--keep-running` keeps the VM alive after `ready_pattern` and serves the owner-only vsock bridge socket with a mandatory
+  `bridge_allowed_ports` allow-list (`1024, 2375, 2400, 2401`; `ADR 0003`, `TD-027`).
+- Attaches virtio-fs shares and runs the FSEvents `ShareWatcher` delivering host-edit paths to guest vsock port `2401`, plus
+  periodic 30 s `HOSTFREE` telemetry.
+- Applies a deny-by-default Seatbelt profile and carries only `com.apple.security.virtualization` in `packaging/macos/vesper-vmlauncher.entitlements` (`ADR 0012`).
+- Validates `nested_virtualization` (`off|auto|require`), exiting `3` on invalid values.
 
 ## References
 

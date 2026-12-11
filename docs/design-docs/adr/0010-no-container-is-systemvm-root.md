@@ -1,12 +1,12 @@
 ---
 status: accepted
 owner: cityhunteur
-last_reviewed: 2026-11-14
+last_reviewed: 2026-12-11
 ---
 
 # 0010. No container is root on the System VM: dockerd remaps every container to an unprivileged user namespace
 
-Date: 2026-11-14. Supersedes: none. Superseded by: none. Revised the same day after an llm-council design review
+Date: 2026-11-14. Supersedes: none. Superseded by: none. Amended by: [ADR 0011](0011-docker-containers-in-microvms.md), `D-122` (BuildKit microVM), `D-127` (`vesper-docker-ro`), `D-140` (`vesper` default runtime). Revised on acceptance after an llm-council design review
 (`run/GH-194/council-adr0010.md`: 2 High, 9 Medium, 4 Low) and accepted by the owner with those fixes (D-035).
 
 ## Context and problem
@@ -64,19 +64,27 @@ the System VM, and we will refuse every Docker API request that is not known to 
 
 2. **A default-deny authorisation plugin.** Vesper owns it: a Go program in this repository, standard library only,
    on dockerd's `--authorization-plugin` interface.
-   - It parses the request URI, cleans the path and strips the API version, then looks the method and path up in
-     an allow-list. A request that is not listed is refused. Swarm, services, nodes, tasks, secrets, configs and
-     managed plugins are not listed. A route joins the list only with a test that shows it cannot start an
-     unmapped container; BuildKit's `/session` and `/grpc` start outside the list for that reason.
+   - It parses the request URI, rejects non-canonical paths (`..`, `.`, `//`, `%`, `\`) rather than cleaning and
+     matching them, strips the API version prefix, and looks the method and path up in an allow-list
+     (`shim/internal/authz/policy.go`). A request that is not listed is refused. Swarm, services, nodes, tasks,
+     secrets, configs and managed plugins are not listed. A route joins the list only with a test that shows it cannot
+     start an unmapped container; BuildKit's `/session` and `/grpc` stay outside the list, and under
+     `default-runtime=vesper` legacy `POST /build` is also refused with guidance to use `BUILDX_BUILDER=vesper`
+     (`COR-04`, `D-140`).
    - **Container create is refused unless the plugin can read it.** dockerd passes a body to a plugin only when
      it is JSON, has a declared length and is under 1 MiB, yet dockerd itself decodes any body. So the plugin
      refuses a create with no body, decodes the body with Go's `encoding/json` into a struct with dockerd's field
      names (the same case-insensitive, last-key-wins rules dockerd applies), and refuses unless
      `HostConfig.UsernsMode` is empty.
-   - **Two more create rules,** each a way to act as root outside the mapping that no test bounds yet. A runtime
-     other than the default is refused, so dockerd cannot be asked to start another runtime by name. Volume driver
-     options, and drivers other than `local`, are refused on volume create and on a container's mounts: with
-     options, the `local` driver makes dockerd, as root, perform a mount that the client describes.
+   - **Additional create, start, and response rules:**
+     - Allowed runtimes are `vesper` (default since `D-140`), `vesper-runc`, and `runc`; any other runtime is refused
+       (amended by ADR 0011).
+     - Volume driver options, and drivers other than `local`, are refused on volume create and on a container's mounts.
+       Direct bind mounts of `/var/lib/docker/(?:[0-9]+\.[0-9]+/)?volumes(?:/|$)` (`TD-108`) and direct bind mounts of
+       `/run/vesper/docker-ro.sock` or `/var/run/vesper/docker-ro.sock` are refused on all runtimes.
+     - `checkStart` re-checks `container:*` namespace joins and volume runtime-affinity rules at container start and
+       restart (`SEC-04`).
+     - `AuthZRes` runs volume cleanup / `.preserved/` discard on `DELETE /volumes/<name>` (`COR-01`).
    - **No directory is made for a container on the System VM.** dockerd creates a missing bind source and gives
      it to container root. The plugin refuses a bind whose source does not exist unless it lies inside a shared
      macOS directory.
@@ -165,10 +173,10 @@ turns remapping off, and it is default-deny so that a new Docker route is refuse
   the allow-list (Swarm, managed plugins, at first BuildKit) fail. Each is a recorded deviation.
 - **Every Docker call passes through the plugin** twice (request and response). Its latency and its behaviour
   while dockerd or the plugin restarts are measured in the work, not assumed.
-- **The Vesper runtime is not affected.** `io.containerd.vesper.v2` is reached through `ctr` on containerd's
-  root-only socket. The plugin refuses `--runtime` with any other value than the default, so dockerd never hands
-  the shim a remapped tree; GH #53 revisits that rule. The containerd socket and its other namespaces are outside
-  remapping and stay root-only.
+- **The Vesper runtime (`ADR 0011`, `D-140`).** Originally only `ctr` reached `io.containerd.vesper.v2`; since
+  ADR 0011 and `D-140`, `vesper` is `dockerd`'s default runtime on persistent data-disk boots, with `vesper-runc` and
+  `runc` allowed as explicit runtimes. The containerd socket and its other namespaces remain outside remapping and stay
+  root-only.
 - **ADR 0009's condition 3** is then tested with the broadest request Docker accepts.
 
 Found while building it (2026-11-14):
@@ -176,10 +184,11 @@ Found while building it (2026-11-14):
 - **Ownership on shares flickered (TD-062, resolved 2026-11-15).** The share reports the asking uid as each file's
   owner and the System VM caches that for about a second across uids. Container root is no longer the System VM's
   root, so after dockerd resolved a bind at container start, or the host-edit replay touched a file, a container
-  saw it as owned by `nobody` for up to a second, and `chmod`, `touch` and `git` could fail. dockerd's default
-  runtime is now `vesper-runc`, which asks the share for each bind source again as the container's uid after
-  `runc create`, and the replay runs as container root with `CAP_FOWNER` only (D-036, SECURITY.md).
-- Compose, published ports, the cross-architecture path and the DNS suite pass unchanged.
+  saw it as owned by `nobody` for up to a second, and `chmod`, `touch` and `git` could fail. `vesper-runc` asks the
+  share for each bind source again as the container's uid after `runc create`, and the replay runs as container root
+  with `CAP_FOWNER` only (D-036, [security-model.md](../../security/security-model.md)); `vesper` microVMs mount
+  shares over `vesper-unfs` (`ADR 0009`).
+- Compose, published ports, the cross-architecture path and the DNS suite (`vesper-dns`, `D-117`) pass unchanged.
 - An unconfined remapped container can make a vsock socket; its connects reach no listener.
 
 Still unknown: whether BuildKit builds stay mapped, and so whether `/session` and `/grpc` can join the allow-list.
@@ -229,12 +238,13 @@ runtime: `vesper` refused the bind, and under `vesper-runc` the socket mounted a
 open it. The owner decided on 2026-12-04 (D-127) that such a container gets a read-only view, and not Docker's API.
 
 - **The view.** `vesper-docker-ro` (`shim/internal/dockerro`) listens on `/run/vesper/docker-ro.sock` in the System
-  VM. It passes these requests to dockerd's socket and answers every other request itself with `403`, so that
-  request never reaches dockerd: `GET` or `HEAD /_ping`; `GET /version`, `/info`, `/events`, `/containers/json`,
+  VM. It passes these requests to dockerd's socket and answers every other disallowed method/path/Upgrade request with
+  `403`, requests carrying a body with `400`, upstream transport errors with `502`, and concurrency-cap exhaustion with
+  `503` (so no disallowed request reaches dockerd): `GET` or `HEAD /_ping`; `GET /version`, `/info`, `/events`, `/containers/json`,
   `/containers/<name>/json`, `/networks`, `/networks/<name>`, `/images/json`, `/volumes`, `/volumes/<name>`; each also
   with a `/v<N.M>` prefix. A name is dockerd's own pattern for one, so it holds no `/`. The path is checked as it was
-  sent: one with a `%`, a `\`, a dot segment or a doubled slash is refused. A request with a body or an `Upgrade`
-  header is refused. The request to dockerd is a new one, built from the checked path and the query; of the client's
+  sent: one with a `%`, a `\`, a dot segment or a doubled slash is refused (`403`). A request with a body (`400`) or an `Upgrade`
+  header (`403`) is refused. The request to dockerd is a new one, built from the checked path and the query; of the client's
   headers only `Accept` goes with it. After a refusal the view closes the connection. A client that closes its
   sending side after its request still gets the reply, for up to 30 s after that end of input; an events stream
   whose client has gone is ended then too, or sooner when an event cannot be written. So an events reader that
@@ -248,22 +258,23 @@ open it. The owner decided on 2026-12-04 (D-127) that such a container gets a re
   accepted this; do not give the bind to a container you would not show those to.
 - **Who runs it.** The service makes its socket as root (mode `0666`: a container's root is a remapped user in the
   System VM, and the view is the same for all), then runs as a user of its own (uid and gid 10040, shared with no other service) with dockerd's group as its only
-  group, not dumpable, and with no
-  capability. That process only holds the socket and starts a worker of the same program, which serves it and is
-  started again if it ends: a container under `vesper-runc` has the socket's file bound, and a new socket under the
-  same name would be a file it cannot see. If the service itself is restarted, such a container must be restarted
+  group and no capability. That parent process holds the socket and starts a worker of the same program (which sets
+  `PR_SET_DUMPABLE=0` before serving) and restarts it if it exits: a container under `vesper-runc` has the socket's
+  file bound, and a new socket under the same name would be a file it cannot see. If the service itself is restarted, such a container must be restarted
   to get the view back; a `vesper` container need not be. That group opens dockerd's socket, so the filter is the boundary, as the plugin is for the Mac's
   clients. dockerd still puts each passed request to the plugin. At most 64 connections are served at once, of which at most 48 are events streams (the next gets `503`), and at most 16 for one client (a container's control group, or a microVM's relay; D-129); a reply
   that is not a stream must be taken within 60 s. The service does not start when dockerd's socket belongs to
   group 0, and it never follows a redirect from dockerd.
 - **How a container gets it.** The plugin allows a bind whose source is `/var/run/docker.sock` or
-  `/run/docker.sock`; no other socket of the System VM. Under `vesper-runc`, `vesper-runc` changes the source of that
-  mount to the view's socket in the bundle's `config.json` before runc reads it (when the service does not answer, the
-  config stays as it is and the container gets what it got before: a socket it cannot open). A `vesper` container
+  `/run/docker.sock`, and explicitly refuses direct binds of `/run/vesper/docker-ro.sock` or
+  `/var/run/vesper/docker-ro.sock` on all runtimes. Under `vesper-runc`, `vesper-runc` checks `os.Stat` on
+  `/run/vesper/docker-ro.sock` (no connection probe) and rewrites the mount source in `config.json` before `runc`
+  reads it (if the socket file is absent, the config stays as it is and the container gets a socket it cannot open).
+  A `vesper` container
   has no System VM file: its guest listens on `/run/vesper/docker-api.sock`, the guest's runc binds that where the
   container asked for the socket, and for each client the guest dials the host's vsock port 1040. Firecracker
   passes the dial to the Unix socket `v.sock_1040` in the microVM's jail, where the shim connects it to the view
-  (`shim/internal/dockersock/relay`, at most 8 connections for one microVM). A `vesper` container with the bind does not start while the view does not answer, and the error says so. The shim
+  (`shim/internal/dockersock/relay`, at most 8 connections for one microVM, with `upstreamCloseGrace = 1 s`, `TD-118`). A `vesper` container with the bind does not start while the view does not answer, and the error says so. The shim
   makes that socket only for a container that has the bind, after the launch and before the workload starts, and ends it with the task. No socket
   is added on the Mac.
 - **Other runtimes.** `--runtime runc` is unchanged: the socket mounts and cannot be opened.
