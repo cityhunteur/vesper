@@ -115,13 +115,13 @@ authorisation plugin, so some `docker` commands that work on other hosts fail he
 | Command | Result |
 |---|---|
 | `docker run --privileged`, `--pid=host`, `--network=host`, `--ipc=host`, `--userns=host` | refused |
-| `docker run --runtime <name>` other than `vesper-runc` (the default) or `runc`, volumes with driver options (`docker volume create -o …`, Compose `driver_opts`) | refused |
-| `docker build` with dockerd's own BuildKit | refused; run `make docker-builder-up` and `export BUILDX_BUILDER=vesper` (below), or use `DOCKER_BUILDKIT=0` |
+| `docker run --runtime <name>` other than `vesper` (the default since `D-140`), `vesper-runc`, or `runc`, volumes with driver options (`docker volume create -o …`, Compose `driver_opts`) | refused |
+| `docker build` with dockerd's own BuildKit (or legacy `DOCKER_BUILDKIT=0` when `default-runtime` is `vesper`) | refused; run `make docker-builder-up` (or `vesper start --builder`) and `export BUILDX_BUILDER=vesper` (below) |
 | `docker swarm`, `docker service`, `docker plugin` | refused |
 | a container create whose request is 1 MiB or more | refused |
 | `-v /var/run/docker.sock:…` | the container gets a read-only view of Docker's API (ADR 0010, D-127): lists, inspects and events answer; `create`, `start`, `exec`, `logs` and every other request get `403`. With `--runtime runc` the socket mounts and cannot be opened |
 | `-v /some/new/path:…` where the path does not exist and is not inside a shared macOS directory | refused; Docker would create it on the System VM |
-| `docker run --runtime runc` with a bind mount from a share | for its first second the bind can appear owned by `nobody`; `chmod` and `git` can fail (TD-062: the default runtime refreshes the owner, runc does not) |
+| `docker run --runtime runc` with a bind mount from a share | for its first second the bind can appear owned by `nobody`; `chmod` and `git` can fail (TD-062: `vesper-runc` refreshes the owner, plain `runc` does not) |
 | `chmod` or `touch` of a share's root directory, bound as a whole | fails for every uid (TD-038); bind a directory inside the share |
 
 `docker build` with BuildKit (TD-107): `make docker-builder-up` starts `buildkitd` in a `vesper` microVM and registers

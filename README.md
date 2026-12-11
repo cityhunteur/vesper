@@ -24,7 +24,7 @@ git clone https://github.com/cityhunteur/vesper.git && cd vesper
 make build
 make systemvm-prepare
 cargo run --bin vesper -- start
-docker run --rm --runtime vesper alpine:3.22 true
+docker run --rm alpine:3.22 true
 cargo run --bin vesper -- stop
 ```
 
@@ -33,12 +33,12 @@ For prerequisites, Firecracker API checks (`vesperd`), and the status of pre-rel
 ## Use cases
 
 - Developing and testing Firecracker API tooling locally on macOS against real jailed Firecracker microVMs (`vesperd --backend systemvm`) or the deterministic in-memory model (`vesperd --backend model`).
-- Running untrusted or multi-tenant Docker containers on Apple Silicon inside dedicated Firecracker microVMs (`docker run --runtime vesper`) with warm-pool startup.
+- Running untrusted or multi-tenant Docker containers on Apple Silicon inside dedicated Firecracker microVMs (`docker run`, default runtime `vesper`) with warm-pool startup.
 - Running the upstream Firecracker integration suite and reproducible parity captures on Apple Silicon hardware.
 
 ## Properties
 
-- Each `--runtime vesper` container and each `vesperd` lease runs in its own jailed Firecracker microVM (unprivileged UID, pivot-root jail, cgroup v2 ceiling, and seccomp); see [Threat model](docs/security/threat-model.md#hostile-microvm-escaping-its-jail-or-reaching-private-networks) for remaining limits (`TD-058`, `CE-0009`).
+- Each default `vesper` container and each `vesperd` lease runs in its own jailed Firecracker microVM (unprivileged UID, pivot-root jail, cgroup v2 ceiling, and seccomp); see [Threat model](docs/security/threat-model.md#hostile-microvm-escaping-its-jail-or-reaching-private-networks) for remaining limits (`TD-058`, `CE-0009`).
 - Every macOS host daemon (`vesperd`, `vesper-proxy`, `vesper-vmlauncher`) applies a deny-by-default Seatbelt profile before serving (`ADR 0012`); see [Threat model](docs/security/threat-model.md#compromised-macos-host-daemon-escaping-to-user-files) for residuals (`TD-089`, `CE-0013`).
 - Raw Firecracker and containerd sockets stay inside the System VM, and the launcher vsock bridge permits only guest ports `1024`, `2375`, `2400`, and `2401`; see [Threat model](docs/security/threat-model.md#unauthorised-host-socket-or-vsock-bridge-exposure).
 - Host directories enter the System VM only when listed in `VESPER_SHARES`, and microVMs mount binds through a per-microVM sandboxed NFSv3 server (`vesper-unfs`) over an isolated share network (`ADR 0009`); see [Threat model](docs/security/threat-model.md#container-or-microvm-escaping-a-host-share-or-writing-a-read-only-bind) (`TD-038`, `TD-067`).
@@ -115,13 +115,13 @@ Read [How Vesper works](docs/start/how-it-works.md) for the walkthrough and [ARC
 
 ## What works today
 
-Status verified on Apple Silicon M3+ (macOS 15+) at `de4ea111` (2026-12-09, `D-139`):
+Status verified on Apple Silicon M3+ (macOS 15+, `D-140`, 2026-12-11):
 
 | Surface | Status | Evidence and limits |
 |---|---|---|
-| `vesper` lifecycle CLI | **Verified** | `start`, `stop`, `status`, `doctor`, `logs`, `config` (`src/bin/vesper.rs`, `VESPER_VMLAUNCHER` and `libexec` lookup); standalone Homebrew asset bootstrap remains open (`TD-121`) |
-| `docker run --runtime vesper` | **Verified** | `make systemvm-docker-microvm-suite` 34/34 pass (including `security_posture_is_honoured`), `make phase4-vesper` 6/6 suites (104 steps), `make compose-corpus` 14/15 pass (`p50 615 ms`, `p95 786 ms`, `0` leaks; `todo-app` MySQL health window open in `TD-120`); Gate G4 default-runtime flip remains owner-gated |
-| Warm standby pool and thin drives | **Verified** | `make vesper-default-gate` G1 `584 ms` p50 (`p95 1314 ms`), G2 `10` idle containers in 2 GiB System VM, G3 amd64 refusal (`D-133`, `D-134`, `D-139`, `TD-100`) |
+| `vesper` lifecycle CLI | **Verified** | `start` (with `--default-runtime vesper\|vesper-runc`), `stop`, `status`, `doctor`, `logs`, `config` (`src/bin/vesper.rs`); standalone Homebrew asset bootstrap remains open (`TD-121`) |
+| `docker run` (`vesper` default runtime) | **Verified** | `vesper` is `dockerd`'s default runtime (`D-140`, `CE-0004` closed); `--runtime vesper-runc` stays available for `linux/amd64` emulation and fallback. Default 2 GiB System VM gives unreserved containers 494 MiB; use `--memory-mib 4096` (or higher) for databases, Compose stacks, and BuildKit (`TD-117`, `TD-120`) |
+| Warm standby pool and thin drives | **Verified** | `make vesper-default-gate` G1 (`< 1.5 s` p50), G2 (`10` idle containers in 2 GiB System VM), and G3 (`linux/amd64` refusal naming `--runtime vesper-runc`) enforced (`D-133`, `D-134`, `D-140`, `TD-100`) |
 | `vesper-buildkit` microVM builder | **Verified** | Rootless `buildkitd` microVM via `vesper start --builder` / `make docker-builder-up`; 8/8 `make systemvm-builder-suite` (`D-122`, `TD-112`) |
 | `containerd-shim-vesper-v2` | **Verified** | `make ctr-conformance` 75/75 pass (`D-139`) |
 | `vesperd --backend systemvm` (default) | **Verified** | Relays HTTP bytes unchanged to jailed Firecracker (`ADR 0007`), with `--stage`, `store`, `--tap`, and `--network nat` (`ADR 0008`) |

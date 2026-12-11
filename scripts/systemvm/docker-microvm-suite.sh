@@ -38,9 +38,9 @@ ctl microvm -- drives-sweep >/dev/null
 # Wait until a container's command has started (a vesper container boots its microVM first).
 up() { local i; for i in $(seq 1 60); do docker exec "$1" true >/dev/null 2>&1 && return 0; sleep 0.5; done; return 1; }
 
-# --- 1. The runtime is registered, beside the default ---------------------------------------------------------
+# --- 1. The runtime is registered as default, beside vesper-runc (D-140) --------------------------------------
 rt="$(docker info --format '{{range $k, $v := .Runtimes}}{{$k}} {{end}}/{{.DefaultRuntime}}' 2>&1)"
-case "${rt}" in *vesper\ */vesper-runc) record runtime_registered true "${rt}" ;; *) record runtime_registered false "${rt}" ;; esac
+case "${rt}" in *vesper\ *vesper-runc\ */vesper|*vesper-runc\ *vesper\ */vesper) record runtime_registered true "${rt}" ;; *) record runtime_registered false "${rt}" ;; esac
 
 # --- 2. It runs in a microVM -------------------------------------------------------------------------------------
 docker run -d --name vm-a --runtime vesper --hostname vm-a-host "${IMAGE}" sleep 600 >/dev/null 2>&1
@@ -64,7 +64,7 @@ f="$(docker exec vm-a sh -c 'hostname; grep -c vm-a-host /etc/hosts; grep -c ^na
 case "${f}" in "vm-a-host 1 "[1-9]*) record docker_files_reach_the_guest true "${f}" ;; *) record docker_files_reach_the_guest false "${f}" ;; esac
 
 # --- 5. A runc peer by address, the internet, a published port ------------------------------------------------------
-docker run -d --name peer-a "${IMAGE}" sh -c 'while true; do echo peer-ok | nc -l -p 9000; done' >/dev/null 2>&1
+docker run -d --name peer-a --runtime vesper-runc "${IMAGE}" sh -c 'while true; do echo peer-ok | nc -l -p 9000; done' >/dev/null 2>&1
 peer="$(docker inspect -f '{{.NetworkSettings.IPAddress}}' peer-a 2>/dev/null)"
 docker run -d --name vm-p --runtime vesper --cap-add NET_ADMIN -p "127.0.0.1:${PORT}:8080" "${IMAGE}" sh -c 'while true; do echo vm-ok | nc -l -p 8080; done' >/dev/null 2>&1
 up vm-p
@@ -75,7 +75,7 @@ else record network_peer_internet_published_port false "peer ${peer}: ${p}; inte
 
 # --- 5b. A user-defined network: a peer by name through dockerd's resolver, external names, dockerd's resolv.conf --
 docker network create "${NET}" >/dev/null 2>&1
-docker run -d --name peer-n --network "${NET}" "${IMAGE}" sh -c 'while true; do echo named-ok | nc -l -p 9000; done' >/dev/null 2>&1
+docker run -d --name peer-n --runtime vesper-runc --network "${NET}" "${IMAGE}" sh -c 'while true; do echo named-ok | nc -l -p 9000; done' >/dev/null 2>&1
 docker run -d --name vm-n --runtime vesper --network "${NET}" "${IMAGE}" sleep 600 >/dev/null 2>&1
 up vm-n
 n="$(docker exec vm-n sh -c 'grep ^nameserver /etc/resolv.conf; nc -w 3 peer-n 9000; nslookup example.com >/dev/null 2>&1 && echo external-ok' 2>&1 | tr '\n' ' ')"
@@ -94,7 +94,7 @@ docker rm -f vm-n vm-b peer-n >/dev/null 2>&1
 # must reach a runc peer on the first and a vesper peer on the second by name, keep its way out, be reached over the
 # second, have dockerd's two addresses, and not be able to send on one network with its address on the other.
 docker network create --internal "${NET2}" >/dev/null 2>&1
-docker run -d --name peer-w1 --network "${NET}" "${IMAGE}" sh -c 'while true; do echo front-ok | nc -l -p 9000; done' >/dev/null 2>&1
+docker run -d --name peer-w1 --runtime vesper-runc --network "${NET}" "${IMAGE}" sh -c 'while true; do echo front-ok | nc -l -p 9000; done' >/dev/null 2>&1
 docker run -d --name peer-w2 --runtime vesper --network "${NET2}" "${IMAGE}" sh -c 'while true; do echo back-ok | nc -l -p 9000; done' >/dev/null 2>&1
 wout="$(docker run -d --name vm-w --runtime vesper --network "${NET}" --network "${NET2}" "${IMAGE}" sh -c 'while true; do echo vm-w-ok | nc -l -p 9300; done' 2>&1 | tail -1)"
 up vm-w; up peer-w2
@@ -150,7 +150,7 @@ for opt in "--privileged" "--network host" "--network container:peer-a" "-v /tmp
 done
 for mode in "--network container:vm-a" "--pid container:vm-a" "--ipc container:vm-a"; do
   # shellcheck disable=SC2086
-  out="$(docker create --name joiner ${mode} "${IMAGE}" true 2>&1)"
+  out="$(docker create --name joiner --runtime vesper-runc ${mode} "${IMAGE}" true 2>&1)"
   case "${out}" in *"(ADR 0011)"*) ;; *) bad="${bad} [runc ${mode}: ${out:0:120}]"; docker rm -f joiner >/dev/null 2>&1 ;; esac
 done
 tm="$(docker run --rm --runtime vesper --tmpfs /scratch:size=8m "${IMAGE}" sh -c 'grep " /scratch " /proc/mounts | cut -d" " -f3' 2>&1)"
@@ -215,7 +215,7 @@ iso="$(docker exec vm-s sh -c "nc -w 2 169.254.77.1 4444 </dev/null 2>/dev/null 
   m=\$(cat /sys/class/net/${sdev}/address); ifconfig ${sdev} hw ether 02:00:00:00:00:98 && (nc -w 3 169.254.77.1 2049 </dev/null >/dev/null 2>&1 && echo spoof-reached || echo spoof-no-reply); ifconfig ${sdev} hw ether \$m
   nc -w 3 169.254.77.1 2049 </dev/null >/dev/null 2>&1 && echo nfs-open || echo nfs-closed" 2>&1 | tr '\n' ' ')"
 ctl microvm -- test-share-listen "${sid}" stop >/dev/null
-runcpeer="$(docker run --rm --cap-add NET_ADMIN "${IMAGE}" sh -c "ip route add 169.254.77.1/32 via ${sip} && (nc -w 3 169.254.77.1 2049 </dev/null >/dev/null 2>&1 && echo reached || echo unreachable)" 2>&1)"
+runcpeer="$(docker run --rm --runtime vesper-runc --cap-add NET_ADMIN "${IMAGE}" sh -c "ip route add 169.254.77.1/32 via ${sip} && (nc -w 3 169.254.77.1 2049 </dev/null >/dev/null 2>&1 && echo reached || echo unreachable)" 2>&1)"
 topo="$(ctl microvm sharenet "${sid}" | head -1)"
 case "${iso}|${runcpeer}|${topo}" in "other-port-closed peer-no-reply spoof-no-reply nfs-open |unreachable|"*"links=lo,vh0 "*"fc_in_ns=no"*)
     record share_link_reaches_only_the_server true "${sdev}: ${iso}; listener: ${lis}; runc peer via ${sip}: ${runcpeer}; ${topo}" ;;

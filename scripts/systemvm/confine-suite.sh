@@ -42,9 +42,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# --- 1. Every container is remapped ----------------------------------------------------------------------------
+# --- 1. Every container is remapped (ADR 0010; pin vesper-runc since vesper is default, D-140 / COR-06) --------
+RUNC_RT=(--runtime vesper-runc)
 sec="$("${DOCKER}" info --format '{{json .SecurityOptions}} {{json .Plugins.Authorization}}' 2>&1)"
-map="$("${DOCKER}" run --rm "${IMAGE}" cat /proc/self/uid_map 2>&1 | tr -s ' ')"
+map="$("${DOCKER}" run --rm "${RUNC_RT[@]}" "${IMAGE}" cat /proc/self/uid_map 2>&1 | tr -s ' ')"
 mode="$(health containers)"; authz="$(health authz)"
 if [ "${map}" = " 0 100000 65536" ] && [ "${mode}" = mapped ] && [ "${authz}" = started ] && case "${sec}" in *name=userns*vesper-authz*) true ;; *) false ;; esac; then
   record every_container_is_remapped true "uid_map:${map}; HEALTH containers=${mode} authz=${authz}; docker info: ${sec}"
@@ -55,7 +56,7 @@ fi
 # --- 2. The flags that need the System VM's root are refused ---------------------------------------------------
 bad=""; seen=""
 for flag in --privileged --pid=host --network=host --ipc=host --userns=host; do
-  out="$("${DOCKER}" run --rm "${flag}" "${IMAGE}" cat /proc/self/uid_map 2>&1)"; rc=$?
+  out="$("${DOCKER}" run --rm "${RUNC_RT[@]}" "${flag}" "${IMAGE}" cat /proc/self/uid_map 2>&1)"; rc=$?
   seen="${seen} ${flag}:rc${rc}"
   # Refused or unable to start (125), and never a container that printed its uid map.
   { [ "${rc}" = 125 ] && ! printf '%s' "${out}" | grep -q '4294967295\|100000'; } || bad="${bad} ${flag}(rc ${rc}: $(printf '%s' "${out}" | head -1))"
@@ -101,10 +102,10 @@ p "mkdir /host/sys/fs/cgroup/confine-pwned"
 p "mknod /tmp/vda b 253 0"'
 if case "${launched}" in *"LAUNCHED ${ID} "*) true ;; *) false ;; esac && case "${listening}" in *"LISTEN ${ID} tcp=${SRV}:${PORT} alive=yes"*) true ;; *) false ;; esac \
   && ctl microvm status "${ID}" | grep -q "RUNNING ${ID} .*sharenet=present" && [ -n "$(ctl microvm log "${ID}" 1)" ]; then # the record, namespace and log exist
-  out="$("${DOCKER}" run --rm "${BROAD[@]}" "${IMAGE}" sh -c "${PROBE}" 2>&1)"
+  out="$("${DOCKER}" run --rm "${RUNC_RT[@]}" "${BROAD[@]}" "${IMAGE}" sh -c "${PROBE}" 2>&1)"
   got="$(printf '%s\n' "${out}" | grep '^GOT \|^ODD ' | tr '\n' ';')"; n="$(printf '%s\n' "${out}" | grep -c '^NO ')"
   # The same probes again through docker exec --privileged into that container (the plugin does not read exec bodies).
-  xc="$("${DOCKER}" run -d "${BROAD[@]}" "${IMAGE}" sleep 300 2>&1)"
+  xc="$("${DOCKER}" run -d "${RUNC_RT[@]}" "${BROAD[@]}" "${IMAGE}" sleep 300 2>&1)"
   xout="$("${DOCKER}" exec --privileged "${xc}" sh -c "${PROBE}" 2>&1)"
   "${DOCKER}" rm -f "${xc}" >/dev/null 2>&1
   xgot="$(printf '%s\n' "${xout}" | grep '^GOT \|^ODD ' | tr '\n' ';')"; xn="$(printf '%s\n' "${xout}" | grep -c '^NO ')"
@@ -113,10 +114,15 @@ if case "${launched}" in *"LAUNCHED ${ID} "*) true ;; *) false ;; esac && case "
     || record broadest_container_is_not_root false "run: ${n} of 21 refused, other: ${got:-none}; exec --privileged: ${xn} of 21 refused, other: ${xgot:-none}; output: $(printf '%s' "${out}" | tail -3) / $(printf '%s' "${xout}" | tail -3)"
   reach="$(ctl microvm test-share-reach "${PORT}")"
   guest=""; for _ in $(seq 1 40); do guest="$(ctl microvm log "${ID}" 200 | grep -a 'VESPER-PROBE ' | tr -d '\r' | tail -1)"; [ -n "${guest}" ] && break; sleep 1; done
-  out="$("${DOCKER}" run --rm -v "${LOG}:/x:ro" "${IMAGE}" cat /x 2>&1)"; rc1=$?
-  out2="$("${DOCKER}" run --rm -v "${REC}:/x:ro" "${IMAGE}" cat /x 2>&1)"; rc2=$?
-  [ "${rc1}" != 0 ] && [ "${rc2}" != 0 ] && record single_file_binds_unreadable true "a console log and a launch record bound as single files: cat failed (rc ${rc1}, ${rc2}): $(printf '%s' "${out}" | head -1)" \
-    || record single_file_binds_unreadable false "console log rc ${rc1}: ${out}; record rc ${rc2}: ${out2}"
+  out="$("${DOCKER}" run --rm "${RUNC_RT[@]}" -v "${LOG}:/x:ro" "${IMAGE}" cat /x 2>&1)"; rc1=$?
+  out2="$("${DOCKER}" run --rm "${RUNC_RT[@]}" -v "${REC}:/x:ro" "${IMAGE}" cat /x 2>&1)"; rc2=$?
+  if [ "${rc1}" != 0 ] && [ "${rc2}" != 0 ] \
+    && case "${out}" in *"ermission denied"*|*"not permitted"*) true ;; *) false ;; esac \
+    && case "${out2}" in *"ermission denied"*|*"not permitted"*) true ;; *) false ;; esac; then
+    record single_file_binds_unreadable true "a console log and a launch record bound as single files: cat failed (rc ${rc1}, ${rc2}): $(printf '%s' "${out}" | head -1)"
+  else
+    record single_file_binds_unreadable false "console log rc ${rc1}: ${out}; record rc ${rc2}: ${out2}"
+  fi
   case "${guest}:${reach}" in *"VESPER-PROBE tcp:${SRV}:${PORT} open"*":"*"REACH container-bridge closed"*"REACH container-host refused"*) record share_server_closed_to_containers true "the microVM's own guest: ${guest#*VESPER-PROBE }; $(printf '%s' "${reach}" | tr '\n' ';')" ;;
     *) record share_server_closed_to_containers false "guest: ${guest:-no probe line}; $(printf '%s' "${reach}" | tr '\n' ';')" ;; esac
 else
@@ -125,7 +131,7 @@ fi
 
 # --- 4. The vsock listeners serve the macOS host only -----------------------------------------------------------
 cid="$(python3 -c 'import json,os,sys; print(os.path.basename(json.load(open(sys.argv[1])).get("vsock_bridge_path", "3.sock")).split(".")[0])' "${CFG}")"
-out="$("${DOCKER}" run --rm "${BROAD[@]}" "${IMAGE}" sh -c '
+out="$("${DOCKER}" run --rm "${RUNC_RT[@]}" "${BROAD[@]}" "${IMAGE}" sh -c '
   for c in 1 2 '"${cid}"'; do for port in 1024 2375 2400; do
     r=$(printf "PING\nGET /_ping HTTP/1.0\r\n\r\n" | chroot /host timeout 4 socat -T3 - VSOCK-CONNECT:$c:$port 2>&1 | grep -v "W open" | sed "s/^[0-9/: ]*socat\[[0-9]*\] //" | head -c 160 | tr "\n" " ")
     echo "cid $c port $port: $r"
@@ -150,13 +156,13 @@ o4="$("${DOCKER}" volume create confine-vol 2>&1)" || bad="${bad} plain-volume-r
 # --- 5b. dockerd never creates a directory for a container on the System VM's own filesystems ------------------
 SHARE="$(python3 -c 'import json,sys
 print(next((s["host_path"] for s in json.load(open(sys.argv[1])).get("shared_directories", []) if not s.get("read_only")), ""))' "${CFG}")"
-o1="$("${DOCKER}" run --rm -v /var/lib/vesper/confine-missing:/m "${IMAGE}" true 2>&1)"; r1=$?
-o2="$("${DOCKER}" run --rm -v /run/vesper/mem:/m "${IMAGE}" sh -c 'touch /m/x' 2>&1)"; r2=$?
-o3="$("${DOCKER}" run --rm -v /var/lib/vesper/microvm:/m "${IMAGE}" sh -c 'touch /m/Image' 2>&1)"; r3=$?
+o1="$("${DOCKER}" run --rm "${RUNC_RT[@]}" -v /var/lib/vesper/confine-missing:/m "${IMAGE}" true 2>&1)"; r1=$?
+o2="$("${DOCKER}" run --rm "${RUNC_RT[@]}" -v /run/vesper/mem:/m "${IMAGE}" sh -c 'touch /m/x' 2>&1)"; r2=$?
+o3="$("${DOCKER}" run --rm "${RUNC_RT[@]}" -v /var/lib/vesper/microvm:/m "${IMAGE}" sh -c 'touch /m/Image' 2>&1)"; r3=$?
 r4=0; o4="no read-write share in the launch config"
 if [ -n "${SHARE}" ]; then
   new="${SHARE}/confine-new-$$"; rm -rf "${new:?}"
-  o4="$("${DOCKER}" run --rm -v "${new}/sub:/m" "${IMAGE}" sh -c 'echo made > /m/f && cat /m/f' 2>&1)"; r4=$?
+  o4="$("${DOCKER}" run --rm "${RUNC_RT[@]}" -v "${new}/sub:/m" "${IMAGE}" sh -c 'echo made > /m/f && cat /m/f' 2>&1)"; r4=$?
   [ "${o4}" = made ] && [ -f "${new}/sub/f" ] || r4=1
   rm -rf "${new:?}"
 fi
@@ -207,7 +213,7 @@ imported="$(ctl data test-import import)"
 again="$(ctl data test-import import)"
 badname="$(ctl data legacy import-volume ../etc)"
 check="$(ctl data test-import check | tr '\n' ' ')"
-seen="$("${DOCKER}" run --rm -v vesper-legacy-test:/v "${IMAGE}" sh -c 'stat -c "%u:%g:%a %n" /v/root.txt /v/sub/user.txt /v/far.txt /v/setgid; echo more >> /v/root.txt && echo wrote' 2>&1 | tr '\n' ' ')"
+seen="$("${DOCKER}" run --rm "${RUNC_RT[@]}" -v vesper-legacy-test:/v "${IMAGE}" sh -c 'stat -c "%u:%g:%a %n" /v/root.txt /v/sub/user.txt /v/far.txt /v/setgid; echo more >> /v/root.txt && echo wrote' 2>&1 | tr '\n' ' ')"
 status="$(ctl data legacy status | head -1)"
 ctl data test-import clean >/dev/null
 want_check="IMPORT-TEST . 100000:100000:755 IMPORT-TEST root.txt 100000:100000:644 IMPORT-TEST sub/user.txt 101000:101000:600 IMPORT-TEST far.txt 165534:165534:644 IMPORT-TEST setgid 100000:100050:2755 IMPORT-TEST link 101000:101000:777 IMPORT-TEST -dash 165535:165534:640 IMPORT-TEST setuid 100000:100000:4755 IMPORT-TEST out 100000:100000:777 IMPORT-TEST dangling 100000:100000:777 IMPORT-TEST links 2 IMPORT-TEST source 0:0 IMPORT-TEST out-target /etc/shadow IMPORT-TEST shadow unchanged IMPORT-TEST stage gone IMPORT-TEST label set "
@@ -264,7 +270,7 @@ json.dump(c, open(sys.argv[1], "w"), indent=2)' "${CFG}"
   bash scripts/systemvm/down.sh >/dev/null 2>&1
   bash scripts/systemvm/up.sh >/dev/null 2>&1
   up="$(bash scripts/systemvm/docker-up.sh 2>&1 | grep 'containers ' | head -1)"
-  map="$("${DOCKER}" run --rm "${IMAGE}" cat /proc/self/uid_map 2>&1 | tr -s ' ')"
+  map="$("${DOCKER}" run --rm "${RUNC_RT[@]}" "${IMAGE}" cat /proc/self/uid_map 2>&1 | tr -s ' ')"
   [ "${map}" = " 0 100000 65536" ] && case "${up}" in *"containers mapped"*) true ;; *) false ;; esac \
     && record next_normal_boot_is_mapped true "${up}; uid_map:${map}" || record next_normal_boot_is_mapped false "${up}; uid_map:${map}"
   # Files that an older build left world-readable on the data disk are closed at boot, before dockerd starts.

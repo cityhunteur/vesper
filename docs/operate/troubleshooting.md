@@ -17,9 +17,10 @@ Symptom-to-remediation tables for common Vesper runtime, Docker microVM, and Sys
 | `ERR memory: ...` on container or `vesperd` launch | `systemvmctl control health`, `vesper-memadmit` ledger | Shared System VM memory budget exhausted (`D-107`). Stop or remove unused containers (`docker rm`), lower `--memory`, or increase `VESPER_SYSTEMVM_MEMORY_MIB` and restart the System VM. |
 | `ERR volume busy` on `docker run --runtime vesper` | `docker ps -a`, `shim/internal/volumes` | A named volume ext4 image can be attached to only one running `vesper` microVM at a time (`TD-108`). Stop the conflicting container or split shared state onto a host bind mount. |
 | `--platform linux/amd64` refused under `--runtime vesper` | Error output from `vesper-authz` | MicroVM `vesper` tasks run native arm64 only (`D-103`). Re-run with `--runtime vesper-runc` to use `qemu-x86_64` via `binfmt_misc`. |
-| Container exits `137` (`OOMKilled=true`) on default 2 GiB System VM | `docker inspect`, `systemvmctl control microvm log <id>` | Unreserved guests on a 2 GiB System VM get 494 MiB (`TD-117`); heavy workloads such as `mysql:9.3` need explicit `--memory 512m` (or larger) or a larger `VESPER_SYSTEMVM_MEMORY_MIB`. |
-| `docker build` fails or refuses `--userns=host` | `docker buildx ls`, `vesper status` | `vesper-authz` blocks privileged System VM builds (`ADR 0010`). Start the BuildKit microVM (`vesper start --builder` or `make docker-builder-up`) and export `BUILDX_BUILDER=vesper` if `DOCKER_HOST` is set (`TD-112`). |
-| `Stale file handle` (`ESTALE`) inside a bind-mounted directory | `vesper-microvm unfs-log <id>` | macOS removed and recreated the bound directory, or the task's `vesper-unfs` server restarted (`TD-083`, `D-062`). Restart the container to rebind the new directory. |
+| Container exits `137` (`OOMKilled=true`) on default 2 GiB System VM | `docker inspect`, `systemvmctl control microvm log <id>` | Unreserved guests on a 2 GiB System VM get 494 MiB (`TD-117`); databases (`mysql:9.3`), multi-service Compose stacks, and concurrent `vesper-buildkit` builds should pass `--memory 512m` (or larger) or boot Vesper with `--memory-mib 4096` (or higher). |
+| `docker build` fails or refuses legacy `/build` | `docker buildx ls`, `vesper status` | `vesper-authz` blocks dockerd's BuildKit (`ADR 0010`) and, when `default-runtime` is `vesper`, also refuses dockerd's legacy `POST /build` (`D-140`). Start the BuildKit microVM (`vesper start --builder` or `make docker-builder-up`) and export `BUILDX_BUILDER=vesper` if `DOCKER_HOST` is set (`TD-112`). |
+| `Stale file handle` (`ESTALE`) inside a bind-mounted directory | `vesper-microvm unfs-log <id>` | macOS atomically replaced a bound file (1 to 3 s reattach window; open descriptors stay stale, `TD-074`), removed and recreated the bound directory, or the task's `vesper-unfs` server restarted (`TD-083`, `D-062`). Reopen the file or restart the container to rebind a recreated directory. |
+| `preserved image(s) exist for volume ...` on `docker run` | `/var/lib/vesper/state/volumes/.preserved/` | A previous sweep preserved a generation-mismatched volume image instead of silently reseeding from dockerd's stale directory (`D-140`, `TD-108`). Inspect or recover the `.preserved/` image inside the System VM, or run `docker volume rm <name>` to discard the preserved backup and recreate the volume cleanly. |
 | `vesper doctor` fails nested virtualisation check | `systemvmctl backend-select` | Backend A requires an Apple M3 or later Mac on macOS 15 or later. On M1/M2 Macs, use `vesperd --backend model` and `cargo test`. |
 
 ## Containerd shim and System VM symptoms
@@ -53,6 +54,22 @@ To copy directly into a new volume `my-volume-runc` for `--runtime vesper-runc`:
 docker volume create my-volume-runc
 docker run --rm --runtime vesper -v my-volume:/src:ro alpine:3.22 tar -cf - -C /src . | docker run --rm -i --runtime vesper-runc -v my-volume-runc:/dst alpine:3.22 tar -xf - -C /dst
 ```
+
+## Upgrading from `vesper-runc` or rolling back the default runtime
+
+Since `D-140`, `vesper` is `dockerd`'s default runtime on persistent data-disk boots. When upgrading an existing data disk:
+
+- Existing `vesper-runc` containers keep their recorded runtime (`vesper-runc`), and any named volume still attached to a `vesper-runc` container stays locked to `vesper-runc` until that container is removed (`ADR 0011`).
+- Once no `vesper-runc` container references a named volume, the first `vesper` container that mounts it seeds a dedicated ext4 image from dockerd's directory. After that seeding, `vesper-runc` cannot mount the same volume directly (export via `tar` above if you need a `vesper-runc` copy).
+- To keep a Compose service or single container on `vesper-runc` (for `linux/amd64` emulation, shared multi-writer named volumes, or `docker cp`), set `runtime: vesper-runc` or pass `--runtime vesper-runc`.
+- To roll back the entire System VM daemon default to `vesper-runc`, restart Vesper with:
+
+```sh
+cargo run --bin vesper -- stop
+cargo run --bin vesper -- start --default-runtime vesper-runc
+```
+
+Alternatively, export `VESPER_DEFAULT_RUNTIME=vesper-runc` before running `vesper start` or `make systemvm-launch-config`. On diskless tmpfs boots (for example `VESPER_DATA_DISK=none` or a refused foreign disk), `vesper-containers` falls back to `vesper-runc` automatically unless an explicit override is set.
 
 ## Agent diagnosis loop
 

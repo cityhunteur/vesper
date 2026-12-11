@@ -1228,8 +1228,9 @@ test_container_vsock() {
   for mode in default unconfined; do
     opt=""; [ "$mode" = unconfined ] && opt="--security-opt seccomp=unconfined"
     for cid in 1 3; do
+      # Pin vesper-runc: this tests System VM container seccomp/vsock isolation with host /usr/bin/socat bind mounts (COR-06).
       # shellcheck disable=SC2086
-      full=$(docker run --rm --network none $opt $mounts "$img" /usr/bin/socat -T 2 /dev/null "VSOCK-CONNECT:$cid:1024" 2>&1)
+      full=$(docker run --rm --runtime vesper-runc --network none $opt $mounts "$img" /usr/bin/socat -T 2 /dev/null "VSOCK-CONNECT:$cid:1024" 2>&1)
       drc=$?
       out=$(printf '%s\n' "$full" | grep 'socat\[' | grep ' E ' | tail -1 | oneline)
       # denied: socket(AF_VSOCK) itself failed with EPERM (seccomp); allowed: the socket opened and the connect

@@ -727,7 +727,7 @@ share namespace (ADR 0009, D-034) and away from Vesper's own state.
     build runs in a `vesper` microVM instead (`make docker-builder-up`, ADR 0010 "BuildKit in a microVM"): the CLI
     reaches that `buildkitd` through `docker exec`, so the build adds no route to this list and no socket.
   - A container create is refused unless dockerd passed its body (dockerd withholds a body of 1 MiB or more) and
-    the body has no `UsernsMode`, no runtime but `vesper-runc` (the default) or `runc`, and no volume driver options. Volume create follows
+    the body has no `UsernsMode`, no runtime but `vesper` (the default since `D-140`), `vesper-runc` or `runc`, and no volume driver options. Volume create follows
     the same rule.
   - A bind whose source does not exist is refused unless the source lies inside a shared macOS directory. dockerd
     creates a missing source and gives it to container root; on the System VM's own filesystems that would hand a
@@ -771,8 +771,8 @@ share namespace (ADR 0009, D-034) and away from Vesper's own state.
   VM caches the answer for about a second for all uids. Container root is not the System VM's root, so a look by
   root left a container seeing the file as owned by `nobody`, unable to `chmod` or `touch` it, for up to a second.
   Two lookups by root did this, and neither does now:
-  - dockerd and runc look up each bind source while they create a container. dockerd's default runtime is
-    `vesper-runc` (`shim/cmd/vesper-runc`): runc, and after `runc create`, before the process starts, a
+  - dockerd and runc look up each bind source while they create a container. The fallback `runc` wrapper
+    `vesper-runc` (`shim/cmd/vesper-runc`) runs `runc`, and after `runc create`, before the process starts, a
     `statx(AT_STATX_FORCE_SYNC)` of each bind source on a share with the container process's uid and gid as the
     thread's filesystem ids. The step never fails a create and gives up after 2 s; its last result is in
     `/run/vesper/runc-refresh`. Every other runc command is runc itself.

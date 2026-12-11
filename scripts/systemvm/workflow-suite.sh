@@ -16,8 +16,16 @@ export DOCKER_HOST="unix://${SOCKET}" DNS_IMAGE="${IMAGE}"
 cd "${ROOT_DIR}"; mkdir -p "$(dirname "${REPORT}")"
 steps=()
 record() { local d; d="$(printf '%s' "$3" | tr '\n' ' ' | cut -c1-300 | sed 's/\\/\\\\/g; s/"/\\"/g')"; steps+=("{\"name\":\"$1\",\"ok\":$2,\"detail\":\"${d}\"}"); if [ "$2" = true ]; then echo "ok   $1: ${d:0:150}"; else echo "FAIL $1: ${d:0:200}"; fi; }
+WF_BUILDX="${ROOT_DIR}/run/systemvm/wf-buildx"
+wf_builder_down() {
+  BUILDX_CONFIG="${WF_BUILDX}" VESPER_BUILDER=vesper-wf VESPER_BUILDER_CONTAINER=vesper-buildkit-wf \
+    VESPER_BUILDER_VOLUME=vesper-buildkit-wf-state VESPER_BUILDER_PRUNE=1 \
+    bash "${ROOT_DIR}/scripts/systemvm/builder-down.sh" >/dev/null 2>&1 </dev/null || true
+  rm -rf "${WF_BUILDX:?}"
+}
 compose() { "${DOCKER}" compose -f "${STACK}" -p vesper-wf "$@"; }
-cleanup() { compose down --remove-orphans -t 1 >/dev/null 2>&1; "${DOCKER}" rm -f wf-logs wf-exec wf-sig >/dev/null 2>&1; "${DOCKER}" rmi -f vesper/wf:1 >/dev/null 2>&1; }
+cleanup() { wf_builder_down; compose down --remove-orphans -t 1 >/dev/null 2>&1; "${DOCKER}" rm -f wf-logs wf-exec wf-sig >/dev/null 2>&1; "${DOCKER}" rmi -f vesper/wf:1 >/dev/null 2>&1; }
+trap cleanup EXIT
 cleanup
 [ -S "${SOCKET}" ] || { echo "workflow-suite: ${SOCKET} missing; run 'make docker-up'" >&2; exit 2; }
 command -v expect >/dev/null || { echo "workflow-suite: expect is required for the interactive step" >&2; exit 2; }
@@ -32,11 +40,40 @@ out="$(compose exec -T client sh -c 'wget -qO- -T 5 http://web/ | tr -d "\r"' 2>
 [ "${running}" = "client web " ] && [ "${out}" = "web-ok" ] && record compose_up_multi_service true "services running: ${running}; client -> http://web/ -> ${out}" || record compose_up_multi_service false "running: ${running}; web: ${out}"
 compose down -t 1 >/dev/null 2>&1
 
-# 2. docker build with a host context through the proxy, then run the result. The legacy builder: BuildKit is
-# refused by the authorisation plugin until a test shows its builds stay remapped (ADR 0010).
-start=$(date +%s); out="$(DOCKER_BUILDKIT=0 "${DOCKER}" build -q --build-arg BASE="${IMAGE}" -t vesper/wf:1 "${BUILD_CTX}" 2>&1 | tail -1)"; rc=${PIPESTATUS[0]}; took=$(( $(date +%s) - start ))
-run_out="$("${DOCKER}" run --rm vesper/wf:1 2>&1 | tr '\n' ' ')"
-[ $rc -eq 0 ] && [ "${run_out}" = "built-in-system-vm payload-from-host " ] && record docker_build_from_host_context true "built ${out} in ${took}s; run -> ${run_out}" || record docker_build_from_host_context false "rc=${rc} ${out}; run -> ${run_out}"
+# 2. docker build with a host context through the proxy, then run the result. Under default-runtime=vesper (D-140,
+# COR-04), dockerd's legacy builder is refused and builds run in a BuildKit microVM (vesper-buildkit). Under
+# vesper-runc, the legacy builder works with its steps remapped.
+def_rt="$("${DOCKER}" info --format '{{.DefaultRuntime}}' 2>/dev/null || true)"
+if [ "${def_rt}" = vesper ]; then
+  leg_out="$(DOCKER_BUILDKIT=0 "${DOCKER}" build -q --build-arg BASE="${IMAGE}" -t vesper/wf:1 "${BUILD_CTX}" 2>&1 </dev/null)"
+  leg_rc=$?
+  start=$(date +%s)
+  mkdir -p "${WF_BUILDX}"
+  bup_out="$(BUILDX_CONFIG="${WF_BUILDX}" VESPER_BUILDER=vesper-wf VESPER_BUILDER_CONTAINER=vesper-buildkit-wf \
+    VESPER_BUILDER_VOLUME=vesper-buildkit-wf-state VESPER_BUILDER_MEMORY=512m \
+    bash "${ROOT_DIR}/scripts/systemvm/builder-up.sh" 2>&1 </dev/null)"
+  bup_rc=$?
+  out=""; rc=1
+  if [ "${bup_rc}" -eq 0 ]; then
+    out="$(BUILDX_CONFIG="${WF_BUILDX}" BUILDX_BUILDER=vesper-wf "${DOCKER}" buildx build --load --build-arg BASE="${IMAGE}" -t vesper/wf:1 "${BUILD_CTX}" 2>&1 </dev/null | tail -3 | tr '\n' ' ')"
+    rc=${PIPESTATUS[0]}
+  else
+    out="builder-up rc=${bup_rc}: ${bup_out}"
+  fi
+  took=$(( $(date +%s) - start ))
+  wf_builder_down
+  run_out="$("${DOCKER}" run --rm vesper/wf:1 2>&1 </dev/null | tr '\n' ' ')"
+  if [ "${leg_rc}" -ne 0 ] && case "${leg_out}" in *BUILDX_BUILDER=vesper*) true ;; *) false ;; esac \
+    && [ "${rc}" -eq 0 ] && [ "${run_out}" = "built-in-system-vm payload-from-host " ]; then
+    record docker_build_from_host_context true "legacy build refused (COR-04); buildx microVM built in ${took}s; run -> ${run_out}"
+  else
+    record docker_build_from_host_context false "legacy rc=${leg_rc} ${leg_out:0:120}; buildx rc=${rc} ${out:0:120}; run -> ${run_out}"
+  fi
+else
+  start=$(date +%s); out="$(DOCKER_BUILDKIT=0 "${DOCKER}" build -q --build-arg BASE="${IMAGE}" -t vesper/wf:1 "${BUILD_CTX}" 2>&1 | tail -1)"; rc=${PIPESTATUS[0]}; took=$(( $(date +%s) - start ))
+  run_out="$("${DOCKER}" run --rm vesper/wf:1 2>&1 | tr '\n' ' ')"
+  [ $rc -eq 0 ] && [ "${run_out}" = "built-in-system-vm payload-from-host " ] && record docker_build_from_host_context true "built ${out} in ${took}s; run -> ${run_out}" || record docker_build_from_host_context false "rc=${rc} ${out}; run -> ${run_out}"
+fi
 layers="$("${DOCKER}" image inspect --format '{{len .RootFS.Layers}}' vesper/wf:1 2>/dev/null)"
 [ "${layers:-0}" -ge 3 ] && record build_layers_present true "${layers} layers (base + RUN + COPY)" || record build_layers_present false "layers=${layers}"
 
@@ -74,8 +111,10 @@ case "${logs}" in *got-hup*got-term*) [ "${code}" = 0 ] && record stop_signals_p
 "${DOCKER}" rm -f wf-sig >/dev/null 2>&1
 
 # 6. --platform linux/amd64: needs binfmt_misc + qemu-user in the System VM (GH #39); recorded, not required.
-# A separate image reference keeps the amd64 pull from re-tagging the native test image.
-out="$("${DOCKER}" run --rm --platform linux/amd64 "${WF_AMD64_IMAGE:-busybox:1.37}" uname -m 2>&1 | tail -1)"; "${DOCKER}" rmi -f "${WF_AMD64_IMAGE:-busybox:1.37}" >/dev/null 2>&1
+# A separate image reference keeps the amd64 pull from re-tagging the native test image. Under default-runtime=vesper,
+# pin vesper-runc unless phase4-vesper explicitly forces VESPER_DOCKER_RUNTIME=vesper (D-087).
+AMD64_RT=(); [ -z "${VESPER_DOCKER_RUNTIME:-}" ] && AMD64_RT=(--runtime vesper-runc)
+out="$("${DOCKER}" run --rm "${AMD64_RT[@]}" --platform linux/amd64 "${WF_AMD64_IMAGE:-busybox:1.37}" uname -m 2>&1 | tail -1)"; "${DOCKER}" rmi -f "${WF_AMD64_IMAGE:-busybox:1.37}" >/dev/null 2>&1
 if [ "${out}" = "x86_64" ]; then record platform_amd64 true "uname -m -> ${out}"; else
   if [ "${WF_REQUIRE_AMD64:-1}" = 1 ]; then record platform_amd64 false "${out}"; else record platform_amd64_known_gap true "not available yet (GH #39, cross-architecture mode): ${out}"; fi; fi
 

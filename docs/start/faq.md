@@ -16,13 +16,13 @@ On M1 or M2 Macs (and on Linux CI), you can build Vesper, run `vesperd --backend
 
 ## What is the difference between `vesper` and `vesper-runc`?
 
-`vesper-runc` is currently `dockerd`'s default runtime. It runs containers with `runc` directly inside the System VM under user-namespace remapping and the `vesper-authz` policy plugin (`ADR 0010`), so containers are isolated from macOS by the System VM and cannot act as root on the System VM, while sharing the System VM kernel.
+`vesper` (`containerd-shim-vesper-v2`) is `dockerd`'s default runtime on persistent data-disk boots (`D-140`). It runs each container inside its own jailed Firecracker microVM with its own Linux kernel, root ext4 drive, and isolated share server. See [Docker microVMs](../concepts/docker-microvms.md) for the exact trade-offs and deviations.
 
-`vesper` (`docker run --runtime vesper`) runs each container inside its own jailed Firecracker microVM with its own Linux kernel, root ext4 drive, and isolated share server. See [Docker microVMs](../concepts/docker-microvms.md) for the exact trade-offs and deviations.
+`vesper-runc` (`docker run --runtime vesper-runc`) is the fallback runtime. It runs containers with `runc` directly inside the System VM under user-namespace remapping and the `vesper-authz` policy plugin (`ADR 0010`), so containers are isolated from macOS by the System VM and cannot act as root on the System VM, while sharing the System VM kernel. Use `--runtime vesper-runc` for `linux/amd64` emulation or pass `--default-runtime vesper-runc` to `vesper start` to switch the daemon default back.
 
-## Why is `vesper` not yet the default Docker runtime?
+## How much memory should I allocate to the System VM?
 
-The technical gates for flipping the default runtime (`TD-100`, `D-133`) are met on M3+ hardware: warm-pool startup is 585 ms p50 (gate G1 `< 1.5 s`), 10 idle containers fit in the default 2 GiB System VM (gate G2), and `--platform linux/amd64` fails with a clear message pointing to `--runtime vesper-runc` (gate G3). Gate G4 (owner review of the remaining Docker-parity deviations, including named-volume single-writer limits in `TD-108` and MySQL sync latency in `TD-120`) and the default-runtime flip itself remain owner-gated decisions.
+The default System VM boots with 2 GiB RAM and 2 vCPUs. That fits up to 10 idle `vesper` containers, with each unreserved container receiving a 494 MiB guest (`D-125`). For databases (such as MySQL 9), multi-service Compose stacks, or running `vesper-buildkit` alongside application containers, allocate 4 GiB or more (`vesper start --memory-mib 4096 --cpus 4`) or set explicit `--memory` limits on individual containers (`TD-117`, `TD-120`).
 
 ## How do `linux/amd64` containers work?
 
