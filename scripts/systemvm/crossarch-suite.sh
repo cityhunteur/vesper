@@ -29,14 +29,18 @@ m1="$("${CTL[@]}" arch mode linux/arm64 2>&1)"; m2="$("${CTL[@]}" arch mode linu
 m3="$("${CTL[@]}" arch mode linux/riscv64 2>/dev/null | grep -m1 '^MODE')"
 case "${m3}" in *unsupported*"no binfmt_misc interpreter"*) record unsupported_arch_mode_clear true "${m3}" ;; *) record unsupported_arch_mode_clear false "${m3}" ;; esac
 
-out="$("${DOCKER}" run --rm --platform linux/amd64 "${AMD64_IMAGE}" uname -m 2>&1 | tail -1)"
+# Under default-runtime=vesper (D-140), amd64 emulation requires --runtime vesper-runc (D-103). When
+# phase4-vesper sets VESPER_DOCKER_RUNTIME=vesper, leave the runtime unpinned so the recorded D-087 deviations hold.
+AMD64_RT=(); [ -z "${VESPER_DOCKER_RUNTIME:-}" ] && AMD64_RT=(--runtime vesper-runc)
+
+out="$("${DOCKER}" run --rm "${AMD64_RT[@]}" --platform linux/amd64 "${AMD64_IMAGE}" uname -m 2>&1 | tail -1)"
 [ "${out}" = "x86_64" ] && record run_platform_amd64 true "docker run --platform linux/amd64 ${AMD64_IMAGE} uname -m -> ${out}" || record run_platform_amd64 false "${out}"
 # The run above pulls the amd64 image; where that run is refused (the vesper runtime, D-087) it is pulled here, so
 # this step looks at the image whatever the runtime.
 "${DOCKER}" image inspect "${AMD64_IMAGE}" >/dev/null 2>&1 || "${DOCKER}" pull -q --platform linux/amd64 "${AMD64_IMAGE}" >/dev/null 2>&1
 ia="$("${DOCKER}" image inspect --format '{{.Os}}/{{.Architecture}}' "${AMD64_IMAGE}" 2>&1)"; na="$("${DOCKER}" image inspect --format '{{.Os}}/{{.Architecture}}' "${NATIVE_IMAGE}" 2>&1)"
 [ "${ia}" = "linux/amd64" ] && [ "${na}" = "linux/arm64" ] && record image_inspect_architecture true "${AMD64_IMAGE}: ${ia}; ${NATIVE_IMAGE}: ${na}" || record image_inspect_architecture false "${ia} / ${na}"
-"${DOCKER}" rm -f xa-c >/dev/null 2>&1; "${DOCKER}" run -d --name xa-c --platform linux/amd64 "${AMD64_IMAGE}" sleep 60 >/dev/null 2>&1
+"${DOCKER}" rm -f xa-c >/dev/null 2>&1; "${DOCKER}" run -d --name xa-c "${AMD64_RT[@]}" --platform linux/amd64 "${AMD64_IMAGE}" sleep 60 >/dev/null 2>&1
 cimg="$("${DOCKER}" inspect --format '{{.Image}}' xa-c 2>&1)"; ca="$("${DOCKER}" image inspect --format '{{.Os}}/{{.Architecture}}' "${cimg}" 2>&1)"; cp="$("${DOCKER}" inspect --format '{{.Platform}}' xa-c 2>&1)"
 [ "${ca}" = "linux/amd64" ] && record container_inspect_architecture true "container xa-c: platform ${cp}, image ${cimg:7:12} is ${ca} (host arm64)" || record container_inspect_architecture false "${cp} ${ca}"
 "${DOCKER}" rm -f xa-c >/dev/null 2>&1
@@ -47,7 +51,7 @@ out="$("${DOCKER}" run --rm --platform linux/riscv64 "${AMD64_IMAGE}" uname -m 2
 
 work='i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done; echo done'
 t0=$(python3 -c 'import time; print(int(time.time()*1000))'); "${DOCKER}" run --rm "${NATIVE_IMAGE}" sh -c "${work}" >/dev/null 2>&1; t1=$(python3 -c 'import time; print(int(time.time()*1000))')
-"${DOCKER}" run --rm --platform linux/amd64 "${AMD64_IMAGE}" sh -c "${work}" >/dev/null 2>&1; t2=$(python3 -c 'import time; print(int(time.time()*1000))')
+"${DOCKER}" run --rm "${AMD64_RT[@]}" --platform linux/amd64 "${AMD64_IMAGE}" sh -c "${work}" >/dev/null 2>&1; t2=$(python3 -c 'import time; print(int(time.time()*1000))')
 nat=$(( t1 - t0 )); emu=$(( t2 - t1 )); ratio=$(python3 -c "print(round(${emu}/max(${nat},1),1))")
 if python3 -c "import sys; sys.exit(0 if ${ratio} <= ${RATIO_LIMIT} else 1)"; then record emulated_cost_within_limit true "20k-iteration shell loop incl. container start: native ${nat} ms, emulated ${emu} ms, ratio ${ratio}x (limit ${RATIO_LIMIT}x)"; else record emulated_cost_within_limit false "native ${nat} ms, emulated ${emu} ms, ratio ${ratio}x > ${RATIO_LIMIT}x"; fi
 "${DOCKER}" rmi -f "${AMD64_IMAGE}" >/dev/null 2>&1

@@ -20,7 +20,13 @@ if [ ! -f "${tarball}" ] || [ "$(shasum -a 256 "${tarball}" | cut -d' ' -f1)" !=
   curl -fsSL -o "${tarball}.part" "${URL}" && mv "${tarball}.part" "${tarball}"
 fi
 [ "$(shasum -a 256 "${tarball}" | cut -d' ' -f1)" = "${want}" ] || { echo "build-unfs3: ${URL} does not match its pinned digest" >&2; exit 1; }
-cid="$(docker create --platform linux/arm64 "${IMAGE}" /in/build-in-container.sh)"
+# Under Vesper's default-runtime=vesper (D-140), post-start `docker cp` is refused by ADR 0011; pin vesper-runc
+# when that runtime is registered (leaving stock Linux arm64 CI daemons unaffected, COR-06).
+rt_args=()
+case "$(docker info --format '{{range $k, $v := .Runtimes}}{{$k}} {{end}}' 2>/dev/null || true)" in
+  *vesper-runc\ *) rt_args=(--runtime vesper-runc) ;;
+esac
+cid="$(docker create "${rt_args[@]}" --platform linux/arm64 "${IMAGE}" /in/build-in-container.sh)"
 trap 'docker rm -f "${cid}" >/dev/null 2>&1 || true' EXIT
 docker cp "${SRC}/." "${cid}:/in" >/dev/null
 docker cp "${tarball}" "${cid}:/in/unfs3-0.10.0.tar.gz" >/dev/null

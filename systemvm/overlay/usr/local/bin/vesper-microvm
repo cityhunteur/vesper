@@ -398,13 +398,18 @@ test_share_reach() { # PORT [OTHER_ID]: can anything outside a namespace reach t
   img=$(/usr/local/bin/vesper-rootfs import-trivial 2>&1 | sed -n 's/^IMPORTED //p')
   [ -n "$img" ] || { echo "ERR trivial image import failed"; return 1; }
   # Every capability Docker grants a remapped container (ADR 0010), and no seccomp filter: it still has no route
-  # into another network namespace.
-  out=$(docker run --rm --cap-add ALL --security-opt seccomp=unconfined --network bridge "$img" /bin/busybox nc -z -w 2 "$SHARE_SRV" "$1" 2>&1); drc=$?
+  # into another network namespace. Pin vesper-runc on mapped boots (daemon.json present) since ADR 0011 refuses
+  # --network host and tests share reachability from System VM runc containers (COR-06).
+  runc_rt=""
+  [ -f /etc/docker/daemon.json ] && runc_rt="--runtime vesper-runc"
+  # shellcheck disable=SC2086
+  out=$(docker run --rm $runc_rt --cap-add ALL --security-opt seccomp=unconfined --network bridge "$img" /bin/busybox nc -z -w 2 "$SHARE_SRV" "$1" 2>&1); drc=$?
   case "$drc" in 0) r=open ;; 1) r=closed ;; *) echo "ERR container-bridge: docker rc $drc: $(printf '%s' "$out" | vnetns_oneline)"; return 1 ;; esac
   echo "REACH container-bridge $r"
   # The host network: dockerd refuses it for a remapped container, and that refusal is the row. In an unmapped
   # boot (the upstream suite's) the container runs, and the row says what it reached.
-  out=$(docker run --rm --network host "$img" /bin/busybox nc -z -w 2 "$SHARE_SRV" "$1" 2>&1); drc=$?
+  # shellcheck disable=SC2086
+  out=$(docker run --rm $runc_rt --network host "$img" /bin/busybox nc -z -w 2 "$SHARE_SRV" "$1" 2>&1); drc=$?
   case "$drc:$out" in
     0:*) r=open ;;
     1:*) r=closed ;;

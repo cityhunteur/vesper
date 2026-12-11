@@ -55,8 +55,12 @@ the System VM, and runc containers against `vesper` containers.
 
 ### 1. Selection and the plugin
 
-- `daemon.json` (mapped boots only; an unmapped boot writes none, `vesper-containers:105-109`) gains
-  `"runtimes": {"vesper": {"runtimeType": "io.containerd.vesper.v2"}}`; `default-runtime` stays `vesper-runc`.
+- `daemon.json` (mapped boots only; an unmapped boot writes none, `vesper-containers:120-124`) registers
+  `"runtimes": {"vesper-runc": {"path": "/usr/bin/vesper-runc"}, "vesper": {"runtimeType": "io.containerd.vesper.v2"}}`.
+  Since `D-140` (Gate G4 owner sign-off, 2026-12-11), `default-runtime` is `vesper` on persistent data-disk boots,
+  with `vesper-runc` available per container (`--runtime vesper-runc`), as an operator boot override
+  (`vesper start --default-runtime vesper-runc` / `vesper.default-runtime=vesper-runc`), and as an automatic
+  fallback on diskless tmpfs boots.
 - The plugin allows `HostConfig.Runtime` equal to `vesper`, exactly, beside `vesper-runc` and `runc`.
 - For a create with runtime `vesper` it refuses: `Privileged`; `Devices` and `DeviceRequests`; `NetworkMode` `host`
   or `container:*`; `PidMode`, `IpcMode` or `UTSMode` other than empty or `private`; `ReadonlyRootfs`; `Binds` or
@@ -149,7 +153,7 @@ naming it. Until TD-111 (D-121) the limit was one interface; a Compose service o
 | Field (from `run/B1/spec.txt`) | Handling |
 | --- | --- |
 | `process`: `args`, `env`, `cwd`, `user` (`uid`, `gid`, `additionalGids`), `terminal`, `rlimits` | honoured in the guest |
-| `process.capabilities`, `linux.seccomp`, AppArmor, SELinux, `noNewPrivileges`, `oomScoreAdj` | ignored in the guest (CE-0004: the microVM is the boundary) |
+| `process.capabilities`, `linux.seccomp`, `noNewPrivileges` | honoured in the guest on `run` and `exec` since `D-139`/`D-140` (`CE-0004` closed); AppArmor and SELinux labels stay stripped because Alpine's kernel enables neither LSM, and `oomScoreAdj` is ignored |
 | `hostname` | honoured |
 | `root.path` | the image source (section 5); `root.readonly` refused (plugin) |
 | mounts `proc`, `sysfs`, `cgroup`, `devpts`, `mqueue`, `/dev` tmpfs | made by the guest's runc as runc makes them |

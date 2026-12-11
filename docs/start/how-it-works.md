@@ -13,7 +13,7 @@ Vesper brings Firecracker microVMs and microVM-isolated Docker containers to mac
 ## Three layers
 
 1. The macOS host control plane runs `vesper` (lifecycle), `vesperd` (Firecracker-compatible HTTP API over a Unix socket), `vesper-proxy` (Docker socket forwarding and loopback published ports), and `vesper-vmlauncher` (System VM boot, vsock bridge, and shared directory watcher). Every host daemon applies a deny-by-default macOS Seatbelt profile before serving (`ADR 0012`).
-2. The Alpine Linux System VM boots from a digest-pinned Alpine virt ISO plus a reproducible overlay initramfs (`ADR 0002`) and exposes `/dev/kvm` via Apple Silicon nested virtualisation (M3+, macOS 15+). It runs `vesper-agent` on vsock port 1024, supervised `containerd` and `dockerd`, the `vesper-authz` authorisation plugin, the `vesper-runc` default wrapper, `vesper-docker-ro` for read-only Docker socket mounts, and a persistent ext4 data disk.
+2. The Alpine Linux System VM boots from a digest-pinned Alpine virt ISO plus a reproducible overlay initramfs (`ADR 0002`) and exposes `/dev/kvm` via Apple Silicon nested virtualisation (M3+, macOS 15+). It runs `vesper-agent` on vsock port 1024, supervised `containerd` and `dockerd`, the `vesper-authz` authorisation plugin, `vesper` (`containerd-shim-vesper-v2`) as default runtime with `vesper-runc` as fallback (`D-140`), `vesper-docker-ro` for read-only Docker socket mounts, and a persistent ext4 data disk.
 3. Jailed Firecracker microVMs execute workloads inside stock Firecracker processes started under Firecracker's `jailer` (unprivileged UID, pivot-root jail, cgroup v2 ceiling, and seccomp) inside the System VM.
 
 ```mermaid

@@ -8,11 +8,11 @@ audience: users
 
 # Docker microVMs
 
-Vesper exposes two Docker runtimes inside the Alpine System VM: `vesper-runc` (currently `dockerd`'s default) and `vesper` (`containerd-shim-vesper-v2`, selectable via `docker run --runtime vesper`).
+Vesper exposes two Docker runtimes inside the Alpine System VM: `vesper` (`containerd-shim-vesper-v2`, `dockerd`'s default on persistent data-disk boots since `D-140`) and `vesper-runc` (the fallback runtime, selectable per container with `--runtime vesper-runc` or daemon-wide with `vesper start --default-runtime vesper-runc`).
 
 ## Comparing `vesper` and `vesper-runc`
 
-| Dimension | `--runtime vesper` | `--runtime vesper-runc` (current default) |
+| Dimension | `vesper` (default) | `--runtime vesper-runc` (fallback) |
 |---|---|---|
 | Isolation boundary | Dedicated Firecracker microVM (separate Linux kernel, `jailer` UID 10000, pivot-root, cgroup v2, seccomp) | Linux namespaces plus user-namespace remapping and `vesper-authz` inside the System VM (`ADR 0010`) |
 | Cold-start p50 (M3+ warm pool ON) | ~585 ms (`TD-100`, `D-133`) | ~493 ms |
@@ -36,12 +36,14 @@ To meet startup-latency targets without weakening isolation, `containerd-shim-ve
 - Named Docker volumes are seeded into ext4 images on first `vesper` use and attached exclusively to one running microVM (`D-120`, `TD-108`).
 - Container image builds run in a dedicated rootless `buildkitd` microVM (`vesper-buildkit`), started by `make docker-builder-up` or `vesper start --builder` (`D-122`, `TD-112`).
 
-## Known deviations (Gate G4)
+## Known deviations (accepted at Gate G4, `D-140`)
 
-Before `vesper` replaces `vesper-runc` as `dockerd`'s default runtime, the owner reviews the remaining deviations tracked in [tech-debt-tracker.md](../exec-plans/tech-debt-tracker.md):
+At Gate G4 (`D-140`, 2026-12-11), the owner reviewed and accepted the remaining Docker-parity deviations tracked in [tech-debt-tracker.md](../exec-plans/tech-debt-tracker.md):
 
 - Named volumes cannot be shared simultaneously by two running `vesper` containers (`ERR volume busy`), are capped at 8 GiB beyond initial seed content, and do not support `volume-subpath`, `--volumes-from`, or `docker cp` (`TD-108`).
 - Sync-heavy databases such as `mysql:9.3` experience higher `fsync` amplification through virtual disk flushes (`4.7` System VM disk flushes per guest `fsync` vs `2.3` on `runc`), causing `todo-app` to miss its default 25 s health check window (`TD-120`, `D-131`).
-- Unreserved containers on the default 2 GiB System VM receive a 494 MiB guest; workloads needing more RAM (such as MySQL 9) require `--memory` or a larger System VM (`TD-117`).
+- Unreserved containers on the default 2 GiB System VM receive a 494 MiB guest; workloads needing more RAM (such as MySQL 9, multi-service Compose stacks, or running `vesper-buildkit` alongside workloads) require `--memory` or a larger System VM (`vesper start --memory-mib 4096`, `TD-117`).
 - `linux/amd64` emulation stays on `--runtime vesper-runc` (`D-103`).
+- Docker's legacy builder (`DOCKER_BUILDKIT=0`) is refused when `default-runtime` is `vesper`; image builds run in `vesper-buildkit` (`vesper start --builder`, `BUILDX_BUILDER=vesper`).
 - The `/var/run/docker.sock` bind exposes a read-only view only; tools requiring write actions, `logs`, `stats`, or `exec` over the Docker socket do not work (`TD-110`, `TD-118`).
+- Host atomic file saves on shared directories can briefly return `ESTALE` for 1 to 3 seconds and leave open file descriptors pointing at the replaced inode (`TD-074`).

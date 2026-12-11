@@ -55,15 +55,17 @@ cargo run --bin vesper -- start --builder
 
 ## Step 3: Run a Docker container in a microVM
 
-Run a container with `--runtime vesper`:
+Run a container with Docker's default runtime (`vesper`, `D-140`):
 
 ```sh
-docker run --rm --runtime vesper alpine:3.22 true
+docker run --rm alpine:3.22 true
 ```
 
 Docker starts the container inside its own jailed Firecracker microVM inside the System VM. The warm standby pool serves cold starts at about 585 ms p50 on M3+ hardware (`TD-100`).
 
-To run a standard containerd `runc` container (user-namespace remapped and filtered by `vesper-authz`, without a separate microVM), omit `--runtime vesper` or pass `--runtime vesper-runc`.
+On the default 2 GiB / 2 vCPU System VM, unreserved containers receive a 494 MiB guest (`D-125`). For databases (such as MySQL 9), multi-service Compose stacks, or running `--builder` alongside workloads, pass `--memory-mib 4096` (or higher) to `vesper start` or set explicit container `--memory` limits.
+
+To run a user-namespace-remapped `runc` container directly inside the System VM (for example, to run `linux/amd64` images via `qemu-x86_64`), pass `--runtime vesper-runc`. To boot the entire System VM with `vesper-runc` as default, start Vesper with `--default-runtime vesper-runc`.
 
 ## Step 4: Check the Firecracker API control plane
 
