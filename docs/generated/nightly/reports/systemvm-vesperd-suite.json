@@ -6,13 +6,13 @@
       "name": "handshake",
       "ok": true,
       "detail": "protocol 1 host vesper",
-      "elapsed_ms": 2
+      "elapsed_ms": 1
     },
     {
       "name": "vesperd_starts",
       "ok": true,
-      "detail": "vesperd listening on /Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-suite/main.sock (backend systemvm, microVM vesper-vesperd, Firecracker 1.16.0 pid 10097) (mode 600) after 536 ms; guest: RUNNING vesper-vesperd pid=10097 holder=9962",
-      "elapsed_ms": 546
+      "detail": "vesperd listening on /Volumes/Workspace/github.com/cityhunteur/vesper/run/vesperd-suite/main.sock (backend systemvm, microVM vesper-vesperd, Firecracker 1.16.0 pid 10014) (mode 600) after 520 ms; guest: RUNNING vesper-vesperd pid=10014 holder=9879",
+      "elapsed_ms": 527
     },
     {
       "name": "second_vesperd_on_socket_refused",
@@ -29,26 +29,26 @@
     {
       "name": "boot_through_vesperd",
       "ok": true,
-      "detail": "PUT /machine-config (1 vCPU, 256 MiB), PUT /boot-source, PUT /actions InstanceStart -> 204 on one connection; InstanceStart took 8 ms",
-      "elapsed_ms": 30
+      "detail": "PUT /machine-config (1 vCPU, 256 MiB), PUT /boot-source, PUT /actions InstanceStart -> 204 on one connection; InstanceStart took 6 ms",
+      "elapsed_ms": 29
     },
     {
       "name": "get_root_running",
       "ok": true,
       "detail": "GET / -> 200 {\"id\":\"vesper-vesperd\",\"state\":\"Running\",\"vmm_version\":\"1.16.0\",\"app_name\":\"Firecracker\"}",
-      "elapsed_ms": 27
+      "elapsed_ms": 22
     },
     {
       "name": "guest_boots",
       "ok": true,
       "detail": "the guest init printed VESPER-MICROVM-OK on the serial console",
-      "elapsed_ms": 1523
+      "elapsed_ms": 1532
     },
     {
       "name": "firecracker_error_byte_for_byte",
       "ok": true,
       "detail": "206 bytes identical through vesperd and FCAPI: HTTP/1.1 400 \\r\\nServer: Firecracker API\\r\\nConnection: keep-alive\\r\\nContent-Type: application/json\\r\\nContent-Length: 88\\r\\n\\r\\n{\"fault_message\":\"The requested operation is not supported after starting the microVM.\"}",
-      "elapsed_ms": 45
+      "elapsed_ms": 44
     },
     {
       "name": "pause",
@@ -59,56 +59,56 @@
     {
       "name": "snapshot_create_under_ceiling",
       "ok": true,
-      "detail": "PUT /snapshot/create (Full, 256 MiB guest, jail on the data disk) -> 204 in 219 ms; ceiling 120 s",
-      "elapsed_ms": 219
+      "detail": "PUT /snapshot/create (Full, 256 MiB guest, jail on the data disk) -> 204 in 209 ms; ceiling 120 s",
+      "elapsed_ms": 209
     },
     {
       "name": "resume",
       "ok": true,
       "detail": "PATCH /vm Resumed -> 204; GET / -> {\"id\":\"vesper-vesperd\",\"state\":\"Running\",\"vmm_version\":\"1.16.0\",\"app_name\":\"Firecracker\"}",
-      "elapsed_ms": 23
+      "elapsed_ms": 22
     },
     {
       "name": "firecracker_connection_limit_passes_through",
       "ok": true,
       "detail": "10 connections open; the next got Firecracker's own 503 byte for byte; after closing them a new one works",
-      "elapsed_ms": 848
+      "elapsed_ms": 839
     },
     {
       "name": "idle_timeout_closes_only_vesperd_connections",
       "ok": true,
-      "detail": "vesperd closed an idle connection after 119976 ms with no bytes; a direct FCAPI connection idle for 125 s still answered GET / 200",
-      "elapsed_ms": 125065
+      "detail": "vesperd closed an idle connection after 119978 ms with no bytes; a direct FCAPI connection idle for 125 s still answered GET / 200",
+      "elapsed_ms": 125057
     },
     {
       "name": "same_id_refused",
       "ok": true,
-      "detail": "refused after 16059 ms: vesperd failed: LAUNCHAPI vesper-vesperd: ERR busy vesper-vesperd after 15 s; another microVM holds the id; the first still answers GET / (Running)",
-      "elapsed_ms": 16089
+      "detail": "refused after 16027 ms: vesperd failed: LAUNCHAPI vesper-vesperd: ERR busy vesper-vesperd after 15 s; another microVM holds the id; the first still answers GET / (Running)",
+      "elapsed_ms": 16056
     },
     {
       "name": "sigterm_stops_microvm",
       "ok": true,
-      "detail": "exit 0 after 54 ms; socket removed; ABSENT vesper-vesperd 4 ms later (jail, cgroup, record and process gone)",
-      "elapsed_ms": 61
+      "detail": "exit 0 after 50 ms; socket removed; ABSENT vesper-vesperd 4 ms later (jail, cgroup, record and process gone)",
+      "elapsed_ms": 56
     },
     {
       "name": "sigkill_removes_microvm",
       "ok": true,
-      "detail": "SIGKILL to vesperd; ABSENT vesper-vesperd-kill after 531 ms; stale socket file left: true (removed)",
-      "elapsed_ms": 737
+      "detail": "SIGKILL to vesperd; ABSENT vesper-vesperd-kill after 530 ms; stale socket file left: true (removed)",
+      "elapsed_ms": 741
     },
     {
       "name": "firecracker_killed_vesperd_exits",
       "ok": true,
-      "detail": "KILLED-FC vesper-vesperd-fcexit pid=13749; vesperd exited Some(1) after 933 ms: 2026-12-10T09:59:18.231913Z  INFO connection accepted conn=1 upstream=vsock://3:1024 | 2026-12-10T09:59:18.277843Z  WARN connection ended conn=1 ms=45 error=FCAPI vesper-vesperd-fcexit: refused: \"ERR vesper-vesperd-fcexit not ready\" | vesperd failed: the lease of microVM vesper-vesperd-fcexit closed: Firecracker exited or the System VM went away; ABSENT 4 ms later",
-      "elapsed_ms": 1267
+      "detail": "KILLED-FC vesper-vesperd-fcexit pid=13659; vesperd exited Some(1) after 945 ms: 2026-12-11T15:33:03.568979Z  INFO connection accepted conn=1 upstream=vsock://3:1024 | 2026-12-11T15:33:03.614932Z  WARN connection ended conn=1 ms=45 error=FCAPI vesper-vesperd-fcexit: refused: \"ERR vesper-vesperd-fcexit not ready\" | vesperd failed: the lease of microVM vesper-vesperd-fcexit closed: Firecracker exited or the System VM went away; ABSENT 6 ms later",
+      "elapsed_ms": 1284
     },
     {
       "name": "tap_devices_in_own_netns",
       "ok": true,
       "detail": "PUT /network-interfaces eth0 (tap0) and eth1 (tap1) -> 204, and eth0 (tap0) on a concurrent second microVM -> 204; eth2 (tap9, not given) -> 400 \"{\\\"fault_message\\\":\\\"Network config error: Could not create the network device: Ope\"; PUT /mmds/config, InstanceStart -> 204; LINK lo state=UP owner=-, LINK tap0 state=UP owner=20000, LINK tap1 state=UP owner=20000, NETNS vesper-vesperd-net separate=true ino=4026532287, POLICY none; netns_ok on both; namespaces distinct; SIGTERM: ABSENT vesper-vesperd-net and vesper-vesperd-net2 4 ms later; net vesper-vesperd-net: ERR no network namespace for vesper-vesperd-net",
-      "elapsed_ms": 880
+      "elapsed_ms": 860
     },
     {
       "name": "nothing_left",

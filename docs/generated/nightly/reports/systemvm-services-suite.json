@@ -12,25 +12,25 @@
       "name": "tun_loaded_at_boot",
       "ok": true,
       "detail": "/dev/net/tun exists after boot",
-      "elapsed_ms": 69
+      "elapsed_ms": 66
     },
     {
       "name": "containerd_healthy_at_boot",
       "ok": true,
-      "detail": "state started, containerd_ok true, one daemon, health {\"authz\":\"started\",\"containerd_ok\":true,\"containers\":\"mapped\",\"dns\":\"up\",\"docker_ok\":true,\"docker_version\":\"28.3.3\",\"handlers\":1,\"handlers_max\":64,\"ip\":\"192.168.64.3\",\"kvm\":true,\"legacy_store\":\"absent\",\"packages_ready\":true,\"services\":{\"containerd\":\"started\",\"docker\":\"started\",\"vesper-agent\":\"started\"},\"services_ready\":true,\"share_servers_down\":\"\",\"tun\":true}",
-      "elapsed_ms": 79
+      "detail": "state started, containerd_ok true, one daemon, health {\"authz\":\"started\",\"containerd_ok\":true,\"containers\":\"mapped\",\"dns\":\"up\",\"docker_ok\":true,\"docker_version\":\"28.3.3\",\"handlers\":1,\"handlers_max\":64,\"ip\":\"192.168.64.4\",\"kvm\":true,\"legacy_store\":\"absent\",\"packages_ready\":true,\"services\":{\"containerd\":\"started\",\"docker\":\"started\",\"vesper-agent\":\"started\"},\"services_ready\":true,\"share_servers_down\":\"\",\"tun\":true}",
+      "elapsed_ms": 74
     },
     {
       "name": "containerd_simulated_crash",
       "ok": true,
-      "detail": "SIGKILL sent to pid 2928",
+      "detail": "SIGKILL sent to pid 2891",
       "elapsed_ms": 1
     },
     {
       "name": "containerd_recovers",
       "ok": true,
-      "detail": "healthy again after 652 ms (old pid 2928); health {\"authz\":\"started\",\"containerd_ok\":true,\"containers\":\"mapped\",\"dns\":\"up\",\"docker_ok\":true,\"docker_version\":\"28.3.3\",\"handlers\":1,\"handlers_max\":64,\"ip\":\"192.168.64.3\",\"kvm\":true,\"legacy_store\":\"absent\",\"packages_ready\":true,\"services\":{\"containerd\":\"started\",\"docker\":\"started\",\"vesper-agent\":\"started\"},\"services_ready\":true,\"share_servers_down\":\"\",\"tun\":true}",
-      "elapsed_ms": 652
+      "detail": "healthy again after 643 ms (old pid 2891); health {\"authz\":\"started\",\"containerd_ok\":true,\"containers\":\"mapped\",\"dns\":\"up\",\"docker_ok\":true,\"docker_version\":\"28.3.3\",\"handlers\":1,\"handlers_max\":64,\"ip\":\"192.168.64.4\",\"kvm\":true,\"legacy_store\":\"absent\",\"packages_ready\":true,\"services\":{\"containerd\":\"started\",\"docker\":\"started\",\"vesper-agent\":\"started\"},\"services_ready\":true,\"share_servers_down\":\"\",\"tun\":true}",
+      "elapsed_ms": 643
     },
     {
       "name": "containerd_logs_capture_startup_and_recovery",
@@ -41,20 +41,20 @@
     {
       "name": "docker_healthy_at_boot",
       "ok": true,
-      "detail": "state started, docker_ok true, one daemon, health {\"authz\":\"started\",\"containerd_ok\":true,\"containers\":\"mapped\",\"dns\":\"up\",\"docker_ok\":true,\"docker_version\":\"28.3.3\",\"handlers\":1,\"handlers_max\":64,\"ip\":\"192.168.64.3\",\"kvm\":true,\"legacy_store\":\"absent\",\"packages_ready\":true,\"services\":{\"containerd\":\"started\",\"docker\":\"started\",\"vesper-agent\":\"started\"},\"services_ready\":true,\"share_servers_down\":\"\",\"tun\":true}",
-      "elapsed_ms": 78
+      "detail": "state started, docker_ok true, one daemon, health {\"authz\":\"started\",\"containerd_ok\":true,\"containers\":\"mapped\",\"dns\":\"up\",\"docker_ok\":true,\"docker_version\":\"28.3.3\",\"handlers\":1,\"handlers_max\":64,\"ip\":\"192.168.64.4\",\"kvm\":true,\"legacy_store\":\"absent\",\"packages_ready\":true,\"services\":{\"containerd\":\"started\",\"docker\":\"started\",\"vesper-agent\":\"started\"},\"services_ready\":true,\"share_servers_down\":\"\",\"tun\":true}",
+      "elapsed_ms": 75
     },
     {
       "name": "docker_simulated_crash",
       "ok": true,
-      "detail": "SIGKILL sent to pid 2981",
+      "detail": "SIGKILL sent to pid 2943",
       "elapsed_ms": 1
     },
     {
       "name": "docker_recovers",
       "ok": true,
-      "detail": "healthy again after 653 ms (old pid 2981); health {\"authz\":\"started\",\"containerd_ok\":true,\"containers\":\"mapped\",\"dns\":\"up\",\"docker_ok\":true,\"docker_version\":\"28.3.3\",\"handlers\":1,\"handlers_max\":64,\"ip\":\"192.168.64.3\",\"kvm\":true,\"legacy_store\":\"absent\",\"packages_ready\":true,\"services\":{\"containerd\":\"started\",\"docker\":\"started\",\"vesper-agent\":\"started\"},\"services_ready\":true,\"share_servers_down\":\"\",\"tun\":true}",
-      "elapsed_ms": 653
+      "detail": "healthy again after 701 ms (old pid 2943); health {\"authz\":\"started\",\"containerd_ok\":true,\"containers\":\"mapped\",\"dns\":\"up\",\"docker_ok\":true,\"docker_version\":\"28.3.3\",\"handlers\":1,\"handlers_max\":64,\"ip\":\"192.168.64.4\",\"kvm\":true,\"legacy_store\":\"absent\",\"packages_ready\":true,\"services\":{\"containerd\":\"started\",\"docker\":\"started\",\"vesper-agent\":\"started\"},\"services_ready\":true,\"share_servers_down\":\"\",\"tun\":true}",
+      "elapsed_ms": 701
     },
     {
       "name": "docker_logs_capture_startup_and_recovery",
