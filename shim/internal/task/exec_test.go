@@ -329,3 +329,53 @@ func TestDeletedExecPortsAreReused(t *testing.T) {
 		t.Fatalf("a port the guest did not release was reused: %d", f.Port)
 	}
 }
+
+// COR-05: Exec must preserve requested NoNewPrivileges and Capabilities (including empty --cap-drop ALL and non-root
+// empty Effective/Ambient sets) while stripping only unsupported host LSM labels.
+func TestExecHonoursProcessSecurityPosture(t *testing.T) {
+	ctx := context.Background()
+	s, err := NewService(ctx, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := newTask("init", t.TempDir())
+	if err := parent.MarkRunning(42); err != nil {
+		t.Fatal(err)
+	}
+	s.task = parent
+
+	raw, _ := json.Marshal(&specs.Process{
+		Args:            []string{"/bin/sh", "-c", "id"},
+		Cwd:             "/",
+		User:            specs.User{UID: 1000, GID: 1000},
+		NoNewPrivileges: true,
+		ApparmorProfile: "docker-default",
+		SelinuxLabel:    "system_u:system_r:container_t:s0",
+		Capabilities: &specs.LinuxCapabilities{
+			Bounding:  []string{"CAP_NET_BIND_SERVICE"},
+			Permitted: []string{},
+			Effective: []string{},
+			Ambient:   []string{},
+		},
+	})
+	if _, err := s.Exec(ctx, &taskAPI.ExecProcessRequest{ID: "init", ExecID: "hardened", Spec: &anypb.Any{Value: raw}}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.getProcess("init", "hardened")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got specs.Process
+	if err := json.Unmarshal(p.Config, &got); err != nil {
+		t.Fatalf("unmarshal exec config: %v", err)
+	}
+	if !got.NoNewPrivileges {
+		t.Error("exec dropped NoNewPrivileges")
+	}
+	if got.ApparmorProfile != "" || got.SelinuxLabel != "" {
+		t.Errorf("exec kept LSM labels: apparmor=%q selinux=%q", got.ApparmorProfile, got.SelinuxLabel)
+	}
+	if got.Capabilities == nil || len(got.Capabilities.Effective) != 0 || len(got.Capabilities.Ambient) != 0 || len(got.Capabilities.Bounding) != 1 || got.Capabilities.Bounding[0] != "CAP_NET_BIND_SERVICE" {
+		t.Errorf("exec altered requested capabilities: %+v", got.Capabilities)
+	}
+}

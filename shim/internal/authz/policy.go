@@ -563,14 +563,22 @@ func checkVolumeCreate(_ *url.URL, body []byte) Decision {
 	return allow
 }
 
-// checkBuild allows the legacy builder, whose steps run remapped (run/GH-194/spike2/out.txt). BuildKit
-// (version=2) needs /session and /grpc, which are not on the list; a build on the host network is refused here
-// because no test shows what dockerd does with it under remapping.
+// checkBuild refuses dockerd's built-in builder when default-runtime is vesper (COR-04: Moby's legacy builder commits
+// dockerd's RW layer, which never sees microVM root drive writes) and directs users to the BuildKit builder microVM.
+// When default-runtime is vesper-runc, the legacy builder stays allowed (BuildKit v2 needs /session and /grpc, which
+// are not on the allow-list; host-network builds are refused).
 func checkBuild(u *url.URL, _ []byte) Decision {
+	rt, err := DefaultRuntime()
+	if err != nil {
+		return deny("docker build refused: the daemon's default runtime could not be read: %v", err)
+	}
+	if rt == VesperRuntime {
+		return deny("dockerd's built-in builder is refused when default-runtime is vesper (legacy RUN commits do not see microVM writes); use the BuildKit builder microVM (make docker-builder-up or vesper start --builder, BUILDX_BUILDER=vesper)")
+	}
 	q := u.Query()
 	for _, v := range q["version"] {
 		if v != "" && v != "1" {
-			return deny("BuildKit builds are refused; use the legacy builder (DOCKER_BUILDKIT=0)")
+			return deny("BuildKit builds are refused on dockerd; use the BuildKit builder microVM (make docker-builder-up, BUILDX_BUILDER=vesper) or the legacy builder (DOCKER_BUILDKIT=0)")
 		}
 	}
 	for _, v := range q["networkmode"] {

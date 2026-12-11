@@ -38,7 +38,22 @@ if [ $# -eq 0 ]; then
   SIZE_ARGS=()
   [ -n "${VESPER_SYSTEMVM_CPUS:-}" ] && SIZE_ARGS+=(--cpus "${VESPER_SYSTEMVM_CPUS}")
   [ -n "${VESPER_SYSTEMVM_MEMORY_MIB:-}" ] && SIZE_ARGS+=(--memory-mib "${VESPER_SYSTEMVM_MEMORY_MIB}")
-  exec cargo run --bin systemvmctl -- launch-config --from-lock --dir "${IMAGE_DIR}" --console-log "${CONSOLE_LOG}" --out "${OUT}" "${SHARE_ARGS[@]}" "${DATA_ARGS[@]}" ${SIZE_ARGS[@]+"${SIZE_ARGS[@]}"}
+  cargo run --bin systemvmctl -- launch-config --from-lock --dir "${IMAGE_DIR}" --console-log "${CONSOLE_LOG}" --out "${OUT}" "${SHARE_ARGS[@]}" "${DATA_ARGS[@]}" ${SIZE_ARGS[@]+"${SIZE_ARGS[@]}"}
+  # VESPER_DEFAULT_RUNTIME (COR-10): persist an explicit vesper|vesper-runc default-runtime override in kernel_cmdline
+  # so `vesper start --default-runtime vesper-runc` survives restarts without manual JSON edits.
+  if [ -n "${VESPER_DEFAULT_RUNTIME:-}" ]; then
+    case "${VESPER_DEFAULT_RUNTIME}" in
+      vesper|vesper-runc) ;;
+      *) echo "generate-launch-config: VESPER_DEFAULT_RUNTIME must be vesper or vesper-runc, got '${VESPER_DEFAULT_RUNTIME}'" >&2; exit 2 ;;
+    esac
+    python3 -I -c 'import json, sys
+p, rt = sys.argv[1], sys.argv[2]
+c = json.load(open(p))
+words = [w for w in c.get("kernel_cmdline", "").split() if not w.startswith("vesper.default-runtime=")]
+c["kernel_cmdline"] = " ".join(words + [f"vesper.default-runtime={rt}"])
+json.dump(c, open(p, "w"), indent=2)' "${OUT}" "${VESPER_DEFAULT_RUNTIME}"
+  fi
+  exit 0
 fi
 
 KERNEL_PATH="$1"

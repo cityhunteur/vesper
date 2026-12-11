@@ -50,6 +50,9 @@ enum Commands {
         /// Docker CLI context name to configure and use.
         #[arg(long, default_value = DEFAULT_CONTEXT)]
         context_name: String,
+        /// Override dockerd's default-runtime (`vesper` or `vesper-runc`); persists across starts (COR-10).
+        #[arg(long, value_parser = ["vesper", "vesper-runc"])]
+        default_runtime: Option<String>,
     },
     /// Stop the Docker ingress proxy and shut down the System VM (data disk is preserved).
     Stop {
@@ -96,6 +99,7 @@ struct StatusReport {
     docker_socket: String,
     docker_socket_present: bool,
     docker_context: Option<String>,
+    default_runtime: Option<String>,
     published_ports: usize,
     guest_health: Option<serde_json::Value>,
     warm_pool: Option<String>,
@@ -130,6 +134,7 @@ fn main() {
             builder,
             no_context,
             context_name,
+            default_runtime,
         } => cmd_start(
             &root,
             cpus,
@@ -138,6 +143,7 @@ fn main() {
             builder,
             no_context,
             &context_name,
+            default_runtime.as_deref(),
         ),
         Commands::Stop {
             restore_context,
@@ -270,6 +276,7 @@ fn current_docker_context() -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cmd_start(
     root: &Path,
     cpus: Option<u32>,
@@ -278,6 +285,7 @@ fn cmd_start(
     builder: bool,
     no_context: bool,
     context_name: &str,
+    default_runtime: Option<&str>,
 ) -> i32 {
     let mut envs: Vec<(&str, String)> = Vec::new();
     if let Some(c) = cpus {
@@ -288,6 +296,13 @@ fn cmd_start(
     }
     if !shares.is_empty() {
         envs.push(("VESPER_SHARES", shares.join(",")));
+    }
+    if let Some(rt) = default_runtime {
+        envs.push(("VESPER_DEFAULT_RUNTIME", rt.to_string()));
+    } else if let Ok(rt) = env::var("VESPER_DEFAULT_RUNTIME")
+        && !rt.is_empty()
+    {
+        envs.push(("VESPER_DEFAULT_RUNTIME", rt));
     }
     let resolved_launcher = find_vmlauncher(root);
     if resolved_launcher.is_file() {
@@ -458,12 +473,30 @@ fn query_builder_status(root: &Path, socket: &Path) -> Option<String> {
     (!line.is_empty()).then_some(line)
 }
 
+fn query_docker_default_runtime(socket: &Path) -> Option<String> {
+    if !socket.exists() {
+        return None;
+    }
+    let out = Command::new("docker")
+        .args(["info", "--format", "{{.DefaultRuntime}}"])
+        .env("DOCKER_HOST", format!("unix://{}", socket.display()))
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
 fn gather_status(root: &Path) -> StatusReport {
     let vm_pid = read_pid(&root.join("run/systemvm/vmlauncher.pid")).filter(|&p| pid_alive(p));
     let proxy_pid = read_pid(&root.join("run/vesper/vesper-proxy.pid")).filter(|&p| pid_alive(p));
     let socket = docker_socket_path(root);
     let socket_present = socket.exists();
     let (guest_health, warm_pool) = query_guest(root);
+    let default_runtime = query_docker_default_runtime(&socket);
     let builder = query_builder_status(root, &socket);
     StatusReport {
         root: root.display().to_string(),
@@ -474,6 +507,7 @@ fn gather_status(root: &Path) -> StatusReport {
         docker_socket: socket.display().to_string(),
         docker_socket_present: socket_present,
         docker_context: current_docker_context(),
+        default_runtime,
         published_ports: count_published_ports(root),
         guest_health,
         warm_pool,
@@ -517,6 +551,9 @@ fn cmd_status(root: &Path, json: bool) -> i32 {
             "context:   {}",
             st.docker_context.as_deref().unwrap_or("unknown")
         );
+        if let Some(ref rt) = st.default_runtime {
+            println!("runtime:   {rt} (default)");
+        }
         println!("ports:     {} published", st.published_ports);
         if let Some(ref wp) = st.warm_pool {
             println!("warm-pool: {wp}");
@@ -794,11 +831,12 @@ fn cmd_doctor(root: &Path, json: bool) -> i32 {
         required: false,
         detail: if st.systemvm_running {
             format!(
-                "systemvm pid={}, docker_socket={}, guest_ok={guest_ok}, warm_pool={}",
+                "systemvm pid={}, docker_socket={}, guest_ok={guest_ok}, default_runtime={}, warm_pool={}",
                 st.systemvm_pid
                     .map(|p| p.to_string())
                     .unwrap_or_else(|| "-".to_string()),
                 st.docker_socket_present,
+                st.default_runtime.as_deref().unwrap_or("unknown"),
                 st.warm_pool.as_deref().unwrap_or("unknown")
             )
         } else {

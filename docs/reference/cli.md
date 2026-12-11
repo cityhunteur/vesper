@@ -18,7 +18,7 @@ Global flags: `--root PATH` (repository or installation root, default `$VESPER_R
 
 | Subcommand | Flags | Behaviour |
 |---|---|---|
-| `start` | `--cpus N`, `--memory-mib N`, `--share PATH[:ro][:nowatch]` (repeatable), `--builder`, `--no-context`, `--context-name NAME` (default `vesper`) | Generates launch config, boots the System VM, starts `vesper-proxy`, configures and selects the Docker context, and optionally starts `vesper-buildkit` |
+| `start` | `--cpus N`, `--memory-mib N`, `--share PATH[:ro][:nowatch]` (repeatable), `--builder`, `--no-context`, `--context-name NAME` (default `vesper`), `--default-runtime vesper\|vesper-runc` (`VESPER_DEFAULT_RUNTIME`) | Generates launch config, boots the System VM, starts `vesper-proxy`, configures and selects the Docker context, and optionally starts `vesper-buildkit` |
 | `stop` | `--restore-context`, `--context-name NAME` | Stops `vesper-proxy` and powers off the System VM cleanly while preserving the data disk |
 | `status` | `--json` | Reports System VM and proxy PIDs, Docker socket, active Docker context, published ports, guest `HEALTH`, warm-pool status, and builder status |
 | `doctor` | `--json` | Checks macOS arm64 platform, `vesper-vmlauncher --host-capabilities`, image lock verification, minimal entitlements, Docker CLI/plugins, data disk, and live guest health |
