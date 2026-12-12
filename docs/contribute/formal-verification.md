@@ -61,7 +61,7 @@ mode. CI publishes the report, logs and Anneal receipts as `formal-verification`
 | verify-codec | Verus and Gobra check [UDP byte operations](../specs/formal/ports-and-proxy.md#42-udp-framing-grammar-7-byte-header) for every valid length, including independent negative controls. | Requires standard collection contracts, an exact-read model and correspondence of the two verifiers’ specifications. |
 | verify-wire | One Rust-to-Go example per legal length plus CLOSE, EOF, Rust reader tests and a real Go relay round trip. | Test vectors sample payload contents. |
 | verify-models | Z3 checks satisfiable premises and unsatisfiable negations for sizing, ledger steps, proxy slots, relay queue and flow transitions, stream arithmetic, handler reserve and lease offsets, DNS reply rules and conditional OOM score ordering. Also sorts the documented wait graph. | Exact reads, successful setup, complete lock paths, accurate counts and distinct leases are assumptions. The formulas model the code by hand. |
-| verify-sizing | Gobra checks guestMemMiB for all limits, 1–32 vCPUs and nonnegative System VM memory, including overflow, evenness and monotonicity within each mode. Go tests exercise SizeOf at both ends of every positive MiB interval through 1 TiB. | CPU parsing, caller preconditions, shell correspondence and cgroups remain open. |
+| verify-sizing | Gobra checks quota rounding, CPU ranges, memory sizing, overflow and monotonicity. The caller checker covers the OCI adapter and seven mutations. | [T-MEM-4 assumptions](../specs/formal/memadmit.md#31-oci-bundle-sizing-shiminternalbundlesizego) include stable inputs, 64-bit Go and standard library contracts. Shell and cgroup operations are separate. |
 | verify-policy | The [Go checker](../../verification/upgrade.go) verifies T-DRO-2 under [the handler assumptions](../specs/formal/docker-ro.md#4-http-request-evaluation-state-machine). Gobra checks the Go read-only admission decision and refusal order. Exact comparison of both ordered route tables and callbacks, symbolic decisions and a source-order check for worker setup. | Path matches and callback answers are independent inputs. URI parsing and callback correctness remain open. |
 | verify-contracts | Rust API contracts, Go bind, volume, upgrade and stream tests. Compiles the UNFS patch's parser and identity stores with a small C driver. | Test examples only. Excludes RPC dispatch, real path resolution, host replacement races and OS credential enforcement. |
 | verify-linux | Non-root Linux ledger cap regression, warm control, stale-volume, ext4 metadata and live Unix peer credential tests. | Excludes real guest mounts, process reuse and verification of every caller. |
@@ -96,11 +96,11 @@ python3 -B verification/complete.py /path/to/extracted-artifact
 The audit rebuilds the inventory, checks the revision, checks all log digests
 and required markers, validates Anneal receipts and compares Verus and Gobra
 inputs with the checkout. Use a trusted CI artifact. Digests alone cannot
-authenticate its origin. The audit reruns the Go handler checker and its mutations. It does not replay the solvers.
+authenticate its origin. The audit reruns the Go caller and dispatch checkers and their mutations. It does not replay the solvers.
 
 The report separates `checked_components` from `checked_targets`. The latter
 requires an exact proof adapter. T-DRO-2 records its source and checker
-digests and TCB-4 after both policy and contract checks succeed. T-SHM-1 additionally requires Linux control tests and replay of the Go dispatch checker under TCB-7. A native run still has 29 outstanding targets and ten open system goals. The inventory
+digests and TCB-4 after both policy and contract checks succeed. T-SHM-1 additionally requires Linux control tests and replay of the Go dispatch checker under TCB-7. T-MEM-4 requires both the sizing proof and the arithmetic models. A native run still has 28 outstanding targets and ten open system goals. The inventory
 alone gives no proof credit.
 
 The `outstanding` section

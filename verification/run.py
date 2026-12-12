@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tomllib
 
+from callers import replay
 from standby import check_dispatch
 
 OUT = Path("target/verification")
@@ -90,6 +91,8 @@ def validate_log(check, output):
             "proved (model) T-MEM-5 sufficient base-score margins",
             "proved (model) T-MEM-5 former guest reversal corrected",
             "proved (model) T-MEM-5 global service counterexample",
+            "proved (model) T-MEM-4 range, evenness and signed 64-bit arithmetic",
+            "proved (model) T-MEM-4 monotonicity in both inputs",
         ),
         "standby": (
             "proved (model) T-SHM-1 arm before listen",
@@ -145,6 +148,7 @@ def validate_log(check, output):
             "Go sizing verified",
             "Go sizing mutant rejected",
             "--- PASS: TestReservedSizingIntervals",
+            "--- PASS: TestSizingInputBounds",
         ),
         "wire": (
             "--- PASS: TestRustWire",
@@ -201,6 +205,8 @@ def log_record(check, log, registry):
     record = dict(log=log.name, sha256=hashlib.sha256(log.read_bytes()).hexdigest())
     if check == "policy":
         record["protocol"] = check_protocol(output)
+    if check == "sizing":
+        record["caller"] = replay("T-MEM-4", output)
     if check == "standby":
         record["dispatch"] = check_dispatch(output)
     return record
@@ -241,6 +247,8 @@ def build_report(mode, registry, entries, results):
     }
     certified = {scope for check, scope in components.items() if check in results}
     targets = {}
+    if "sizing" in results and "models" in results:
+        targets["T-MEM-4"] = results["sizing"]["caller"]
     if "policy" in results and "contracts" in results:
         targets["T-DRO-2"] = results["policy"]["protocol"]
     if "standby" in results and "linux" in results:

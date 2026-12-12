@@ -46,8 +46,9 @@ verify-linux:
 	cd shim && go test -count=1 -v ./internal/warmpool ./internal/backend ./cmd/vesper-console -run '^Test(WarmClaimBeforeDispatch|UnconfiguredWarmControl|VerifyPeerIdentity|Ext4Label|CheckVolumesRefusesABadConfig|CheckPreservedVolumeRefusesStaleReseed)$$'
 
 verify-sizing:
+	python3 -B verification/callers.py T-MEM-4
 	python3 -B verification/gobra.py sizing
-	cd shim && go test -v -tags formal -count=1 ./internal/bundle -run '^TestReservedSizingIntervals$$'
+	cd shim && go test -v -tags formal -count=1 ./internal/bundle -run '^Test(ReservedSizingIntervals|SizingInputBounds)$$'
 
 .PHONY: verify-standby
 verify-standby:

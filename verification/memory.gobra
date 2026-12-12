@@ -52,3 +52,43 @@ func monotone(l, h int64, v, w, sys, more int) {
     d := guestMemMiB(0, w, more)
     assert c <= d
 }
+
+// Check the call contracts independently of the inline annotations. In
+// particular, a stronger precondition or a weaker postcondition must fail.
+// quota == 0 represents an absent or nonpositive quota. count == 0 means
+// no CPU set. A nonempty set overrides the quota-derived CPU count.
+requires 0 <= systemCPUs && systemCPUs <= 9223372036854775807
+requires 0 <= sys && sys <= 9223372036854775807
+requires (quota == 0 && period == 0) || (1000 <= quota && quota <= 9223372036854775807 && 1000 <= period && period <= 1000000)
+requires 0 <= count && count <= 32
+requires 1 <= limit && limit <= 1099511627776
+decreases
+func reservedCall(limit int64, systemCPUs, sys, count int, quota, period uint64) {
+    s := Size{MemMiB: guestMemMiB(0, DefaultVCPUs, sys), VCPUs: DefaultVCPUs}
+    if quota > 0 {
+        s.VCPUs, s.CPUQuota, s.CPUPeriod = quotaSize(quota, period, systemCPUs), quota, period
+    }
+    if count != 0 {
+        s.VCPUs = count
+    }
+    v := s.VCPUs
+    assert 1 <= v && v <= 32
+    result := finishSizing(s, limit, sys)
+    assert result.VCPUs == v && result.Reserved
+    assert result.MemMiB >= 256 + 8*(v-1) && result.MemMiB%2 == 0
+    assert integer(result.MemMiB) == targetMiB(integer(limit), integer(v))
+}
+
+// The range over strings.Split(list, ",") has at least one iteration.
+// Empty or invalid fields exit with an error before insertRange. Either a
+// singleton or an ordered pair of nonnegative Atoi results reaches this step.
+requires acc(seen) && seen != nil && 0 <= len(seen) && len(seen) <= 32
+requires 0 <= a && a <= b && b <= 9223372036854775807
+ensures acc(seen)
+decreases
+func partStep(seen map[int]bool, a, b int) {
+    ok := insertRange(seen, a, b)
+    if ok {
+        assert 1 <= len(seen) && len(seen) <= 32
+    }
+}

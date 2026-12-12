@@ -23,6 +23,7 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 11:28Z) Reserve the configuration claim before opening the listener and check dispatch, retries and rejected headers.
 - [x] (2026-12-12 11:33Z) Correct the shared-cap score reversal, prove conditional guest ordering and exercise cgroup selection on the pinned kernel.
 - [x] (2026-12-12 11:40Z) Reproduce consecutive Firecracker kills on cap reduction and reject proposals below observed usage.
+- [x] (2026-12-12 17:26Z) Extend T-MEM-4 through CPU range insertion, quota rounding and the SizeOf call path. Check the parser rules against seven mutations and run the sizing intervals on arm64 Linux.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries

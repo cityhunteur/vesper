@@ -41,3 +41,33 @@ func TestReservedSizingIntervals(t *testing.T) {
 		t.Fatal("accepted more than 1 TiB")
 	}
 }
+
+// Exercise the external parser contracts where machine boundaries coincide.
+func TestSizingInputBounds(t *testing.T) {
+	const highest = 1<<63 - 1
+	const last = "9223372036854775807"
+	for _, tc := range []struct {
+		cpus  string
+		count int
+	}{
+		{"", 32},
+		{last, 1},
+		{"9223372036854775806-" + last + "," + last, 2},
+		{"0-30,0-29," + last, 32},
+		{"0-31," + last, 0},
+		{"0-" + last, 0},
+		{last + "-1", 0},
+		{"9223372036854775808", 0},
+	} {
+		got, err := SizeOf(resources(1<<40, highest, 1000, tc.cpus, 0), highest, highest)
+		if tc.count == 0 {
+			if err == nil {
+				t.Fatalf("accepted %q", tc.cpus)
+			}
+			continue
+		}
+		if err != nil || !got.Reserved || got.VCPUs != tc.count || got.CPUQuota != uint64(tc.count*1000) || got.MemMiB != 1081616+8*(tc.count-1) {
+			t.Fatalf("%q: %+v, %v", tc.cpus, got, err)
+		}
+	}
+}

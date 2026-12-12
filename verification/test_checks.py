@@ -7,6 +7,7 @@ import unittest
 
 from z3 import BoolVal
 
+from callers import replay
 from complete import require_complete, validate_report
 from models import prove
 from oom import BIN, launchers
@@ -44,6 +45,13 @@ proved (model) T-MEM-5 former guest reversal corrected
 """
         with self.assertRaisesRegex(ValueError, "T-MEM-5 global service counterexample"):
             validate_log("models", partial)
+
+    def test_sizing_needs_caller_proof(self):
+        with self.assertRaisesRegex(ValueError, "T-MEM-4"):
+            replay("T-MEM-4", "Go sizing verified")
+        gaps = proof_gaps(self.registry, {"T-MEM-4/guest-memory"})
+        self.assertIn("T-MEM-4", gaps["targets"])
+        self.assertIn("T-MEM-4", gaps["system"]["SYS-06"])
 
     def test_duplicate(self):
         with self.assertRaisesRegex(ValueError, "duplicate"):

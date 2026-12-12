@@ -1,5 +1,28 @@
 package bundle
 
+// Size is the machine a task's microVM is launched with (TD-048, D-051). The OCI resources decide it: a memory
+// limit makes the guest large enough for the workload to reach that limit, and a CPU quota or a CPU set gives the
+// guest that many vCPUs. The workload's cgroup inside the guest carries the limits too (GuestResources), so the
+// workload meets them where a container would. That cgroup is not a bound against the workload, which is root in
+// its guest and can lift it: the bounds are the guest's memory and vCPUs and the limits vesper-microvm sets on
+// the microVM's own cgroup in the System VM, the memory ceiling and, from CPUQuota, a CPU limit.
+type Size struct {
+	MemMiB int
+	VCPUs  int
+	// CPUQuota is what the microVM's own cgroup is held to, in microseconds for each CPUPeriod: the task's CFS quota,
+	// at most its vCPUs' worth, which is all the microVM can use. Both are zero when the task has no quota.
+	CPUQuota  uint64
+	CPUPeriod uint64
+	// Reserved is set when the task asked for memory (a memory limit in its spec): admission then books the guest's
+	// full ceiling. Without it, a guest books an idle allowance and runs under the shared cap (D-107).
+	Reserved bool
+}
+
+const (
+	// The kernel accepts a CFS period from 1 ms to 1 s and a quota of at least 1 ms.
+	minCPUPeriod, maxCPUPeriod, minCPUQuota = 1000, 1000000, 1000
+)
+
 const (
 	// DefaultMemMiB and DefaultVCPUs are vesper-microvm's machine without --mem-mib and --vcpus, and the least
 	// machine of a task.
@@ -68,4 +91,63 @@ func guestMemMiB(l int64, v, sys int) (m int) {
 		m = least
 	}
 	return m + m%2
+}
+
+// quotaSize rounds a validated CFS quota up before applying the CPU cap.
+// @ requires 0 <= systemCPUs && systemCPUs <= 9223372036854775807
+// @ requires 1000 <= q && q <= 9223372036854775807 && 1000 <= p && p <= 1000000
+// @ ensures 1 <= v && v <= 32
+// @ decreases
+func quotaSize(q, p uint64, systemCPUs int) (v int) {
+	n := q / p
+	if q%p != 0 {
+		n++
+	}
+	most := uint64(MaxVCPUs)
+	if systemCPUs > 0 && uint64(systemCPUs) < most {
+		most = uint64(systemCPUs)
+	}
+	if n > most {
+		n = most
+	}
+	return int(n)
+}
+
+// insertRange stops at the endpoint before incrementing even at MaxInt.
+// Each successful part leaves a nonempty set within the Firecracker limit.
+// @ requires 0 <= a && a <= b && b <= 9223372036854775807
+// @ requires acc(seen) && seen != nil && len(seen) <= 32
+// @ ensures acc(seen) && (ok ==> 1 <= len(seen) && len(seen) <= 32)
+// @ decreases
+func insertRange(seen map[int]bool, a, b int) (ok bool) {
+	// @ invariant acc(seen) && len(seen) <= 32
+	// @ invariant a <= c && c <= b && b <= 9223372036854775807
+	// @ decreases b - c
+	for c := a; c <= b; {
+		if seen[c] = true; len(seen) > MaxVCPUs {
+			return false
+		}
+		if c == b {
+			return true
+		}
+		c++
+	}
+	return true
+}
+
+// finishSizing applies the quota cap after a possible cpuset override.
+// @ requires 0 <= systemMemMiB && 1 <= s.VCPUs && s.VCPUs <= 32
+// @ requires s.CPUPeriod <= 1000000
+// @ ensures result.VCPUs == s.VCPUs && result.Reserved == (limit > 0)
+// @ ensures (result.MemMiB == 0) == (limit > 1099511627776)
+// @ ensures limit <= 1099511627776 ==> result.MemMiB%2 == 0 && result.MemMiB >= 256 + (s.VCPUs-1)*8
+// @ ensures 0 < limit && limit <= 1099511627776 ==> integer(result.MemMiB) == targetMiB(integer(limit), integer(s.VCPUs))
+// @ decreases
+func finishSizing(s Size, limit int64, systemMemMiB int) (result Size) {
+	if most := uint64(s.VCPUs) * s.CPUPeriod; s.CPUQuota > most {
+		s.CPUQuota = most
+	}
+	s.MemMiB = guestMemMiB(limit, s.VCPUs, systemMemMiB)
+	s.Reserved = limit > 0
+	return s
 }

@@ -10,29 +10,6 @@ import (
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 )
 
-// Size is the machine a task's microVM is launched with (TD-048, D-051). The OCI resources decide it: a memory
-// limit makes the guest large enough for the workload to reach that limit, and a CPU quota or a CPU set gives the
-// guest that many vCPUs. The workload's cgroup inside the guest carries the limits too (GuestResources), so the
-// workload meets them where a container would. That cgroup is not a bound against the workload, which is root in
-// its guest and can lift it: the bounds are the guest's memory and vCPUs and the limits vesper-microvm sets on
-// the microVM's own cgroup in the System VM, the memory ceiling and, from CPUQuota, a CPU limit.
-type Size struct {
-	MemMiB int
-	VCPUs  int
-	// CPUQuota is what the microVM's own cgroup is held to, in microseconds for each CPUPeriod: the task's CFS quota,
-	// at most its vCPUs' worth, which is all the microVM can use. Both are zero when the task has no quota.
-	CPUQuota  uint64
-	CPUPeriod uint64
-	// Reserved is set when the task asked for memory (a memory limit in its spec): admission then books the guest's
-	// full ceiling. Without it, a guest books an idle allowance and runs under the shared cap (D-107).
-	Reserved bool
-}
-
-const (
-	// The kernel accepts a CFS period from 1 ms to 1 s and a quota of at least 1 ms.
-	minCPUPeriod, maxCPUPeriod, minCPUQuota = 1000, 1000000, 1000
-)
-
 // SizeOf reads the machine from a spec. systemCPUs is how many CPUs the System VM has and systemMemMiB how much
 // memory (each zero when unknown).
 //
@@ -51,15 +28,11 @@ func SizeOf(spec *specs.Spec, systemCPUs, systemMemMiB int) (Size, error) {
 	if err := s.readCPUs(r, systemCPUs); err != nil {
 		return Size{}, err
 	}
-	if most := uint64(s.VCPUs) * s.CPUPeriod; s.CPUQuota > most { // also keeps the number short for the launcher
-		s.CPUQuota = most
-	}
 	limit := memoryLimit(r)
-	s.MemMiB = guestMemMiB(limit, s.VCPUs, systemMemMiB)
+	s = finishSizing(s, limit, systemMemMiB)
 	if s.MemMiB == 0 {
 		return Size{}, fmt.Errorf("memory limit %d bytes is too large (at most %d MiB)", limit, maxLimitMiB)
 	}
-	s.Reserved = limit > 0
 	return s, nil
 }
 
@@ -73,18 +46,7 @@ func (s *Size) readCPUs(r *specs.LinuxResources, systemCPUs int) error {
 		if p < minCPUPeriod || p > maxCPUPeriod || q < minCPUQuota {
 			return fmt.Errorf("a CPU quota of %d in each %d µs is outside what the kernel takes (a period of %d to %d µs, a quota of at least %d)", q, p, minCPUPeriod, maxCPUPeriod, minCPUQuota)
 		}
-		n := q / p
-		if q%p != 0 {
-			n++
-		}
-		most := uint64(MaxVCPUs)
-		if systemCPUs > 0 && uint64(systemCPUs) < most {
-			most = uint64(systemCPUs)
-		}
-		if n > most {
-			n = most
-		}
-		s.VCPUs, s.CPUQuota, s.CPUPeriod = int(n), q, p
+		s.VCPUs, s.CPUQuota, s.CPUPeriod = quotaSize(q, p, systemCPUs), q, p
 	}
 	if r.CPU.Cpus != "" { // the set decides how many CPUs the workload sees, the quota how much of them it gets
 		n, err := countCPUs(r.CPU.Cpus)
@@ -149,14 +111,8 @@ func countCPUs(list string) (int, error) {
 				return bad()
 			}
 		}
-		// Refused as soon as the count passes the limit, so no list, however long, makes this loop or the map large.
-		for c := a; c <= b; c++ {
-			if seen[c] = true; len(seen) > MaxVCPUs {
-				return 0, fmt.Errorf("CPU set %q names more than %d CPUs; a microVM has at most %d", list, MaxVCPUs, MaxVCPUs)
-			}
-			if c == b { // b may be the largest int
-				break
-			}
+		if !insertRange(seen, a, b) {
+			return 0, fmt.Errorf("CPU set %q names more than %d CPUs; a microVM has at most %d", list, MaxVCPUs, MaxVCPUs)
 		}
 	}
 	return len(seen), nil

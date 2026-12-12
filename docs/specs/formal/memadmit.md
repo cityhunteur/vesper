@@ -92,7 +92,24 @@ For 1–32 vCPUs and nonnegative System VM memory it covers all signed 64-bit
 limits, including rejection above 1 TiB. The two-call proof compares both
 vCPU counts and limits for reserved guests, and vCPU counts and System VM
 memory for unreserved guests. It makes no monotonicity claim across the
-reservation boundary. The caller, CPU parsing, shell and cgroups remain open.
+reservation boundary.
+
+The [caller checker](../../../verification/control/sizing.go) matches the complete
+control flow of `SizeOf` and its OCI adapters to the call rules in `memory.gobra`.
+For a positive limit the three resource pointers must be present. The CPU quota
+branch either rejects the period or invokes `quotaSize` within its bounds. A
+nonempty CPU list overrides the CPU count. The parser starts with an empty map.
+Every successful part supplies ordered nonnegative endpoints to `insertRange`.
+Its loop decreases the remaining distance and stops before incrementing MaxInt.
+The map has 1–32 keys after each successful part, including the last. Therefore
+`finishSizing` receives a valid CPU count and bounded period. Its positive-limit
+result is the same mathematical function used by the monotonicity proof.
+
+T-MEM-4 concerns the resulting vCPU count for accepted CPU configurations.
+It relies on TCB-4, a stable decoded OCI spec, a 64-bit Go runtime with sufficient
+resources, the normal contracts of `strings`, `strconv.Atoi` and Go maps, and
+the checked syntax rules. Shell arithmetic and cgroup operations are separate
+obligations.
 
 ### 3.2 Cgroup limits and admission bookings
 

@@ -1,0 +1,90 @@
+// Check the restricted Go call paths that connect external library results to
+// the proof contracts. Each rule covers a whole declaration, including all
+// its exits. New branches and calls require a new rule. Run from shim/.
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"go/ast"
+	"go/format"
+	"go/parser"
+	"go/token"
+	"os"
+	"strings"
+)
+
+func canonical(d ast.Decl) string {
+	var b bytes.Buffer
+	if err := format.Node(&b, token.NewFileSet(), d); err != nil {
+		panic(err)
+	}
+	return b.String()
+}
+
+// The declarations are parsed as Go. Keep error paths exact too, since
+// even a diagnostic argument could hide a call or a mutation.
+func requires(source, rules string) bool {
+	file, err := parser.ParseFile(token.NewFileSet(), "source", source, 0)
+	if err != nil {
+		return false
+	}
+	rule, err := parser.ParseFile(token.NewFileSet(), "rule", rules, 0)
+	if err != nil {
+		panic(err)
+	}
+	if file.Name.Name != rule.Name.Name {
+		return false
+	}
+	counts := map[string]int{}
+	for _, decl := range file.Decls {
+		counts[canonical(decl)]++
+	}
+	for _, decl := range rule.Decls {
+		if counts[canonical(decl)] != 1 {
+			return false
+		}
+	}
+	return true
+}
+
+type mutation struct{ file, from, to string }
+
+func check(paths []string, rules []string, mutations []mutation) {
+	src := map[string]string{}
+	for i, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			panic(err)
+		}
+		src[path] = string(raw)
+		if !requires(src[path], rules[i]) {
+			panic("unverified control flow in " + path)
+		}
+	}
+	for _, m := range mutations {
+		text := src[m.file]
+		if strings.Count(text, m.from) != 1 {
+			panic("stale mutation: " + m.from)
+		}
+		changed := strings.Replace(text, m.from, m.to, 1)
+		if _, err := parser.ParseFile(token.NewFileSet(), "mutant", changed, 0); err != nil {
+			panic(err)
+		}
+		for i, path := range paths {
+			if path == m.file && requires(changed, rules[i]) {
+				panic("accepted mutation: " + m.from)
+			}
+		}
+	}
+	fmt.Printf("%s call paths checked, %d mutations rejected\n", os.Args[1], len(mutations))
+}
+
+func main() {
+	switch os.Args[1] {
+	case "T-MEM-4":
+		sizing()
+	default:
+		panic("unknown proof")
+	}
+}
