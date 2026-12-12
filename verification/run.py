@@ -156,6 +156,26 @@ def validate_log(check, output):
             raise ValueError(f"{check}: missing expected output {marker!r}")
 
 
+def check_protocol(output):
+    # Re-run the syntactic proof on this checkout, including during audit.
+    # A log line or a registry declaration alone cannot confer proof credit.
+    source = Path("shim/internal/dockerro/dockerro.go")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    expected = f"T-DRO-2 handler {digest}, rejected five protocol mutations"
+    replay = subprocess.check_output(
+        ["go", "run", "../verification/upgrade.go"], cwd="shim", text=True
+    )
+    if replay.strip() != expected or output.splitlines().count(expected) != 1:
+        raise ValueError("missing or stale T-DRO-2 protocol proof")
+    return {
+        "source_sha256": digest,
+        "assumptions": ["TCB-4"],
+        "checker_sha256": hashlib.sha256(
+            Path("verification/upgrade.go").read_bytes()
+        ).hexdigest(),
+    }
+
+
 def log_record(check, log, registry):
     output = log.read_text()
     validate_log(check, output)
@@ -163,7 +183,10 @@ def log_record(check, log, registry):
         for key in registry["checks"][check]:
             if key not in output:
                 raise ValueError(f"missing {key} in {log}")
-    return dict(log=log.name, sha256=hashlib.sha256(log.read_bytes()).hexdigest())
+    record = dict(log=log.name, sha256=hashlib.sha256(log.read_bytes()).hexdigest())
+    if check == "policy":
+        record["protocol"] = check_protocol(output)
+    return record
 
 
 def proof_gaps(registry, certified):
@@ -199,9 +222,13 @@ def build_report(mode, registry, entries, results):
         "kani": "T-PRT-1/parsed-addresses",
     }
     certified = {scope for check, scope in components.items() if check in results}
-    gaps = proof_gaps(registry, certified)
+    targets = {}
+    if "policy" in results and "contracts" in results:
+        targets["T-DRO-2"] = results["policy"]["protocol"]
+    gaps = proof_gaps(registry, certified | targets.keys())
     return dict(
         checked_components=sorted(certified),
+        checked_targets=targets,
         outstanding=gaps,
         mode=mode,
         revision=subprocess.check_output(
@@ -237,7 +264,7 @@ def main():
     entries = inventory(registry, sorted(Path("docs/specs/formal").glob("*.md")))
     print(
         f"{len(registry['targets'])} targets, {len(registry['bounds'])} known bounds, "
-        f"{sum(bool(e['checks']) for e in entries.values())} targets with partial checks"
+        f"{sum(bool(e['checks']) for e in entries.values())} targets with mapped checks"
     )
     results = {}
     for check in CHECKS:

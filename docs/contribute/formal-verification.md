@@ -10,7 +10,7 @@ audience: contributors
 
 Run from the repository root. [The formal specifications](../specs/formal/index.md)
 define 31 targets and 16 known bounds or exclusions. [The registry](../../verification/obligations.toml)
-maps each to its principal source file and lists the **partial** checks for each target.
+maps each to its principal source file and lists the evidence for each target.
 The gate rejects an empty mapping. No target automatically becomes
 a theorem when the job passes.
 
@@ -62,7 +62,7 @@ mode. CI publishes the report, logs and Anneal receipts as `formal-verification`
 | verify-wire | One Rust-to-Go example per legal length plus CLOSE, EOF, Rust reader tests and a real Go relay round trip. | Test vectors sample payload contents. |
 | verify-models | Z3 checks satisfiable premises and unsatisfiable negations for sizing, ledger steps, proxy slots, relay queue and flow transitions, stream arithmetic, handler reserve and lease offsets, DNS reply rules and conditional OOM score ordering. Also sorts the documented wait graph. | Exact reads, successful setup, complete lock paths, accurate counts and distinct leases are assumptions. The formulas model the code by hand. |
 | verify-sizing | Gobra checks guestMemMiB for all limits, 1–32 vCPUs and nonnegative System VM memory, including overflow, evenness and monotonicity within each mode. Go tests exercise SizeOf at both ends of every positive MiB interval through 1 TiB. | CPU parsing, caller preconditions, shell correspondence and cgroups remain open. |
-| verify-policy | Gobra checks the Go read-only admission decision and refusal order. Exact comparison of both ordered route tables and callbacks, symbolic decisions and a source-order check for worker setup. | Path matches and callback answers are independent inputs. URI parsing and callback correctness remain open. |
+| verify-policy | The [Go checker](../../verification/upgrade.go) verifies T-DRO-2 under [the handler assumptions](../specs/formal/docker-ro.md#4-http-request-evaluation-state-machine). Gobra checks the Go read-only admission decision and refusal order. Exact comparison of both ordered route tables and callbacks, symbolic decisions and a source-order check for worker setup. | Path matches and callback answers are independent inputs. URI parsing and callback correctness remain open. |
 | verify-contracts | Rust API contracts, Go bind, volume, upgrade and stream tests. Compiles the UNFS patch's parser and identity stores with a small C driver. | Test examples only. Excludes RPC dispatch, real path resolution, host replacement races and OS credential enforcement. |
 | verify-linux | Go stale-volume, ext4 metadata and live Unix peer credential tests. | Excludes real guest mounts, process reuse and verification of every caller. |
 | verify-standby | Gobra checks the guest configuration sequence and retry invariant. Z3 checks intermediate states. Go races 32 callers on real files. | Assumes private tmpfs, atomic creation and link, and faithful dispatch. Pre-claim errors can leave no lock. |
@@ -94,9 +94,15 @@ python3 -B verification/complete.py /path/to/extracted-artifact
 The audit rebuilds the inventory, checks the revision, checks all log digests
 and required markers, validates Anneal receipts and compares Verus and Gobra
 inputs with the checkout. Use a trusted CI artifact. Digests alone cannot
-authenticate its origin. The audit does not replay the solvers.
+authenticate its origin. The audit reruns the Go handler checker and its mutations. It does not replay the solvers.
 
-The report separates `checked_components` from `outstanding`. The latter
+The report separates `checked_components` from `checked_targets`. The latter
+requires an exact proof adapter. T-DRO-2 records its source and checker
+digests and TCB-4 after both policy and contract checks succeed. A successful
+run still has 30 outstanding targets and ten open system goals. The inventory
+alone gives no proof credit.
+
+The `outstanding` section
 lists the next proof needed for each target, residual bounds and missing
 dependencies including each system theorem itself. Only a checker for an
 exact theorem can discharge that ID. Add a proof adapter and a negative

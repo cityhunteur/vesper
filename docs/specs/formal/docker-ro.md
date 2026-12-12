@@ -100,8 +100,7 @@ Define `refuse(w, code, msg)` (`dockerro.go:125-130`): sets `Connection: close` 
 Gobra checks steps 1–3 of [admission](../../../shim/internal/dockerro/admission.go)
 for all method and Upgrade strings, route decisions, signed content lengths and
 nonnegative transfer counts, including refusal precedence. It assumes Go has
-parsed the fields and the route matcher has supplied its result. The matcher,
-HTTP framing and the rest of `ServeHTTP` remain separate obligations.
+parsed the fields and the route matcher has supplied its result. The matcher and HTTP framing remain separate obligations.
 The handler evaluates these steps in order.
 
 | Step | Condition | Outcome | Upstream called |
@@ -115,7 +114,31 @@ The handler evaluates these steps in order.
 | 7 | `resp.StatusCode == 101` (`Switching Protocols`) | Close `resp.Body`; `refuse(w, 403, ...)` | Yes (blocked) |
 | 8 | Otherwise | Forward filtered headers, write `resp.StatusCode`, flush, stream body in 32 KiB flushed chunks | Yes |
 
-Upstream request reconstruction (`dockerro.go:159-189`):
+The [T-DRO-2 checker](../../../verification/upgrade.go) parses both
+`ServeHTTP` and its refusal function. Its proof rule is specific to this
+handler under TCB-4. The ordinary Go server supplies the only client
+connection access through the writer and request. Standard library methods
+have their specified effects. The transport and request context supply
+no hidden client connection aliases. The checked Go code uses no unsafe
+conversion, reflection or external modification of these objects.
+
+1. Every use of the writer, request, response controller, outgoing request
+   and upstream response must match a permitted syntax tree, including in
+   closures. Neither a client body read nor a connection takeover is
+   permitted. The controller only flushes or sets a deadline.
+2. The sole upstream request has no body. Its only explicit headers are
+   Accept and User-Agent. The response body can only be read or closed.
+3. The sole dynamic status write follows the round trip and a top-level
+   branch that returns on 101. Nonlocal jumps are rejected. The refusal
+   function emits only a fixed error status and JSON. Thus no path relays
+   101, and no pair of operations can form a raw bidirectional channel.
+
+This is a specialized static proof. The Go parser, checker and library
+contracts are trusted. It does not prove the route matcher, the HTTP library
+implementation, worker credentials or SYS-02. The audit repeats the check
+on the checkout and requires five source mutations to be rejected.
+
+`ServeHTTP` reconstructs the upstream request as follows.
 
 ```text
 upstreamURL = "http://docker" + p + (if r.URL.RawQuery != "" then "?" + r.URL.RawQuery else "")
@@ -219,7 +242,7 @@ Startup sequence (`shim/cmd/vesper-docker-ro/main.go:46-120`):
 | ID | Statement | Proof engine | Preconditions / bounds |
 |---|---|---|---|
 | `T-DRO-1` | **Mutation exclusion**: no request forwarded to upstream `dockerd` uses a method outside `{GET, HEAD}`, carries a non-empty body, carries `Upgrade`, or targets a path outside `R_1 .. R_11` after canonicalisation. | Gobra / Z3 | `TCB-4` (`dockerd` HTTP framing agrees with Go `net/http`; `r.URL.EscapedPath()` equals path sent on wire), `TCB-6`. |
-| `T-DRO-2` | **No protocol upgrade**: neither client-initiated `Upgrade` nor upstream `101 Switching Protocols` ever switches a connection to a raw bidirectional stream. | Lean 4 | Steps 3 and 7 of Section 4; `TCB-4`. |
+| `T-DRO-2` | **No protocol upgrade**: neither client-initiated `Upgrade` nor upstream `101 Switching Protocols` ever switches a connection to a raw bidirectional stream. | Go syntax and control flow | Steps 3 and 7 of Section 4; `TCB-4`. |
 | `T-DRO-3` | **Bounded resource reservation**: `slots <= 64`, `streams <= 48`, `forall k != "": held[k] <= 16`, `rejecting <= 16`. Under maximum `/events` stream load alone (`streams == 48`, zero idle keep-alive finite connections), at least `64 - 48 = 16` connection slots remain available for finite requests (note: 4 collaborating non-stream clients holding `16` keep-alive connections each can still saturate all `64` slots, `dockerro.go:44`). | TLA+ | Non-empty `peerKey`; `slotConn.Close` executes `sync.Once`. |
 | `T-DRO-4` | **Non-starvation of finite slots by gone stream clients**: once a client disconnects, its `/events` stream slot is released within `Grace` (`30 s`) and its per-microVM relay slot is released within `upstreamCloseGrace` (`1 s`) after upstream EOF. | TLA+ | `TCB-3`, `TCB-4` (kernel delivers EOF on peer close). |
 | `T-DRO-5` | **Non-root worker invariant**: when started as System VM root (`Getuid() == 0`), the worker process executes with `euid = ruid = suid = 10040`, `egid = rgid = sgid = 10040`, supplementary groups `[docker_gid]` where `docker_gid != 0`, and requests `PR_SET_DUMPABLE = 0` (`dump_linux.go:9` ignores `prctl` return error). | Verus / audit | `Getuid() == 0`; `TCB-3` (POSIX credential transitions and `prctl`). |

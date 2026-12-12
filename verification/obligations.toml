@@ -79,6 +79,7 @@ T-VPD-2 = "SMT reservation under accurate inclusive handler counts"
 T-VPD-3 = "SMT address arithmetic given distinct lease indices"
 
 [checks.policy]
+T-DRO-2 = "Go syntax and control flow proof for the HTTP handler under TCB-4"
 T-DRO-5 = "Static order of credential changes and dumpability request only"
 T-AZ-1 = "32 route declarations, abstract dispatch and Go policy tests"
 T-DRO-1 = "11 route declarations, method projection and Gobra proof of the admission decision"

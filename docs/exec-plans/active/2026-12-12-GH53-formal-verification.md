@@ -19,6 +19,7 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 09:23Z) Verify the read-only Docker admission decision for parsed fields and an arbitrary route result.
 - [x] (2026-12-12 09:24Z) Separate native evidence validation from the strict completion check and record missing proofs.
 - [x] (2026-12-12 10:54Z) Verify warm guest configuration after claim, including publication and retry failures.
+- [x] (2026-12-12 10:59Z) Check T-DRO-2 on the Go handler under TCB-4 and replay its proof on audit.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries

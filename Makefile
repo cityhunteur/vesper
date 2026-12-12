@@ -55,6 +55,7 @@ verify-standby:
 	cd shim && go test -race -count=1 -v ./cmd/vesper-console -run '^TestConfigureFinality$$'
 
 verify-policy:
+	cd shim && go run ../verification/upgrade.go
 	python3 -B verification/gobra.py policy
 	python3 -B verification/policy.py
 

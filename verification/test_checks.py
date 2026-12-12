@@ -10,7 +10,7 @@ from z3 import BoolVal
 from complete import require_complete, validate_report
 from models import prove
 from policy import require_table
-from run import inventory, proof_gaps, validate_log
+from run import check_protocol, inventory, proof_gaps, validate_log
 from udp.check import accepts, digest
 
 
@@ -88,6 +88,16 @@ class GateTests(unittest.TestCase):
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 validate_report(expected | change, expected)
+
+    def test_protocol_receipt_is_bound_to_handler(self):
+        with self.assertRaisesRegex(ValueError, "stale"):
+            check_protocol("T-DRO-2 handler deadbeef, rejected five protocol mutations")
+
+    def test_protocol_does_not_prove_mutation_exclusion(self):
+        gaps = proof_gaps(self.registry, {"T-DRO-2"})
+        self.assertNotIn("T-DRO-2", gaps["targets"])
+        self.assertIn("T-DRO-1", gaps["system"]["SYS-02"])
+        self.assertIn("SYS-02", gaps["system"]["SYS-02"])
 
     def test_missing_harness(self):
         with self.assertRaises(ValueError):
