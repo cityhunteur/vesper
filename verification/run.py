@@ -1,0 +1,155 @@
+"""Join the proof catalogue to this run's evidence. Never reuse a past result."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import tomllib
+
+OUT = Path("target/verification")
+CHECKS = ("models", "sizing", "policy", "tla", "kani", "wire", "anneal")
+ROW = re.compile(r"^\| `(T-[A-Z]+-\d+)` \| \*\*(.+?)\*\*")
+PROSE = re.compile(r"^\*\*Theorem `(T-[A-Z]+-\d+)` \((.+?)\)\*\*")
+
+
+def inventory(registry, specs):
+    targets, bounds, checks = (registry[k] for k in ("targets", "bounds", "checks"))
+    if targets.keys() & bounds.keys() or set(checks) != set(CHECKS):
+        raise ValueError("overlapping classifications or missing/unknown checks")
+    for check, scope in checks.items():
+        if not scope or not scope.keys() <= targets.keys() or not all(scope.values()):
+            raise ValueError(f"invalid evidence mapping for {check}")
+    entries = {}
+    for spec in specs:
+        for number, line in enumerate(spec.read_text().splitlines(), 1):
+            match = ROW.match(line) or PROSE.match(line)
+            if not match:
+                continue
+            key, title = match.groups()
+            if key in entries:
+                raise ValueError(f"duplicate obligation {key}")
+            bound = title.startswith(("Known ", "Excluded "))
+            source = (bounds if bound else targets).get(key)
+            if not source or not Path(source).is_file():
+                raise ValueError(
+                    f"{key}: missing implementation or wrong classification"
+                )
+            entries[key] = dict(
+                title=title,
+                spec=f"{spec}:{number}",
+                source=source,
+                category="bound" if bound else "target",
+                checks={c: checks[c][key] for c in CHECKS if key in checks[c]},
+            )
+    missing = (targets.keys() | bounds.keys()) - entries.keys()
+    if missing:
+        raise ValueError(f"undocumented obligations: {sorted(missing)}")
+    needs = set()
+    for key, item in registry["system"].items():
+        if (
+            not item["goal"]
+            or not item["needs"]
+            or len(set(item["needs"])) != len(item["needs"])
+        ):
+            raise ValueError(f"invalid composition goal {key}")
+        needs.update(item["needs"])
+    if needs != entries.keys():
+        raise ValueError(f"missing or unknown dependencies: {needs ^ entries.keys()}")
+    return entries
+
+
+def validate_log(check, output):
+    markers = {
+        "kani": (
+            "Checking harness all_wire_headers",
+            "Checking harness short_payloads",
+            "2 successfully verified harnesses, 0 failures, 2 total",
+        ),
+        "sizing": ("--- PASS: TestReservedSizingIntervals",),
+        "wire": ("--- PASS: TestRustWire", "test result: ok."),
+        "anneal": ("udp.json: selected_unit_verified", "udp-mutant.json: proof_failed"),
+        "tla": (
+            "Lifecycle passed",
+            "Ownership passed",
+            "Session passed",
+            "--- PASS: TestStartDriveDiscardBoundary",
+            "--- PASS: TestDeletedExecPortsAreReused",
+            "--- PASS: TestRelaySetupFailure",
+            "Session-RequireRelease-mutant expected counterexample",
+            "Session-KeepAmbiguous-mutant expected counterexample",
+            "Lifecycle-CheckLinks-mutant expected counterexample",
+            "Ownership-EnforceCreate-mutant expected counterexample",
+        ),
+    }
+    for marker in markers.get(check, ()):
+        if marker not in output:
+            raise ValueError(f"{check}: missing expected output {marker!r}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("mode", choices=("inventory", "local", "all"))
+    mode = parser.parse_args().mode
+    OUT.mkdir(parents=True, exist_ok=True)
+    report = OUT / ("inventory.json" if mode == "inventory" else "report.json")
+    report.unlink(missing_ok=True)
+    registry = tomllib.loads(Path("verification/obligations.toml").read_text())
+    entries = inventory(registry, sorted(Path("docs/specs/formal").glob("*.md")))
+    print(
+        f"{len(registry['targets'])} targets, {len(registry['bounds'])} known bounds, "
+        f"{sum(bool(e['checks']) for e in entries.values())} targets with partial checks"
+    )
+    security = Path("docs/security/security-model.md")
+    assumptions = re.findall(
+        r"^\| \*\*((?:TCB|ADV)-\d+)\*\* \|", security.read_text(), re.M
+    )
+    if sorted(assumptions) != sorted(
+        [f"TCB-{i}" for i in range(1, 9)] + [f"ADV-{i}" for i in range(1, 6)]
+    ):
+        raise ValueError("review changed trust assumptions or adversary classes")
+    results = {}
+    for check in CHECKS:
+        if mode == "inventory" or (mode == "local" and check == "anneal"):
+            continue
+        log = OUT / f"verify-{check}.log"
+        print(f"Running verify-{check}", flush=True)
+        with log.open("w") as output:
+            run = subprocess.run(
+                ["make", f"verify-{check}"], stdout=output, stderr=subprocess.STDOUT
+            )
+        if run.returncode:
+            raise SystemExit(log.read_text())
+        output = log.read_text()
+        validate_log(check, output)
+        if check in ("models", "policy"):
+            for key in registry["checks"][check]:
+                if key not in output:
+                    raise ValueError(f"missing {key} in {log}")
+        results[check] = dict(
+            log=log.name, sha256=hashlib.sha256(log.read_bytes()).hexdigest()
+        )
+    data = dict(
+        mode=mode,
+        revision=subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True
+        ).strip(),
+        assumptions=dict(
+            source=str(security),
+            ids=assumptions,
+            sha256=hashlib.sha256(security.read_bytes()).hexdigest(),
+        ),
+        system={
+            key: dict(**goal, status="open") for key, goal in registry["system"].items()
+        },
+        dirty=bool(subprocess.check_output(["git", "status", "--porcelain"])),
+        passed=results,
+        obligations=entries,
+    )
+    report.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    print(f"Wrote {report}")
+
+
+if __name__ == "__main__":
+    main()

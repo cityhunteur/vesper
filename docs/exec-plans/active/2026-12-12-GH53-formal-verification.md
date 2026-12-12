@@ -9,15 +9,20 @@ reproducible and distinguish model assumptions from implementation evidence.
 ## Progress
 
 - [x] (2026-12-12 06:30Z) Merge PR #342 after checking its receipts and nine CI checks.
-- [ ] Map proof targets and known limitations to sources, assumptions and evidence.
+- [x] (2026-12-12 06:40Z) Map proof targets and known limitations to sources, assumptions and evidence.
 - [ ] Verify UDP wire encoding, rejection and payload preservation.
-- [ ] Check sizing, admission, policy and lifecycle properties.
+- [x] (2026-12-12 06:42Z) Check initial models for sizing, admission, policy and lifecycle properties.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries
 
 T-UNFS-1 is a prose theorem outside the tables. T-MEM-5 needs a kernel audit.
 An inventory based only on table rows or theorem numbers misses these distinctions.
+
+The old method substring match admitted combined Docker method tokens. A
+regression test failed before exact membership was enforced. The pre-session
+relay setup failure also discards unused fresh drives. The spec now records
+this branch and the task tests distinguish fresh and existing drives.
 
 ## Decision Log
 
@@ -26,6 +31,13 @@ uses data types, languages or concurrency outside its scalar Rust profile.
 Require an independent implementation check before crediting a model as code.
 
 ## Outcomes & Retrospective
+
+The gate maps all 47 catalogue entries. TLC reached 496 lifecycle, seven
+ownership and 45 session states. Each of four guard changes caused its
+expected invariant violation. The Rust and Go codec tests cover all legal
+lengths, but a full-size symbolic array exhausted the practical local memory
+budget. Kani covers the header and payloads through eight bytes. The remaining
+copy proof needs a symbolic index or a verified slice contract.
 
 This plan remains active while any subsystem lacks implementation proofs.
 
@@ -44,6 +56,23 @@ and lifecycle transitions including rejection, rollback and crash paths.
 Connect each result to its source and run checks in CI. For each remaining
 obligation, prove the implementation refines its model or document the gap.
 Review the known bounds before composing isolation, availability and API claims.
+
+The ten system goals and dependencies are in verification/obligations.toml.
+Close the proof gaps in the following order.
+
+1. Complete codec copying and async error handling, loopback planning and
+   bounded relay queues. Check adapter calls against their contracts.
+2. Connect the arithmetic and policy models to Go, shell and syscall traces.
+   Cover URI parsing, body predicates, upgrade handling, worker identity,
+   client disconnects, cgroup failure paths, OOM ordering and lock coverage.
+3. Check the volume parser, cross-recreation identity, UNFS stores and
+   mutating RPCs. Model the excluded macOS rename windows separately.
+4. Verify model error precedence, lease allocation, process identity,
+   DNS and recovery against the pinned implementations. Extend the bounded
+   lifecycle checks to induction and conditional progress with fairness.
+5. Resolve or explicitly retain each of the 16 bounds in every dependent
+   claim. Prove composition across host, shim, VM and guest interfaces.
+   Validate assumptions against the pinned runtime and repeat on changes.
 
 ## Concrete Steps
 

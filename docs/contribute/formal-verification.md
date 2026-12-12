@@ -1,0 +1,75 @@
+---
+status: verified
+owner: cityhunteur
+last_reviewed: 2026-12-12
+page_type: reference
+audience: contributors
+---
+
+# Reproducing the verification checks
+
+Run from the repository root. [The formal specifications](../specs/formal/index.md)
+define 31 targets and 16 known bounds or exclusions. [The registry](../../verification/obligations.toml)
+maps each to its principal source file and lists the **partial** checks for each target.
+An empty mapping means no evidence from this gate. No target automatically becomes
+a theorem when the job passes.
+
+## Commands
+
+Use the repository Rust toolchain, Go from shim/go.mod, Java 21 or later,
+curl, Python 3.11 or later and an activated virtual environment.
+
+```sh
+make verification-report
+python3 -m pip install z3-solver==4.15.4.0
+cargo install --locked kani-verifier@0.68.0
+cargo kani setup
+make verify-local
+```
+
+The local run skips Anneal. On native x86-64 Linux with Landlock and seccomp,
+run the complete gate as in [CI](../../.github/workflows/anneal.yml).
+
+```sh
+cargo install --locked --debug cargo-anneal@0.2.0-alpha.18
+cargo anneal setup </dev/null
+make verify
+```
+
+The first TLC run downloads the TLA+ 1.7.4 jar. The runner checks its SHA-256
+before execution. Kani installs its own nightly. No verifier ships in Vesper.
+
+## Reading the evidence
+
+`make verification-report` generates only `target/verification/inventory.json`.
+Both verification runs remove the previous report before checking anything,
+then write `target/verification/report.json` only after success. Check the mode,
+revision, dirty flag and log digests before citing a result. The `passed` section
+lists what ran. The `checks` fields describe available checks even in inventory
+mode. CI publishes the report, logs and Anneal receipts as `formal-verification`.
+
+| Target | What the check establishes | Remaining assumption or gap |
+|---|---|---|
+| verify-anneal | Lean proof of the production header decision. Requires the pinned audit, source hashes and an audit failure for 65508. | Standalone selected unit under Anneal semantics. |
+| verify-kani | Both directions of the seven-byte production header codec and arbitrary payloads up to eight bytes. | Allocation, longer payloads and async I/O remain open. |
+| verify-wire | One Rust-to-Go example per legal length plus CLOSE, EOF and Rust reader tests. | Test vectors sample payload contents. |
+| verify-models | Z3 checks satisfiable premises and unsatisfiable negations for sizing, ledger steps, proxy slots, stream arithmetic, handler reserve and lease offsets. Also sorts the documented wait graph. | Exact reads, successful setup, complete lock paths, accurate counts and distinct leases are assumptions. The formulas model the code by hand. |
+| verify-sizing | Go SizeOf at both ends of every positive MiB interval through 1 TiB for 1–32 CPUs. | Interior points, open sizing and shell correspondence need implementation proofs. |
+| verify-policy | Exact comparison of both ordered route tables and callbacks, symbolic decisions and Go tests. | Path matches and callback answers are independent inputs. URI parsing and callback correctness remain open. |
+| verify-tla | TLC checks three tasks competing for two reservations and one volume, sequential ownership for two classes, and one serialized exec port plus first start. Go tests check session boundaries. | Assumes rollback succeeds, a truthful guest, successful flush and atomic policy decisions. No unbounded liveness, filesystem or crash-recovery proof. |
+
+TLC must also report the specific counterexamples for permitting a second
+writer, mixing ownership, recycling a held port and discarding an uncertain
+drive. A tool error or timeout fails the gate.
+
+## Completion criteria
+
+Each proposed system goal lists required targets and residual bounds. All
+remain open. For each goal, trace the real entry points to the modeled
+transitions, prove each caller establishes its callee's premises and check
+that the guarantees hold across failures, retries and concurrent operations.
+Eliminate each bound or explicitly scope the claim around it. Require a
+reviewed composition proof under the [trust assumptions](../security/security-model.md),
+plus System VM evidence for the pinned build. The
+[active plan](../exec-plans/active/2026-12-12-GH53-formal-verification.md)
+records follow-up work.

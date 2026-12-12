@@ -10,6 +10,13 @@ This directory holds self-contained, proof-ready normative specifications for Ve
 
 All specifications rely on the shared trusted computing base axioms (`TCB-1` through `TCB-8`) and adversary classes (`ADV-1` through `ADV-5`) defined in [security-model.md](../../security/security-model.md#tcb-axioms-and-adversary-classes).
 
+## Verification status
+
+[Reproduction instructions and scope](../../contribute/formal-verification.md) describe the
+checks in CI. Run `make verification-report` for the [registry](../../../verification/obligations.toml)
+of 31 targets, 16 bounds and ten proposed system goals. The catalogue lists
+candidate tools. A verified documentation status refers to source review only.
+
 ## Specification catalogue (proof-priority order)
 
 | Tier | Specification | Subsystem scope | Primary proof targets |

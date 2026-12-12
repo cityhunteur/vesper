@@ -18,6 +18,37 @@ lint:
 test:
 	$(CARGO) test
 
+.PHONY: verify verify-local verification-report verify-models verify-sizing verify-policy verify-tla
+verify:
+	python3 -B verification/run.py all
+
+verify-local:
+	python3 -B verification/run.py local
+
+verification-report:
+	python3 -B verification/run.py inventory
+
+verify-models:
+	python3 -B -m unittest discover -s verification
+	python3 -B verification/models.py
+
+verify-sizing:
+	cd shim && go test -v -tags formal -count=1 ./internal/bundle -run '^TestReservedSizingIntervals$$'
+
+verify-policy:
+	python3 -B verification/policy.py
+	cd shim && go test -count=1 ./internal/authz ./internal/dockerro
+
+verify-tla: target/formal-tools/tla2tools.jar
+	mkdir -p target/verification
+	python3 -B verification/tla/check.py
+	cd shim && go test -count=1 -v ./internal/task -run '^Test(DeletedExecPortsAreReused|StartDriveDiscardBoundary|RelaySetupFailure)$$'
+
+target/formal-tools/tla2tools.jar:
+	mkdir -p $(@D)
+	curl --fail --silent --show-error --location --retry 3 https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$@.tmp"
+	mv "$@.tmp" "$@"
+
 .PHONY: verify-udp verify-anneal verify-kani verify-wire
 verify-udp: verify-anneal verify-kani verify-wire
 
@@ -28,7 +59,7 @@ verify-kani:
 verify-wire:
 	mkdir -p target/verification
 	rustc --edition 2024 -O verification/udp/wire.rs -o target/verification/wire
-	cd shim && VESPER_WIRE_DRIVER="$(CURDIR)/target/verification/wire" go test -count=1 -tags formal ./internal/udpframe
+	cd shim && VESPER_WIRE_DRIVER="$(CURDIR)/target/verification/wire" go test -v -count=1 -tags formal ./internal/udpframe
 	$(CARGO) test --lib ports::udp
 
 verify-anneal:
