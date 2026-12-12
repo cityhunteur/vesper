@@ -71,9 +71,9 @@ error-reply  = "ERROR {\"stage\":\"" stage "\",\"message\":\"" sanitized "\"}" L
 
 | Verb | Request line | Payload | Key guards & wire replies |
 |---|---|---|---|
-| `MOUNT_ROOT` | `MOUNT_ROOT <port> <sectors> 0` | None | `warmStandbyMarker` present; `sectors > 0`; `cfgMu`; `!configureLock && !configured`; `O_CREAT\|O_EXCL` `/run/vesper-mountroot.lock`; polls `/sys/block/vda/size == sectors` (`2 s`), `BLKFLSBUF`, mounts ext4 `/newroot`; writes `/run/vesper-root-mounted` -> `OK\n` \| `ERROR ...`. |
-| `UNMOUNT_ROOT` | `UNMOUNT_ROOT <port> 0 0` | None | `cfgMu`; `warmStandbyMarker`; `!configureLock && !configured`; unmounts `/newroot/...` -> `OK\n` \| `ERROR ...`. |
-| `CONFIGURE` | `CONFIGURE <port> <size> 0` | `1..16384` B `ConfigureReq` JSON | `cfgMu`; `warmStandbyMarker`; one-shot `O_CREAT\|O_EXCL` `/run/vesper-configure.lock` (never deleted on failure); injects 64 B entropy (`RNDADDENTROPY` + `RNDRESEEDCRNG`), sets `CLOCK_REALTIME`, configures DOWN `eth0` (MAC, MTU, UP, IP, route, `resolv.conf`), optional `eth1` DNS (`169.254.78.2/30` + `127.0.0.11/32` + socat + `waitDNSReady` `3 s`), checks or mounts root drive, links the claimed file to `/run/vesper-configured` without replacement -> `OK\n` \| `ERROR ...`. |
+| `MOUNT_ROOT` | `MOUNT_ROOT <port> <sectors> 0` | None | `warmStandbyMarker` present; `sectors > 0`; `cfgMu`; `pending && !configured`; `O_CREAT\|O_EXCL` `/run/vesper-mountroot.lock`; polls `/sys/block/vda/size == sectors` (`2 s`), `BLKFLSBUF`, mounts ext4 `/newroot`; writes `/run/vesper-root-mounted` -> `OK\n` \| `ERROR ...`. |
+| `UNMOUNT_ROOT` | `UNMOUNT_ROOT <port> 0 0` | None | `cfgMu`; `warmStandbyMarker`; `pending && !configured`; unmounts `/newroot/...` -> `OK\n` \| `ERROR ...`. |
+| `CONFIGURE` | `CONFIGURE <port> <size> 0` | `1..16384` B `ConfigureReq` JSON | `cfgMu`; `warmStandbyMarker`; consumes the attempt reserved at startup (exclusive lock retained on failure); injects 64 B entropy (`RNDADDENTROPY` + `RNDRESEEDCRNG`), sets `CLOCK_REALTIME`, configures DOWN `eth0` (MAC, MTU, UP, IP, route, `resolv.conf`), optional `eth1` DNS (`169.254.78.2/30` + `127.0.0.11/32` + socat + `waitDNSReady` `3 s`), checks or mounts root drive, links the claimed file to `/run/vesper-configured` without replacement -> `OK\n` \| `ERROR ...`. |
 | `RUN` | `RUN <port> <size> <tty>` | `1..1048576` B OCI JSON; `tty in {0,1}` | Requires `/run/vesper-configured` when started with `--warm-standby` or the warm marker is present; atomic `Mkdir(/run/sessions/p<port>)`; runs `prepareRun` (shares, volumes, docker files, `net.*` sysctls); listens on `port..port+2` -> `READY <port>\n` -> `STARTED <pid>\n` -> pre-exit `syncGuestFS` + shares unmount -> optional `OOM <count>\n` (`port == 1028`) -> `EXIT <rc>\n` \| `ERROR ...`. |
 | `EXEC` | `EXEC <port> <size> <tty>` | `1..1048576` B OCI `Process` JSON | Same session sequence as `RUN` without `prepareRun`, volume sync, shares unmount, or `OOM`. |
 | `SIGNAL` | `SIGNAL <port> <sig> <all>` | None | `sig in 0..64`, `all in {0,1}`; requires `dir/pid && !dir/status` -> `OK\n` \| `ERROR ...`. |
@@ -88,27 +88,35 @@ On `OOM <count>`, host `Session.Wait()` sets `s.oom = true` and a `30 s` deadlin
 
 ### One-shot configuration evidence
 
-The [console decision](../../../shim/cmd/vesper-console/once.go) calls
-[exclusive creation and publication](../../../shim/cmd/vesper-console/markers.go)
-on the guest's private tmpfs. Closing the claim precedes personalization.
-Publication is a single hard link to the empty claim file. No fallible close
-follows publication. A concurrent observer either sees no ready file or
-sees the completed configuration. A lost success reply may leave a configured
-guest. Retrying cannot personalize it again.
+The [warm console](../../../shim/cmd/vesper-console/serve_linux.go) checks
+the standby marker, verifies readiness is absent and exclusively creates
+and closes `/run/vesper-configure.lock` **before** listening on port 1025.
+A failed open or close aborts startup. A restart cannot reuse an existing
+claim. The separate CLI configuration command also requires exclusive
+creation, so it cannot bypass the running server.
 
-[The Gobra proof](../../../verification/configuration.gobra) models arbitrary
-open, close, setup and link errors. It proves the count of setup calls remains
-at most one and failed claimed guests cannot become ready on retry.
-[The transition proof](../../../verification/standby.py) checks the invariant
-between steps, including concurrent observations and interrupted attempts.
-It assumes the guest starts with neither file, only this protocol changes the
-markers, exclusive creation and link are atomic, and successful stat reports
-a real marker. Source checks and race tests exercise those assumptions.
+The first header whose first token is CONFIGURE consumes `pending` under
+`cfgMu` before port, size, terminal, payload and setup checks. Even an
+unterminated header or a short payload consumes the attempt. MOUNT_ROOT
+and UNMOUNT_ROOT require the pending state under the same mutex. A single
+hard link publishes readiness only after success. A rejected duplicate
+cannot revoke a previous success. A lost success reply is distinct from
+a failed setup.
 
-The literal failure clause of T-SHM-1 needs qualification. A malformed request
-or failed open before acquisition can return an error without creating a
-lock. The proof covers failures after acquisition. The full claim remains
-open pending a decision on pre-claim errors and verification of dispatch.
+The [Gobra proof](../../../verification/configuration.gobra) checks the
+[production decision](../../../shim/cmd/vesper-console/once.go) and a
+second arbitrary attempt. [Z3](../../../verification/standby.py) proves
+the invariant between steps, including observations by RUN and EXEC.
+The [Go checker](../../../verification/standby/main.go) checks the startup,
+mutex, dispatch, marker calls and guard against that model. It rejects
+four altered programs. Native verification also requires Linux socket
+and filesystem regressions.
+
+T-SHM-1 assumes the pinned warm boot path, ordinary Go and mutex semantics,
+a private guest tmpfs with atomic exclusive creation and link, and no
+independent marker modification or alternate dispatch by the trusted console
+or personalization code before the workload starts (TCB-7). It covers
+one guest boot. It gives no liveness guarantee for a stalled request.
 
 ## 4. Warm standby pool, handoff hardening and `FastDeleteDocker`
 

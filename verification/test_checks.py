@@ -11,6 +11,7 @@ from complete import require_complete, validate_report
 from models import prove
 from policy import require_table
 from run import check_protocol, inventory, proof_gaps, validate_log
+from standby import check_dispatch
 from udp.check import accepts, digest
 
 
@@ -98,6 +99,14 @@ class GateTests(unittest.TestCase):
         self.assertNotIn("T-DRO-2", gaps["targets"])
         self.assertIn("T-DRO-1", gaps["system"]["SYS-02"])
         self.assertIn("SYS-02", gaps["system"]["SYS-02"])
+
+    def test_standby_needs_source_bindings(self):
+        with self.assertRaisesRegex(ValueError, "stale"):
+            check_dispatch("T-SHM-1 dispatch checked, four mutations rejected")
+
+    def test_standby_component_cannot_certify_dispatch(self):
+        gaps = proof_gaps(self.registry, {"T-SHM-1/claimed-configuration"})
+        self.assertIn("T-SHM-1", gaps["system"]["SYS-07"])
 
     def test_missing_harness(self):
         with self.assertRaises(ValueError):

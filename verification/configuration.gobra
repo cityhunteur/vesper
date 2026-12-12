@@ -54,3 +54,18 @@ func retryFailed(c *configuration) {
     ok := mayStart(true, c.ready)
     assert !ok
 }
+
+// A complete or malformed first request consumes the same attempt.
+// The second request cannot change either outcome of the first.
+requires acc(c) && c.claimed && !c.ready && c.calls == 0
+requires acc(pending) && *pending
+decreases
+func dispatchTwice(c *configuration, pending *bool) {
+    a, err := c.attempt(pending)
+    assert a && !*pending && c.calls == 1 && c.claimed
+    firstReady := c.ready
+    b, _ := c.attempt(pending)
+    assert !b && !*pending && c.claimed && c.calls == 1 && firstReady == c.ready
+    ok := mayStart(true, c.ready)
+    assert ok == (err == nil)
+}

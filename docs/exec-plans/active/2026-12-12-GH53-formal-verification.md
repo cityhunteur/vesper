@@ -20,6 +20,7 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 09:24Z) Separate native evidence validation from the strict completion check and record missing proofs.
 - [x] (2026-12-12 10:54Z) Verify warm guest configuration after claim, including publication and retry failures.
 - [x] (2026-12-12 10:59Z) Check T-DRO-2 on the Go handler under TCB-4 and replay its proof on audit.
+- [x] (2026-12-12 11:28Z) Reserve the configuration claim before opening the listener and check dispatch, retries and rejected headers.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries
@@ -43,9 +44,7 @@ memadmit.md section 5.1. SYS-06 cannot rely on absolute class priority.
 
 The old ready file creation could succeed before close failed. A concurrent
 RUN could see readiness despite a configuration error. The console now links
-the claim as its final action. Pre-claim errors do not imply a lock exists.
-Keep the broader T-SHM-1 claim open. Verify dispatch and tmpfs assumptions
-in a freshly booted warm guest before claiming end-to-end coverage.
+the claim as its final action. The warm server now claims at startup so pre-claim errors cannot serve. T-SHM-1 requires the dispatch checker and Linux regressions. The proof relies on TCB-7. Retain full nested warm handoff as a separate integration check.
 
 ## Decision Log
 

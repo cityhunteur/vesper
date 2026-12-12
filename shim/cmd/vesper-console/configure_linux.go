@@ -32,11 +32,11 @@ const (
 
 // mountRootOnly handles the one-shot MOUNT_ROOT command sent during Create-time
 // pre-staging (overlapped with dockerd network wiring).
-func mountRootOnly(expectedSectors uint64) error {
+func (s *sessionServer) mountRootOnly(expectedSectors uint64) error {
 	if _, err := os.Stat(warmStandbyMarker); err != nil {
 		return fmt.Errorf("not a warm standby guest")
 	}
-	if _, err := os.Stat(configureLockPath); err == nil {
+	if !s.pending {
 		return fmt.Errorf("guest configure already claimed")
 	}
 	if _, err := os.Stat(configuredPath); err == nil {
@@ -58,11 +58,11 @@ func mountRootOnly(expectedSectors uint64) error {
 
 // unmountPrestagedRoot cleanly unmounts /newroot if a claimed standby VM falls back to
 // cold boot or is deleted before Start. Refused once CONFIGURE has completed.
-func unmountPrestagedRoot() error {
+func (s *sessionServer) unmountPrestagedRoot() error {
 	if _, err := os.Stat(warmStandbyMarker); err != nil {
 		return fmt.Errorf("not a warm standby guest")
 	}
-	if _, err := os.Stat(configureLockPath); err == nil {
+	if !s.pending {
 		return fmt.Errorf("guest configure already claimed")
 	}
 	if _, err := os.Stat(configuredPath); err == nil {
@@ -82,16 +82,18 @@ func unmountPrestagedRoot() error {
 	return nil
 }
 
-// configureGuest handles the one-shot CONFIGURE command inside a pre-booted warm standby guest
+// Both entry points use the same exclusive claim and publish paths
 // (TD-100: SEC-02, SEC-05, SEC-08, REL-04, REL-05, REL-06, ARC-02).
+func guestConfiguration() configuration {
+	return configuration{lock: configureLockPath, ready: configuredPath}
+}
+
 func configureGuest(r io.Reader) error {
 	if _, err := os.Stat(warmStandbyMarker); err != nil {
 		return fmt.Errorf("not a warm standby guest")
 	}
-	c := configuration{
-		lock: configureLockPath, ready: configuredPath,
-		personalize: func() error { return personalizeGuest(r) },
-	}
+	c := guestConfiguration()
+	c.personalize = func() error { return personalizeGuest(r) }
 	return c.execute()
 }
 
@@ -100,6 +102,10 @@ func personalizeGuest(r io.Reader) error {
 	if err != nil {
 		return fmt.Errorf("read configure payload: %w", err)
 	}
+	return personalizeGuestBytes(raw)
+}
+
+func personalizeGuestBytes(raw []byte) error {
 	req, ent, pfx, gw, err := warmpool.DecodeConfigure(raw)
 	if err != nil {
 		return err

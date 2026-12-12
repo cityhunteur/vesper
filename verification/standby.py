@@ -2,97 +2,105 @@
 
 from hashlib import sha256
 from pathlib import Path
+import subprocess
 
 CONSOLE = Path("shim/cmd/vesper-console")
 
 
-def sources():
-    # These anchors detect drift at the boundary of the Gobra proof. They
-    # do not substitute for verification of the kernel or CLI dispatch.
-    return {
-        CONSOLE / "markers.go": (
-            "os.OpenFile(c.lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)",
-            "return f.Close()",
-            "os.Link(c.lock, c.ready)",
-        ),
-        CONSOLE / "configure_linux.go": (
+def bindings():
+    startup = Path("systemvm/overlay/usr/local/bin/vesper-microvm-init")
+    anchors = {
+        startup: [
+            "  : > /run/vesper-warm-standby\n  exec /sbin/tini-static -- /usr/bin/vesper-console serve --warm-standby\n"
+        ],
+        CONSOLE / "main_linux.go": [
+            'warm := len(os.Args) > 2 && os.Args[2] == "--warm-standby"\n\t\tif err := serveControl(warm); err != nil {'
+        ],
+        CONSOLE / "configure_linux.go": [
             'configureLockPath = "/run/vesper-configure.lock"',
             'configuredPath    = "/run/vesper-configured"',
-            "lock: configureLockPath, ready: configuredPath,",
-            "personalize: func() error { return personalizeGuest(r) }",
-            "return c.execute()",
-        ),
-        CONSOLE / "serve_linux.go": (
-            "warmStandby: warmStandby,",
-            'case "CONFIGURE":',
-            "s.cfgMu.Lock()\n\t\tcerr := configureGuest(io.LimitReader(br, arg3))\n\t\ts.cfgMu.Unlock()",
-            'case "RUN", "EXEC":',
-            "if !mayStart(s.warmStandby || fileExists(warmStandbyMarker), fileExists(configuredPath)) {",
-            'writeFail(conn, "start", "guest-not-configured")\n\t\t\treturn',
-            "s.handleRun(conn, br, op, port, dir, int(arg3), arg4 == 1)",
-        ),
+        ],
     }
-
-
-def bindings():
-    for path, markers in sources().items():
-        src = path.read_text()
-        for marker in markers:
-            if src.count(marker) != 1:
-                raise ValueError(f"review {path} at {marker!r}")
-            src = src.split(marker, 1)[1]
+    for path in [
+        *anchors,
+        CONSOLE / "markers.go",
+        CONSOLE / "once.go",
+        CONSOLE / "serve_linux.go",
+        Path("verification/configuration.gobra"),
+        Path("verification/standby/main.go"),
+        Path(__file__).relative_to(Path.cwd()),
+    ]:
+        if any(path.read_text().count(item) != 1 for item in anchors.get(path, [])):
+            raise ValueError(f"review standby startup in {path}")
         yield f"{path} {sha256(path.read_bytes()).hexdigest()}"
 
 
+def check_dispatch(output):
+    replay = subprocess.check_output(
+        ["go", "run", "../verification/standby/main.go"], cwd="shim", text=True
+    )
+    proof = list(bindings())
+    if replay.strip() != "T-SHM-1 dispatch checked, four mutations rejected" or any(
+        output.splitlines().count(item) != 1 for item in [*proof, replay.strip()]
+    ):
+        raise ValueError("missing or stale T-SHM-1 proof bindings")
+    return {
+        "inputs_sha256": sha256("\n".join(proof).encode()).hexdigest(),
+        "assumptions": ["TCB-7"],
+    }
+
+
 def standby():
-    from z3 import And, Bools, If, Implies, Ints, Not, Or
+    from z3 import And, Bools, If, Implies, Ints, Not
 
     from models import prove
 
-    # A claim is atomic. Concurrent losers, pre-claim errors and requests
-    # rejected by framing have no effect. The owner may pause indefinitely
-    # after any step. Observations by RUN and EXEC never change the state.
-    idle, claimed, applying, publishing, failed, ready = range(6)
+    # Before accepting clients, the guest reserves its claim. cfgMu
+    # serializes attempts and mount operations. RUN can observe any step.
+    idle, aborted, armed, applying, publishing, failed, ready = range(7)
     pc, count = Ints("pc count")
-    lock, marker, open_ok, close_ok, setup_ok, link_ok, stat_ok = Bools(
-        "lock marker open_ok close_ok setup_ok link_ok stat_ok"
+    lock, pending, marker, open_ok, close_ok, setup_ok, link_ok, stat_ok = Bools(
+        "lock pending marker open_ok close_ok setup_ok link_ok stat_ok"
     )
 
-    def invariant(p, n, held, visible):
+    def invariant(p, n, held, token, visible):
         return And(
             p >= idle,
             p <= ready,
-            held == (p != idle),
+            Implies(p >= armed, held),
+            Implies(p == idle, Not(held)),
+            token == (p == armed),
             visible == (p == ready),
-            n >= 0,
-            n <= 1,
-            Implies(Or(p == idle, p == claimed), n == 0),
-            Implies(Or(p == applying, p == publishing, p == ready), n == 1),
+            n == If(p >= applying, 1, 0),
         )
 
-    init = And(pc == idle, count == 0, Not(lock), Not(marker))
-    inv = invariant(pc, count, lock, marker)
+    init = And(pc == idle, count == 0, Not(lock), Not(pending), Not(marker))
+    inv = invariant(pc, count, lock, pending, marker)
     prove("T-SHM-1 fresh guest", init, inv)
+    boot_ok = And(open_ok, close_ok)
     steps = {
-        "exclusive claim": (
-            Not(lock),
-            If(open_ok, claimed, idle),
-            count,
+        "arm before listen": (
+            pc == idle,
+            If(boot_ok, armed, aborted),
+            0,
             open_ok,
-            marker,
+            boot_ok,
+            False,
         ),
-        "close before setup": (
-            pc == claimed,
-            If(close_ok, applying, failed),
-            If(close_ok, count + 1, count),
+        "consume before validation": (
+            pending,
+            applying,
+            count + 1,
             lock,
+            False,
             marker,
         ),
-        "guest setup": (
+        "guest setup or bad request": (
             pc == applying,
             If(setup_ok, publishing, failed),
             count,
             lock,
+            pending,
             marker,
         ),
         "atomic publication": (
@@ -100,17 +108,22 @@ def standby():
             If(link_ok, ready, failed),
             count,
             lock,
+            pending,
             link_ok,
         ),
-        "retry or interruption": (lock, pc, count, lock, marker),
+        "retry or interruption": (Not(pending), pc, count, lock, pending, marker),
     }
-    for name, (enabled, p, n, held, visible) in steps.items():
+    for name, (enabled, p, n, held, token, visible) in steps.items():
         prove(
             f"T-SHM-1 {name}",
             And(inv, enabled),
             And(
-                invariant(p, n, held, visible),
-                Implies(pc == failed, And(p == failed, held, Not(visible), n == count)),
+                invariant(p, n, held, token, visible),
+                Implies(
+                    pc == failed,
+                    And(p == failed, held, Not(visible), Not(token), n == count),
+                ),
+                Implies(pc == aborted, p == aborted),
             ),
         )
     prove(
@@ -118,12 +131,17 @@ def standby():
         And(inv, marker, stat_ok),
         And(pc == ready, count == 1, lock),
     )
+    prove(
+        "T-SHM-1 preclaim errors cannot serve",
+        And(inv, pc == aborted),
+        And(Not(pending), Not(marker), count == 0),
+    )
     # Regression witness for the previous create-then-close implementation.
     # A successful create made the marker visible even when close failed.
     prove(
         "T-SHM-1 old close failure",
         And(inv, pc == publishing, Not(close_ok)),
-        Not(invariant(failed, count, lock, True)),
+        Not(invariant(failed, count, lock, pending, True)),
     )
 
 

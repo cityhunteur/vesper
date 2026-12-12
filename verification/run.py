@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tomllib
 
+from standby import check_dispatch
+
 OUT = Path("target/verification")
 CHECKS = (
     "models",
@@ -82,6 +84,9 @@ def inventory(registry, specs):
 def validate_log(check, output):
     markers = {
         "standby": (
+            "proved (model) T-SHM-1 arm before listen",
+            "proved (model) T-SHM-1 preclaim errors cannot serve",
+            "proved (model) T-SHM-1 consume before validation",
             "Go standby verified",
             "Go standby mutant rejected",
             "proved (model) T-SHM-1 atomic publication",
@@ -112,6 +117,7 @@ def validate_log(check, output):
             "--- PASS: TestPreservedForAndSweepRemoved",
         ),
         "linux": (
+            "--- PASS: TestWarmClaimBeforeDispatch",
             "--- PASS: TestUnconfiguredWarmControl",
             "--- PASS: TestVerifyPeerIdentity",
             "--- PASS: TestExt4Label",
@@ -186,6 +192,8 @@ def log_record(check, log, registry):
     record = dict(log=log.name, sha256=hashlib.sha256(log.read_bytes()).hexdigest())
     if check == "policy":
         record["protocol"] = check_protocol(output)
+    if check == "standby":
+        record["dispatch"] = check_dispatch(output)
     return record
 
 
@@ -225,6 +233,8 @@ def build_report(mode, registry, entries, results):
     targets = {}
     if "policy" in results and "contracts" in results:
         targets["T-DRO-2"] = results["policy"]["protocol"]
+    if "standby" in results and "linux" in results:
+        targets["T-SHM-1"] = results["standby"]["dispatch"]
     gaps = proof_gaps(registry, certified | targets.keys())
     return dict(
         checked_components=sorted(certified),
