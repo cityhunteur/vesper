@@ -11,13 +11,13 @@ audience: contributors
 Run from the repository root. [The formal specifications](../specs/formal/index.md)
 define 31 targets and 16 known bounds or exclusions. [The registry](../../verification/obligations.toml)
 maps each to its principal source file and lists the **partial** checks for each target.
-An empty mapping means no evidence from this gate. No target automatically becomes
+The gate rejects an empty mapping. No target automatically becomes
 a theorem when the job passes.
 
 ## Commands
 
 Use the repository Rust toolchain, Go from shim/go.mod, Java 21 or later,
-curl, Python 3.11 or later and an activated virtual environment.
+curl, a C compiler, Python 3.11 or later and an activated virtual environment.
 
 ```sh
 make verification-report
@@ -27,7 +27,7 @@ cargo kani setup
 make verify-local
 ```
 
-The local run skips Anneal. On native x86-64 Linux with Landlock and seccomp,
+The local run skips Anneal and, on other platforms, Linux-only tests. On native x86-64 Linux with Landlock and seccomp,
 run the complete gate as in [CI](../../.github/workflows/anneal.yml).
 
 ```sh
@@ -45,7 +45,7 @@ before execution. Kani installs its own nightly. No verifier ships in Vesper.
 Both verification runs remove the previous report before checking anything,
 then write `target/verification/report.json` only after success. Check the mode,
 revision, dirty flag and log digests before citing a result. The `passed` section
-lists what ran. The `checks` fields describe available checks even in inventory
+lists what ran. The `skipped` list identifies missing checks. The `checks` fields describe available checks even in inventory
 mode. CI publishes the report, logs and Anneal receipts as `formal-verification`.
 
 | Target | What the check establishes | Remaining assumption or gap |
@@ -53,14 +53,20 @@ mode. CI publishes the report, logs and Anneal receipts as `formal-verification`
 | verify-anneal | Lean proof of the production header decision. Requires the pinned audit, source hashes and an audit failure for 65508. | Standalone selected unit under Anneal semantics. |
 | verify-kani | Parsed bind and peer addresses, both directions of the seven-byte production header codec and arbitrary payloads up to eight bytes. | Allocation, longer payloads and async I/O remain open. |
 | verify-wire | One Rust-to-Go example per legal length plus CLOSE, EOF, Rust reader tests and a real Go relay round trip. | Test vectors sample payload contents. |
-| verify-models | Z3 checks satisfiable premises and unsatisfiable negations for sizing, ledger steps, proxy slots, relay queue and flow transitions, stream arithmetic, handler reserve and lease offsets. Also sorts the documented wait graph. | Exact reads, successful setup, complete lock paths, accurate counts and distinct leases are assumptions. The formulas model the code by hand. |
+| verify-models | Z3 checks satisfiable premises and unsatisfiable negations for sizing, ledger steps, proxy slots, relay queue and flow transitions, stream arithmetic, handler reserve and lease offsets, DNS reply rules and conditional OOM score ordering. Also sorts the documented wait graph. | Exact reads, successful setup, complete lock paths, accurate counts and distinct leases are assumptions. The formulas model the code by hand. |
 | verify-sizing | Go SizeOf at both ends of every positive MiB interval through 1 TiB for 1–32 CPUs. | Interior points, open sizing and shell correspondence need implementation proofs. |
-| verify-policy | Exact comparison of both ordered route tables and callbacks, symbolic decisions and Go tests. | Path matches and callback answers are independent inputs. URI parsing and callback correctness remain open. |
+| verify-policy | Exact comparison of both ordered route tables and callbacks, symbolic decisions and a source-order check for worker setup. | Path matches and callback answers are independent inputs. URI parsing and callback correctness remain open. |
+| verify-contracts | Rust API contracts, Go bind, volume, upgrade and stream tests. Compiles the UNFS patch's parser and identity stores with a small C driver. | Test examples only. Excludes RPC dispatch, real path resolution, host replacement races and OS credential enforcement. |
+| verify-linux | Go stale-volume, ext4 metadata and live Unix peer credential tests. | Excludes real guest mounts, process reuse and verification of every caller. |
 | verify-tla | TLC checks three tasks competing for two reservations and one volume, sequential ownership for two classes, and one serialized exec port plus first start. Go tests check session boundaries. | Assumes rollback succeeds, a truthful guest, successful flush and atomic policy decisions. No unbounded liveness, filesystem or crash-recovery proof. |
 
 TLC must also report the specific counterexamples for permitting a second
 writer, mixing ownership, recycling a held port and discarding an uncertain
 drive. A tool error or timeout fails the gate.
+
+The [OOM counterexample](../specs/formal/memadmit.md#51-counterexample-to-strict-class-ordering)
+is a required regression check. A passing job reproduces the discrepancy.
+It cannot be cited as evidence for strict class priority.
 
 ## Completion criteria
 

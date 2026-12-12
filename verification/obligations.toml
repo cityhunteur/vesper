@@ -64,6 +64,8 @@ T-PRT-2 = "Production seven-byte header, encoder with symbolic payloads through 
 T-PRT-2 = "Rust and Go correspondence tests at all valid lengths, Rust async reader examples and a live Go relay"
 
 [checks.models]
+T-MEM-5 = "Counterexample to strict class priority and conditional Linux 6.12 score margins"
+T-SHM-5 = "DNS reply rule projection and port range separation"
 T-PRT-3 = "Per-session flow and queue counts, per-port TCP permit transitions and source limits"
 T-MEM-1 = "SMT aggregate budget induction and successful cgroup setup arithmetic"
 T-MEM-2 = "Acyclicity of documented blocking edges"
@@ -74,6 +76,7 @@ T-VPD-2 = "SMT reservation under accurate inclusive handler counts"
 T-VPD-3 = "SMT address arithmetic given distinct lease indices"
 
 [checks.policy]
+T-DRO-5 = "Static order of credential changes and dumpability request only"
 T-AZ-1 = "32 route declarations, abstract dispatch and Go policy tests"
 T-DRO-1 = "11 route declarations, method projection and Go proxy tests"
 
@@ -90,6 +93,20 @@ T-SHM-1 = "Per-guest configuration attempts in the lifecycle model"
 
 T-SHM-3 = "One serialized exec port with an uncertain start or failed release"
 T-SHM-4 = "First-start discard boundary assuming truthful pre-execution errors"
+
+[checks.contracts]
+T-VPD-1 = "Rust route and state-guard contract tests with baseline checks"
+T-AZ-2 = "Go share bind and volume policy tests"
+T-DRO-2 = "Go tests of incoming Upgrade and upstream 101"
+T-DRO-4 = "Go tests of disconnected and quiet streams"
+T-VOL-2 = "Go ownership and preservation tests"
+T-UNFS-1 = "C protected identity and anchor eviction tests from the patch"
+T-UNFS-2 = "C parser examples including truncated, malformed and excess records"
+
+[checks.linux]
+T-VOL-2 = "Stale reseed rejection tests"
+T-VOL-3 = "Guest ext4 label, journal recovery bit and config tests"
+T-SHM-2 = "Live Unix peer UID and PID comparisons on Linux"
 
 # Composition goals. Dependencies are necessary conditions, never sufficient
 # for a proof. Include bounds that limit the scope of each intended claim.

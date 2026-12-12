@@ -12,6 +12,7 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 06:40Z) Map proof targets and known limitations to sources, assumptions and evidence.
 - [ ] Verify UDP wire encoding, rejection and payload preservation.
 - [x] (2026-12-12 06:42Z) Check initial models for sizing, admission, policy and lifecycle properties.
+- [x] (2026-12-12 06:50Z) Require a partial check for each of 31 targets and map all 16 bounds.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries
@@ -23,6 +24,15 @@ The old method substring match admitted combined Docker method tokens. A
 regression test failed before exact membership was enforced. The pre-session
 relay setup failure also discards unused fresh drives. The spec now records
 this branch and the task tests distinguish fresh and existing drives.
+
+The wildcard binding path trusted a caller-supplied default. It now checks
+loopback even for this case. Kani verifies parsed addresses and peer filters.
+The host CLOSE queue could grow under churn. It now resets the session at
+overflow, and both host and guest react to write errors. A blocked write
+without an error remains open under T-PRT-5.
+
+The unconditional OOM claim in T-MEM-5 has a score counterexample. See
+memadmit.md section 5.1. SYS-06 cannot rely on absolute class priority.
 
 ## Decision Log
 

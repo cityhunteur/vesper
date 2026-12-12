@@ -484,3 +484,15 @@ func TestClientOf(t *testing.T) {
 		}
 	}
 }
+
+func TestRefuseUpstreamProtocolSwitch(t *testing.T) {
+	up, seen := upstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Connection", "Upgrade")
+		w.Header().Set("Upgrade", "test")
+		w.WriteHeader(http.StatusSwitchingProtocols)
+	})
+	status, rest := raw(t, serve(t, up), "GET /events HTTP/1.1\r\nHost: d\r\nConnection: close\r\n\r\n")
+	if seen.Load() != 1 || !strings.Contains(status, " 403 ") || strings.Contains(strings.ToLower(rest), "upgrade: test") {
+		t.Fatalf("upstream protocol switch: %s / %s", status, rest)
+	}
+}

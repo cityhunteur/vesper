@@ -18,7 +18,7 @@ lint:
 test:
 	$(CARGO) test
 
-.PHONY: verify verify-local verification-report verify-models verify-sizing verify-policy verify-tla
+.PHONY: verify-contracts verify-linux verify verify-local verification-report verify-models verify-sizing verify-policy verify-tla
 verify:
 	python3 -B verification/run.py all
 
@@ -32,12 +32,19 @@ verify-models:
 	python3 -B -m unittest discover -s verification
 	python3 -B verification/models.py
 
+verify-contracts:
+	python3 -B verification/unfs.py
+	$(CARGO) test --test api_contract
+	cd shim && go test -count=1 -v ./internal/volumes ./internal/authz ./internal/dockerro
+
+verify-linux:
+	cd shim && go test -count=1 -v ./internal/warmpool ./internal/backend ./cmd/vesper-console -run '^Test(VerifyPeerIdentity|Ext4Label|CheckVolumesRefusesABadConfig|CheckPreservedVolumeRefusesStaleReseed)$$'
+
 verify-sizing:
 	cd shim && go test -v -tags formal -count=1 ./internal/bundle -run '^TestReservedSizingIntervals$$'
 
 verify-policy:
 	python3 -B verification/policy.py
-	cd shim && go test -count=1 ./internal/authz ./internal/dockerro
 
 verify-tla: target/formal-tools/tla2tools.jar
 	mkdir -p target/verification

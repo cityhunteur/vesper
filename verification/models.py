@@ -292,6 +292,85 @@ def relay():
     step("dequeue data", And(c == 0, d > 0), t, h, g, d - 1, c)
 
 
+def oom():
+    # Linux v6.12 mm/oom_kill.c, oom_badness(). The base is RSS, swap
+    # and page table pages. Only compare two eligible, ordinary candidates
+    # in the same scoring domain, with no machine integer overflow.
+    total, normal, reserved, daemon = Ints("pages normal reserved daemon")
+    scale = total / 1000
+    domain = And(
+        total >= 1000,
+        normal > 0,
+        reserved > 0,
+        daemon > 0,
+        normal + reserved + daemon <= total,
+    )
+    r = reserved - 500 * scale
+    d = daemon - 900 * scale
+    prove(
+        "T-MEM-5 sufficient base-score margins",
+        And(domain, reserved - normal < 500 * scale, daemon - reserved < 400 * scale),
+        And(normal > r, r > d),
+    )
+    # Refute a strict class guarantee with a fixed, feasible witness.
+    prove(
+        "T-MEM-5 counterexample to unconditional priority",
+        And(
+            domain,
+            total == 1000000,
+            normal == 50000,
+            reserved == 650000,
+            daemon == 20000,
+        ),
+        And(r == 150000, r > normal),
+    )
+
+
+def dns():
+    # Admission by either of the two documented DNS reply rules alone.
+    # Neither traffic-control redirection nor conntrack truth is modeled.
+    source = Path("systemvm/overlay/usr/local/bin/vesper-microvm").read_text()
+    rules = re.findall(
+        r"iptables -w -A VESPER_DNS_REPLY -p (\w+) --sport (\d+) --dport (\d+):(\d+) -m conntrack --ctstate (\w+) -j ACCEPT",
+        source,
+    )
+    if len(rules) != 2 or source.count("-A VESPER_DNS_REPLY ") != 2:
+        raise ValueError("review DNS reply rules")
+    proto, sport, dport = Ints("proto sport dport")
+    established = Bool("established")
+    hits = []
+    for name, sp, lo, hi, state in rules:
+        if state != "ESTABLISHED":
+            raise ValueError(state)
+        hits.append(
+            And(
+                proto == {"udp": 17, "tcp": 6}[name],
+                sport == int(sp),
+                int(lo) <= dport,
+                dport <= int(hi),
+                established,
+            )
+        )
+    valid = And(sport >= 0, sport <= 65535, dport >= 0, dport <= 65535)
+    prove(
+        "T-SHM-5 DNS reply rule projection",
+        valid,
+        Or(*hits)
+        == And(
+            Or(proto == 6, proto == 17),
+            sport == 53,
+            dport >= 61000,
+            dport <= 61999,
+            established,
+        ),
+    )
+    prove(
+        "T-SHM-5 disjoint guest ephemeral range",
+        And(valid, Or(*hits)),
+        Not(And(32768 <= dport, dport <= 60999)),
+    )
+
+
 def network():
     # vesper-vesperd veth_ip: one /30 per distinct lease index.
     i, j, endpoint = Ints("i j endpoint")
@@ -325,4 +404,6 @@ if __name__ == "__main__":
     capacity()
     locks()
     relay()
+    oom()
+    dns()
     network()

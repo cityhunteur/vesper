@@ -98,3 +98,26 @@ func TestPatchAndConfigure(t *testing.T) {
 		t.Fatalf("unexpected ConfigureReq: %+v", gotReq)
 	}
 }
+
+func TestVerifyPeerIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "peer.sock")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	uid, pid := uint32(os.Geteuid()), os.Getpid()
+	for _, tc := range []struct {
+		uid  uint32
+		pid  int
+		want string
+	}{{uid, pid, ""}, {uid + 1, pid, "unexpected peer uid"}, {uid, pid + 1, "unexpected peer pid"}} {
+		c, err := dialVerified(path, tc.uid, tc.pid, true, time.Now().Add(3*time.Second))
+		if c != nil {
+			c.Close()
+		}
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Fatalf("uid=%d pid=%d: got %v, want %q", tc.uid, tc.pid, err, tc.want)
+		}
+	}
+}

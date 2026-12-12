@@ -24,6 +24,7 @@ class GateTests(unittest.TestCase):
 
     def test_missing_prose_theorem(self):
         del self.registry["targets"]["T-UNFS-1"]
+        del self.registry["checks"]["contracts"]["T-UNFS-1"]
         with self.assertRaisesRegex(ValueError, "T-UNFS-1"):
             inventory(self.registry, self.specs)
 
@@ -35,6 +36,11 @@ class GateTests(unittest.TestCase):
     def test_missing_dependency(self):
         del self.registry["system"]["SYS-01"]
         with self.assertRaisesRegex(ValueError, "dependencies"):
+            inventory(self.registry, self.specs)
+
+    def test_loss_of_evidence(self):
+        del self.registry["checks"]["contracts"]["T-VPD-1"]
+        with self.assertRaisesRegex(ValueError, "missing evidence"):
             inventory(self.registry, self.specs)
 
     def test_missing_harness(self):

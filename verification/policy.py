@@ -109,6 +109,36 @@ def docker_ro():
     prove("T-DRO-1 allowed methods", Or(*routes), Or(method == "GET", method == "HEAD"))
 
 
+def worker():
+    # Source-order guard, not a proof of control flow, credentials or
+    # the success of the kernel calls. The supervisor starts as root.
+    base = Path("shim/cmd/vesper-docker-ro")
+    src = (base / "main.go").read_text()
+    for token in (
+        "const uid = 10040",
+        "if st.Gid == 0 {",
+        "if os.Getuid() == 0 {",
+        "syscall.Setgroups([]int{int(st.Gid)})",
+        "syscall.Setgid(uid)",
+        "syscall.Setuid(uid)",
+        "if syscall.Setuid(0) == nil {",
+        "cmd := exec.Command(self)",
+        "func worker(upstream string) {",
+        "notDumpable()",
+        "net.FileListener(",
+    ):
+        _, found, src = src.partition(token)
+        if not found:
+            raise ValueError(f"review worker startup at {token}")
+    if (
+        "unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)"
+        not in (base / "dump_linux.go").read_text()
+    ):
+        raise ValueError("review worker dumpability")
+    print("T-DRO-5 worker setup source order")
+
+
 if __name__ == "__main__":
     authz()
     docker_ro()
+    worker()

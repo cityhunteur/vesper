@@ -6,10 +6,21 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tomllib
 
 OUT = Path("target/verification")
-CHECKS = ("models", "sizing", "policy", "tla", "kani", "wire", "anneal")
+CHECKS = (
+    "models",
+    "sizing",
+    "policy",
+    "tla",
+    "kani",
+    "wire",
+    "contracts",
+    "linux",
+    "anneal",
+)
 ROW = re.compile(r"^\| `(T-[A-Z]+-\d+)` \| \*\*(.+?)\*\*")
 PROSE = re.compile(r"^\*\*Theorem `(T-[A-Z]+-\d+)` \((.+?)\)\*\*")
 
@@ -46,6 +57,9 @@ def inventory(registry, specs):
     missing = (targets.keys() | bounds.keys()) - entries.keys()
     if missing:
         raise ValueError(f"undocumented obligations: {sorted(missing)}")
+    uncovered = [k for k in targets if not entries[k]["checks"]]
+    if uncovered:
+        raise ValueError(f"missing evidence mappings: {uncovered}")
     needs = set()
     for key, item in registry["system"].items():
         if (
@@ -62,6 +76,27 @@ def inventory(registry, specs):
 
 def validate_log(check, output):
     markers = {
+        "contracts": (
+            "T-UNFS-1 protected IDs and anchor eviction examples passed",
+            "T-UNFS-2 patched prot_pair and prot_read examples passed",
+            "test all_pinned_routes_are_reachable ... ok",
+            "test documented_preboot_only_routes_reject_after_start ... ok",
+            "test documented_postboot_only_routes_reject_before_start ... ok",
+            "--- PASS: TestVesperShareBindsAllowed",
+            "--- PASS: TestVesperNamedVolumes",
+            "--- PASS: TestReadsPassAndTheRestStopsHere",
+            "--- PASS: TestRefuseUpstreamProtocolSwitch",
+            "--- PASS: TestAQuietStreamEndsAfterItsClientIsGone",
+            "--- PASS: TestAStreamEndsWhenItsClientIsGone",
+            "--- PASS: TestOwnedFollowsTheGeneration",
+            "--- PASS: TestPreservedForAndSweepRemoved",
+        ),
+        "linux": (
+            "--- PASS: TestVerifyPeerIdentity",
+            "--- PASS: TestExt4Label",
+            "--- PASS: TestCheckVolumesRefusesABadConfig",
+            "--- PASS: TestCheckPreservedVolumeRefusesStaleReseed",
+        ),
         "kani": (
             "Checking harness all_wire_headers",
             "Checking harness short_payloads",
@@ -119,6 +154,8 @@ def main():
     for check in CHECKS:
         if mode == "inventory" or (mode == "local" and check == "anneal"):
             continue
+        if mode == "local" and check == "linux" and sys.platform != "linux":
+            continue
         log = OUT / f"verify-{check}.log"
         print(f"Running verify-{check}", flush=True)
         with log.open("w") as output:
@@ -151,6 +188,10 @@ def main():
         },
         dirty=bool(subprocess.check_output(["git", "status", "--porcelain"])),
         passed=results,
+        skipped=sorted(set(CHECKS) - results.keys()),
+        counterexamples={
+            "T-MEM-5": "Strict ordering by class alone is false in the score model. See memadmit.md section 5."
+        },
         obligations=entries,
     )
     report.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
