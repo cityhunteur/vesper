@@ -56,8 +56,12 @@ target/formal-tools/tla2tools.jar:
 	curl --fail --silent --show-error --location --retry 3 https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$@.tmp"
 	mv "$@.tmp" "$@"
 
-.PHONY: verify-udp verify-anneal verify-kani verify-wire
-verify-udp: verify-anneal verify-kani verify-wire
+.PHONY: verify-udp verify-anneal verify-kani verify-wire verify-codec
+verify-udp: verify-anneal verify-kani verify-wire verify-codec
+
+verify-codec:
+	python3 -B verification/verus.py
+	python3 -B verification/gobra.py
 
 verify-kani:
 	mkdir -p target/verification

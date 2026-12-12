@@ -17,11 +17,12 @@ a theorem when the job passes.
 ## Commands
 
 Use the repository Rust toolchain, Go from shim/go.mod, Java 21 or later,
-curl, a C compiler, Python 3.11 or later and an activated virtual environment.
+curl, unzip, a C compiler, Python 3.11 or later and an activated virtual environment.
 
 ```sh
 make verification-report
 python3 -m pip install z3-solver==4.15.4.0
+rustup toolchain install 1.100.1 --profile minimal
 cargo install --locked kani-verifier@0.68.0
 cargo kani setup
 make verify-local
@@ -37,7 +38,12 @@ make verify
 ```
 
 The first TLC run downloads the TLA+ 1.7.4 jar. The runner checks its SHA-256
-before execution. Kani installs its own nightly. No verifier ships in Vesper.
+before execution. Kani installs its own nightly. The [tool installer](../../verification/toolchain.py)
+checks SHA-256 before using Verus 0.2026.12.06.d8ac11a or the Gobra v26.09
+jar from its public container image. The codec proof supports Apple silicon
+macOS and x86-64 Linux. Keep the virtual environment active so Gobra finds
+the installed Z3 executable. Rust 1.100.1 is for Verus only. Vesper builds
+with its pinned 1.100.0 toolchain. No verifier ships in Vesper.
 
 ## Reading the evidence
 
@@ -51,7 +57,8 @@ mode. CI publishes the report, logs and Anneal receipts as `formal-verification`
 | Target | What the check establishes | Remaining assumption or gap |
 |---|---|---|
 | verify-anneal | Lean proof of the production header decision. Requires the pinned audit, source hashes and an audit failure for 65508. | Standalone selected unit under Anneal semantics. |
-| verify-kani | Parsed bind and peer addresses, both directions of the seven-byte production header codec and arbitrary payloads up to eight bytes. | Allocation, longer payloads and async I/O remain open. |
+| verify-kani | Parsed bind and peer addresses, both directions of the seven-byte production header codec and arbitrary payloads up to eight bytes. | This harness bounds payload size. Use verify-codec for longer payloads. |
+| verify-codec | Verus and Gobra check [UDP byte operations](../specs/formal/ports-and-proxy.md#42-udp-framing-grammar-7-byte-header) for every valid length, including independent negative controls. | Requires standard collection contracts, an exact-read model and correspondence of the two verifiers’ specifications. |
 | verify-wire | One Rust-to-Go example per legal length plus CLOSE, EOF, Rust reader tests and a real Go relay round trip. | Test vectors sample payload contents. |
 | verify-models | Z3 checks satisfiable premises and unsatisfiable negations for sizing, ledger steps, proxy slots, relay queue and flow transitions, stream arithmetic, handler reserve and lease offsets, DNS reply rules and conditional OOM score ordering. Also sorts the documented wait graph. | Exact reads, successful setup, complete lock paths, accurate counts and distinct leases are assumptions. The formulas model the code by hand. |
 | verify-sizing | Go SizeOf at both ends of every positive MiB interval through 1 TiB for 1–32 CPUs. | Interior points, open sizing and shell correspondence need implementation proofs. |

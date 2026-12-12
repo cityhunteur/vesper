@@ -36,6 +36,8 @@ jobs:
         run: |
           cargo install --locked kani-verifier@0.68.0
           cargo kani setup
+      - name: Install the separate Verus toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
       - run: make verify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -43,5 +45,6 @@ jobs:
           name: formal-verification
           path: |
             target/verification/*.json
+            target/verification/codec*.rs
             target/verification/*.log
           if-no-files-found: error

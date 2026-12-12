@@ -10,7 +10,9 @@ reproducible and distinguish model assumptions from implementation evidence.
 
 - [x] (2026-12-12 06:30Z) Merge PR #342 after checking its receipts and nine CI checks.
 - [x] (2026-12-12 06:40Z) Map proof targets and known limitations to sources, assumptions and evidence.
-- [ ] Verify UDP wire encoding, rejection and payload preservation.
+- [x] (2026-12-12 09:13Z) Merge PR #343 at `73d16a6` and verify main CI.
+- [x] (2026-12-12 09:15Z) Verify both production UDP byte codecs at all legal lengths and prove round trip in the exact-read model.
+- [ ] Prove correspondence for async I/O, cancellation and mixed-language adapters.
 - [x] (2026-12-12 06:42Z) Check initial models for sizing, admission, policy and lifecycle properties.
 - [x] (2026-12-12 06:50Z) Require a partial check for each of 31 targets and map all 16 bounds.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
@@ -46,8 +48,12 @@ The gate maps all 47 catalogue entries. TLC reached 496 lifecycle, seven
 ownership and 45 session states. Each of four guard changes caused its
 expected invariant violation. The Rust and Go codec tests cover all legal
 lengths, but a full-size symbolic array exhausted the practical local memory
-budget. Kani covers the header and payloads through eight bytes. The remaining
-copy proof needs a symbolic index or a verified slice contract.
+budget. Kani covers the header and payloads through eight bytes. Verus now proves
+sequence equality for every legal length using the library slice contracts.
+Gobra verifies Go header arithmetic and the sequence after append. Keep Kani
+as an independent check against standard endian helpers. A short writer
+returning no error exposed a missing Go length check. It now returns
+`io.ErrShortWrite` and has a regression test.
 
 This plan remains active while any subsystem lacks implementation proofs.
 

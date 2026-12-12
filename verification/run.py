@@ -13,6 +13,7 @@ OUT = Path("target/verification")
 CHECKS = (
     "models",
     "sizing",
+    "codec",
     "policy",
     "tla",
     "kani",
@@ -76,6 +77,12 @@ def inventory(registry, specs):
 
 def validate_log(check, output):
     markers = {
+        "codec": (
+            "codec all lengths verified",
+            "codec_mutant expected payload postcondition failure",
+            "Go codec verified",
+            "Go admission mutant rejected",
+        ),
         "contracts": (
             "T-UNFS-1 protected IDs and anchor eviction examples passed",
             "T-UNFS-2 patched prot_pair and prot_read examples passed",
@@ -107,6 +114,7 @@ def validate_log(check, output):
         "sizing": ("--- PASS: TestReservedSizingIntervals",),
         "wire": (
             "--- PASS: TestRustWire",
+            "--- PASS: TestShortWriteAndTruncation",
             "relay round trip and write-half shutdown passed",
             "test result: ok.",
         ),
