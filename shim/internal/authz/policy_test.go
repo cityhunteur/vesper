@@ -30,6 +30,8 @@ func TestRoutes(t *testing.T) {
 		}
 	}
 	refused := []struct{ method, uri string }{
+		// A method must be exactly one token even on a malformed plugin request.
+		{"GET HEAD", "/_ping"}, {"GET DELETE", "/volumes/v"},
 		{"POST", "/v1.51/plugins/pull?remote=x"}, {"GET", "/v1.51/plugins"}, {"POST", "/plugins/x/enable"},
 		{"POST", "/v1.51/swarm/init"}, {"POST", "/v1.51/services/create"}, {"GET", "/v1.51/nodes"},
 		{"GET", "/v1.51/tasks"}, {"POST", "/v1.51/secrets/create"}, {"POST", "/v1.51/configs/create"},

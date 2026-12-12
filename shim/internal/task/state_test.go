@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -189,5 +190,35 @@ func TestStartDriveDiscardBoundary(t *testing.T) {
 	}
 	if _, err := os.Lstat(imgDrop); !os.IsNotExist(err) {
 		t.Fatalf("unused fresh drive was not discarded on ErrBeforeExec: err=%v", err)
+	}
+}
+
+type failedRelayBackend struct{ startDriveBackend }
+
+func (*failedRelayBackend) RelayDockerAPI(string) (io.Closer, error) {
+	return nil, errors.New("relay unavailable")
+}
+
+func TestRelaySetupFailure(t *testing.T) {
+	for _, fresh := range []bool{true, false} {
+		s, err := NewService(context.Background(), nil, nil, &failedRelayBackend{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		task := newTask("relay", t.TempDir())
+		img := filepath.Join(t.TempDir(), "root.ext4")
+		if err := os.WriteFile(img, []byte("drive"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		task.Docker, task.Image, task.builtDrive = true, img, fresh
+		task.LaunchArgs = []string{dockerAPIArg}
+		s.task = task
+		if _, err := s.Start(context.Background(), &taskAPI.StartRequest{ID: task.ID}); err == nil {
+			t.Fatal("expected relay setup error")
+		}
+		_, err = os.Stat(img)
+		if task.guestKnows || task.builtDrive || (fresh && !os.IsNotExist(err)) || (!fresh && err != nil) {
+			t.Fatalf("fresh=%t: guestKnows=%t builtDrive=%t stat=%v", fresh, task.guestKnows, task.builtDrive, err)
+		}
 	}
 }

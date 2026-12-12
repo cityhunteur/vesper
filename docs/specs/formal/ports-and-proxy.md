@@ -47,7 +47,7 @@ See [index.md](index.md) for notation and [security-model.md](../../security/sec
 Given default loopback `bind_ip` and Docker binding `b = (host_ip, host_port, proto)`:
 
 1. If `proto not in {"tcp", "udp"}` -> status `unsupported`.
-2. If `host_ip in {"", "0.0.0.0", "::"}` -> target `Ok((bind_ip, host_port))`.
+2. If `host_ip in {"", "0.0.0.0", "::"}` -> target `Ok((bind_ip, host_port))` only if `bind_ip.is_loopback()`, otherwise `unsupported`.
 3. Else parse `addr = IpAddr::from_str(host_ip)`:
    - If `Ok(addr) && addr.is_loopback()` -> target `Ok((addr, host_port))`.
    - Otherwise -> status `unsupported`.
@@ -64,6 +64,13 @@ is_loopback_peer(peer) <=> peer.ip().to_canonical().is_loopback()
 This accepts `127.0.0.0/8`, `::1`, and IPv4-mapped `::ffff:127.0.0.0/104`, and rejects all non-loopback addresses.
 
 Fallback rule: ONLY when `bind(ip:port)` fails with `ErrorKind::PermissionDenied` AND `port < 1024` AND `ip.is_loopback()`, retry on `0.0.0.0:port` (IPv4) or `[::]:port` (IPv6) and record `peers = Some("loopback")` in `ports.json`. In both direct-loopback and fallback modes, every accepted TCP connection (`src/ports.rs:615`) and every received UDP datagram (`src/ports/udp.rs:246`) failing `is_loopback_peer(peer)` is dropped unconditionally before dialling the System VM bridge (UDP increments `counters.drops`).
+
+[Kani](../../../verification/addresses.rs) checks the production
+[address decisions](../../../src/ports/address.rs) against independent byte-prefix
+conditions for arbitrary IPv4, IPv6, port, flow and scope values. It covers the
+configured default as well as an explicitly parsed host address. Parsing,
+fallback socket behaviour and the ordering of async calls still require
+separate evidence.
 
 ## 4. TCP and UDP wire protocols
 
@@ -105,7 +112,7 @@ Landlock with seccomp available. Run these commands from the repository root.
 ```sh
 cargo install --locked --debug cargo-anneal@0.2.0-alpha.18
 cargo anneal setup
-make verify-udp
+make verify-anneal
 ```
 
 [Anneal](https://github.com/google/anneal) compiles
@@ -122,17 +129,26 @@ and execution environment. It does not establish equivalence to the macOS binary
 byte order, full round-trip correctness, short reads, allocations or the Go decoder.
 Run `cargo test --lib ports::udp` for the exhaustive Rust comparison and reader tests.
 
+[Kani 0.68.0](../../../verification/udp/kani.rs) checks the production pack and
+unpack functions for all seven-byte headers, including invalid inputs, and
+the encoder with arbitrary payloads up to eight bytes. Run `make verify-kani`.
+`make verify-wire` streams one patterned payload of each valid length from
+Rust to Go, compares both encoders and checks the Go reader, CLOSE and EOF.
+These tests complement the header proof. They leave the asynchronous reader
+and general payload copying outside the implementation proof.
+
 ### 4.3 Host and guest UDP flow-table state machines
 
 - Host (`src/ports/udp.rs`):
   - Receives into a `65508`-byte (`MAX_PAYLOAD + 1`) buffer; any datagram with `n > 65507` is dropped and increments `counters.drops` (`src/ports/udp.rs:240, 250-253`).
   - Maps `SocketAddr <-> flow_id` up to `MAX_FLOWS = 1024`.
-  - When full on a new client address, evicts the least-recently-used flow and enqueues `CLOSE(evicted_id)` on the unbounded `ctl` channel.
+  - When full on a new client address, evicts the least-recently-used flow and enqueues `CLOSE(evicted_id)` on the `ctl` channel (capacity 1024). A full or closed control queue ends the session.
   - Writer loop selects with `biased;` priority on `ctl` (`CLOSE`) over the bounded `DATA` channel (`cap = 256`; `try_send` drops excess datagrams rather than blocking the socket reader).
   - Idle reaper ticks at most every `5 s` and closes flows idle `>= 90 s`, emitting `CLOSE(id)` (`src/ports/udp.rs:120`).
-  - On stream disconnect, reconnects with exponential backoff `1 -> 2 -> 4 -> 8 -> 16 -> 30 s`; backoff resets to `1 s` only if the closed session lasted `>= 10 s`.
+  - Reader or writer exit ends the session. On stream disconnect, reconnects with exponential backoff `1 -> 2 -> 4 -> 8 -> 16 -> 30 s`; backoff resets to `1 s` only if the closed session lasted `>= 10 s`.
 - Guest (`shim/cmd/vesper-udp-relay/main.go`):
   - Maps `flow_id -> UDP socket` connected to `127.0.0.1:<host_port>`, up to `MaxFlows = 1280` (hard cap: new flows above `1280` are dropped without evicting active flows).
+  - The process exits on an input error, frame write error or flush failure.
   - Ignores `ECONNREFUSED` on UDP socket reads (ICMP port-unreachable does not tear down the flow).
   - Janitor runs every `10 s` and closes flows idle strictly `> 120 s` (`time.Since(f.last) > IdleClose`, `main.go:84`).
 
@@ -167,6 +183,6 @@ loop:
 |---|---|---|---|
 | `T-PRT-1` | **Loopback-only exposure**: no non-loopback host address is planned as `listening`; in both direct-loopback and privileged-port fallback modes, no non-loopback peer packet or connection ever triggers a bridge dial. | Kani / Verus | `TCB-1` (macOS kernel peer address reporting), `ADV-5`, Section 3. |
 | `T-PRT-2` | **UDP codec round-trip and rejection**: `encode` followed by `decode` is the identity on all valid `(Kind, FlowID, Payload)` with `len <= 65507` (and `len == 0` for `CLOSE`), and every malformed frame produces a fatal error without panic or out-of-bounds read. | Anneal / Lean 4 (header decision), Kani / Verus (remaining) | `src/ports/udp.rs`. |
-| `T-PRT-3` | **Bounded concurrency and memory**: per-port TCP connections `<= 64`; host UDP flows `<= 1024`; guest UDP flows `<= 1280`; host UDP pending `DATA` frames `<= 256`. | TLA+ | Section 4. |
+| `T-PRT-3` | **Bounded concurrency and memory**: per-port TCP connections `<= 64`; host UDP flows `<= 1024`; guest UDP flows `<= 1280`; host UDP queued `DATA` frames `<= 256` and queued `CLOSE` frames `<= 1024`, excluding the in-flight write. | Z3 / TLA+ | Section 4. |
 | `T-PRT-4` | **Known bound (`flow_id` ABA on `2^32` wrap)**: `FlowID` is an un-versioned `u32`; after `2^32` flow creations in a single uninterrupted session, a late `CLOSE(id)` could close a newly wrapped flow sharing the same ID. | Model note | `src/ports/udp.rs`; bounded by session reset on reconnect. |
-| `T-PRT-5` | **Known bound (write-half failure detection)**: host `session()` does not `select!` on `_writer` exit (stays open until `reader` sees EOF), and guest `r.send()` ignores write/flush errors until the read loop exits. | Model note | `src/ports/udp.rs`, `shim/cmd/vesper-udp-relay/main.go`. |
+| `T-PRT-5` | **Known bound (write-half failure detection)**: a blocked write without an error has no independent deadline. Both sides terminate the session on a reported write failure. | Model note | `src/ports/udp.rs`, `shim/cmd/vesper-udp-relay/main.go`. |

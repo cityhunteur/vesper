@@ -1,0 +1,112 @@
+# Verify the Vesper control plane and runtime
+
+## Purpose / Big Picture
+
+For GH #53, track the properties of all eight subsystems under docs/specs/formal,
+starting from the host UDP predicate verified in PR #342. Make each claim
+reproducible and distinguish model assumptions from implementation evidence.
+
+## Progress
+
+- [x] (2026-12-12 06:30Z) Merge PR #342 after checking its receipts and nine CI checks.
+- [x] (2026-12-12 06:40Z) Map proof targets and known limitations to sources, assumptions and evidence.
+- [ ] Verify UDP wire encoding, rejection and payload preservation.
+- [x] (2026-12-12 06:42Z) Check initial models for sizing, admission, policy and lifecycle properties.
+- [x] (2026-12-12 06:50Z) Require a partial check for each of 31 targets and map all 16 bounds.
+- [ ] Close remaining implementation gaps and compose system-level theorems.
+
+## Surprises & Discoveries
+
+T-UNFS-1 is a prose theorem outside the tables. T-MEM-5 needs a kernel audit.
+An inventory based only on table rows or theorem numbers misses these distinctions.
+
+The old method substring match admitted combined Docker method tokens. A
+regression test failed before exact membership was enforced. The pre-session
+relay setup failure also discards unused fresh drives. The spec now records
+this branch and the task tests distinguish fresh and existing drives.
+
+The wildcard binding path trusted a caller-supplied default. It now checks
+loopback even for this case. Kani verifies parsed addresses and peer filters.
+The host CLOSE queue could grow under churn. It now resets the session at
+overflow, and both host and guest react to write errors. A blocked write
+without an error remains open under T-PRT-5.
+
+The unconditional OOM claim in T-MEM-5 has a score counterexample. See
+memadmit.md section 5.1. SYS-06 cannot rely on absolute class priority.
+
+## Decision Log
+
+Keep the existing Anneal proof and add complementary checks where the code
+uses data types, languages or concurrency outside its scalar Rust profile.
+Require an independent implementation check before crediting a model as code.
+
+## Outcomes & Retrospective
+
+The gate maps all 47 catalogue entries. TLC reached 496 lifecycle, seven
+ownership and 45 session states. Each of four guard changes caused its
+expected invariant violation. The Rust and Go codec tests cover all legal
+lengths, but a full-size symbolic array exhausted the practical local memory
+budget. Kani covers the header and payloads through eight bytes. The remaining
+copy proof needs a symbolic index or a verified slice contract.
+
+This plan remains active while any subsystem lacks implementation proofs.
+
+## Context and Orientation
+
+Read docs/specs/formal/index.md, docs/security/security-model.md, src/README.md,
+shim/README.md, docs/internals/control-plane.md, docs/internals/shim-and-guest.md
+and docs/contribute/testing.md. Each T-* names a property or documented bound.
+TCB-* names an assumption in the trusted computing base.
+
+## Plan of Work
+
+Check the inventory against the normative text. Use the production UDP module
+in a Rust verifier. Check the sizing formula against the Go shim. Model ledger
+and lifecycle transitions including rejection, rollback and crash paths.
+Connect each result to its source and run checks in CI. For each remaining
+obligation, prove the implementation refines its model or document the gap.
+Review the known bounds before composing isolation, availability and API claims.
+
+The ten system goals and dependencies are in verification/obligations.toml.
+Close the proof gaps in the following order.
+
+1. Complete codec copying and async error handling, loopback planning and
+   bounded relay queues. Check adapter calls against their contracts.
+2. Connect the arithmetic and policy models to Go, shell and syscall traces.
+   Cover URI parsing, body predicates, upgrade handling, worker identity,
+   client disconnects, cgroup failure paths, OOM ordering and lock coverage.
+3. Check the volume parser, cross-recreation identity, UNFS stores and
+   mutating RPCs. Model the excluded macOS rename windows separately.
+4. Verify model error precedence, lease allocation, process identity,
+   DNS and recovery against the pinned implementations. Extend the bounded
+   lifecycle checks to induction and conditional progress with fairness.
+5. Resolve or explicitly retain each of the 16 bounds in every dependent
+   claim. Prove composition across host, shim, VM and guest interfaces.
+   Validate assumptions against the pinned runtime and repeat on changes.
+
+## Concrete Steps
+
+From the repository root run make verify, make lint, cargo test,
+python3 harness/check_docs.py and python3 scripts/harness/check_structure.py --root .
+Record the output under .symphony/runs/GH-53-formal/current/.
+
+## Validation and Acceptance
+
+Require exact inventory coverage, runnable checks, rejection of deliberate
+regressions, fresh untainted receipts and green CI. Completion of the entire
+programme requires reviewed machine proofs with all assumptions discharged
+or explicitly retained. A finite state search alone cannot establish that.
+
+## Idempotence and Recovery
+
+Rerun verification in a fresh checkout. Revert a failing change as a unit.
+Preserve previous receipts in the issue bundle before rerunning.
+
+## Artifacts and Notes
+
+Keep the CI report and proof receipts with the commit that generated them.
+
+## Interfaces and Dependencies
+
+Verification tools are development dependencies only. Preserve the UDP wire
+format, CLI, published socket behaviour and Docker policy.

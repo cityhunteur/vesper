@@ -1,5 +1,6 @@
 //! Where a published port listens and which peers it serves (D-126, TD-109).
 
+pub use super::address::is_loopback_peer;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use tokio::net::TcpListener;
 
@@ -31,12 +32,6 @@ pub fn bind_with_fallback<T>(
         }
         other => other.map(|t| (t, addr, false)),
     }
-}
-
-/// True for a peer on this host's loopback, also as an IPv4 address mapped into IPv6. A listener on all addresses
-/// serves no other peer: a client that uses one of the Mac's other addresses, from the Mac or the network, is closed.
-pub fn is_loopback_peer(peer: &SocketAddr) -> bool {
-    peer.ip().to_canonical().is_loopback()
 }
 
 /// A TCP listener for a published port, as `TcpListener::bind` makes one (address reuse on).

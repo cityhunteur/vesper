@@ -2,32 +2,29 @@ name: Anneal
 
 on:
   pull_request:
-    paths:
-      - src/ports/udp.rs
-      - src/ports/udp/**
-      - verification/udp/**
-      - Makefile
-      - .github/workflows/anneal.yml
   push:
     branches: [main]
-    paths:
-      - src/ports/udp.rs
-      - src/ports/udp/**
-      - verification/udp/**
-      - Makefile
-      - .github/workflows/anneal.yml
 
 permissions:
   contents: read
 
 jobs:
-  udp:
+  formal:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: shim/go.mod
+          cache-dependency-path: shim/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install z3-solver==4.15.4.0
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.0"
@@ -35,10 +32,16 @@ jobs:
         run: |
           cargo install --locked --debug cargo-anneal@0.2.0-alpha.18
           cargo anneal setup </dev/null
-      - run: make verify-udp
+      - name: Install Kani
+        run: |
+          cargo install --locked kani-verifier@0.68.0
+          cargo kani setup
+      - run: make verify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: udp-receipt
-          path: target/verification/udp*.json
+          name: formal-verification
+          path: |
+            target/verification/*.json
+            target/verification/*.log
           if-no-files-found: error

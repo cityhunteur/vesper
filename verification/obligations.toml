@@ -1,0 +1,123 @@
+# Keys are stable IDs in docs/specs/formal. Each entry names the principal
+# implementation file. The normative sections list the other participants.
+# No entry here can confer "verified" status.
+[targets]
+T-DRO-1 = "shim/internal/dockerro/dockerro.go"
+T-DRO-2 = "shim/internal/dockerro/dockerro.go"
+T-DRO-3 = "shim/internal/dockerro/dockerro.go"
+T-DRO-4 = "shim/internal/dockerro/dockerro.go"
+T-DRO-5 = "shim/cmd/vesper-docker-ro/main.go"
+T-MEM-1 = "systemvm/overlay/usr/local/bin/vesper-memadmit"
+T-MEM-2 = "systemvm/overlay/usr/local/bin/vesper-microvm"
+T-MEM-3 = "shim/internal/backend/warm_handoff_linux.go"
+T-MEM-4 = "shim/internal/bundle/size.go"
+T-MEM-5 = "systemvm/overlay/usr/local/bin/vesper-microvm"
+T-AZ-1 = "shim/internal/authz/policy.go"
+T-AZ-2 = "shim/internal/authz/policy.go"
+T-AZ-3 = "shim/internal/authz/policy.go"
+T-VOL-1 = "systemvm/overlay/usr/local/bin/vesper-microvm"
+T-VOL-2 = "shim/internal/volumes/volumes.go"
+T-VOL-3 = "shim/cmd/vesper-console/volumes_linux.go"
+T-VOL-4 = "shim/cmd/vesper-console/volumes_linux.go"
+T-PRT-1 = "src/ports/address.rs"
+T-PRT-2 = "src/ports/udp.rs"
+T-PRT-3 = "src/ports/udp.rs"
+T-VPD-1 = "src/api.rs"
+T-VPD-2 = "systemvm/overlay/usr/local/bin/vesper-agent"
+T-VPD-3 = "systemvm/overlay/usr/local/bin/vesper-vesperd"
+T-UNFS-1 = "third_party/unfs3/patches/0006-protect-by-identity.patch"
+T-UNFS-2 = "third_party/unfs3/patches/0006-protect-by-identity.patch"
+T-UNFS-3 = "shim/internal/unfs/protect.go"
+T-SHM-1 = "shim/cmd/vesper-console/configure_linux.go"
+T-SHM-2 = "shim/internal/backend/warm_handoff_linux.go"
+T-SHM-3 = "shim/internal/task/service.go"
+T-SHM-4 = "shim/internal/task/service.go"
+T-SHM-5 = "systemvm/overlay/usr/local/bin/vesper-microvm"
+
+[bounds]
+T-DRO-6 = "shim/internal/dockerro/peer_linux.go"
+T-MEM-6 = "systemvm/overlay/usr/local/bin/vesper-microvm"
+T-MEM-7 = "shim/internal/backend/warm_handoff_linux.go"
+T-AZ-4 = "shim/internal/authz/policy.go"
+T-AZ-5 = "shim/internal/authz/policy.go"
+T-AZ-6 = "shim/internal/authz/policy.go"
+T-AZ-7 = "shim/internal/authz/server.go"
+T-VOL-5 = "systemvm/overlay/usr/local/bin/vesper-microvm"
+T-VOL-6 = "systemvm/overlay/usr/local/bin/vesper-microvm"
+T-PRT-4 = "src/ports/udp.rs"
+T-PRT-5 = "src/ports/udp.rs"
+T-VPD-4 = "systemvm/overlay/usr/local/bin/vesper-vesperd"
+T-VPD-5 = "src/proxy/relay.rs"
+T-UNFS-4 = "shim/internal/unfs/protect.go"
+T-UNFS-5 = "shim/internal/unfs/anchor_linux.go"
+T-UNFS-6 = "shim/internal/unfs/reattach_linux.go"
+
+# These describe partial coverage only. Missing entries remain open.
+[checks.anneal]
+T-PRT-2 = "Production kind and length predicate, x86-64 Linux, negative control"
+
+[checks.kani]
+T-PRT-1 = "All IPv4 and IPv6 bind and peer decisions, after parsing"
+T-PRT-2 = "Production seven-byte header, encoder with symbolic payloads through eight bytes"
+
+[checks.wire]
+T-PRT-2 = "Rust and Go correspondence tests at all valid lengths, Rust async reader examples and a live Go relay"
+
+[checks.models]
+T-MEM-5 = "Counterexample to strict class priority and conditional Linux 6.12 score margins"
+T-SHM-5 = "DNS reply rule projection and port range separation"
+T-PRT-3 = "Per-session flow and queue counts, per-port TCP permit transitions and source limits"
+T-MEM-1 = "SMT aggregate budget induction and successful cgroup setup arithmetic"
+T-MEM-2 = "Acyclicity of documented blocking edges"
+T-MEM-4 = "SMT sizing arithmetic for positive reserved limits"
+T-DRO-3 = "SMT slot, stream, rejection and distinguished peer transition bounds"
+T-PRT-2 = "SMT pointwise payload identity and truncation for ideal stream operations"
+T-VPD-2 = "SMT reservation under accurate inclusive handler counts"
+T-VPD-3 = "SMT address arithmetic given distinct lease indices"
+
+[checks.policy]
+T-DRO-5 = "Static order of credential changes and dumpability request only"
+T-AZ-1 = "32 route declarations, abstract dispatch and Go policy tests"
+T-DRO-1 = "11 route declarations, method projection and Go proxy tests"
+
+[checks.sizing]
+T-MEM-4 = "Go SizeOf at both ends of every positive MiB interval for all CPU counts"
+
+[checks.tla]
+T-AZ-3 = "Sequential ownership, one volume and one container of each class"
+T-MEM-3 = "Warm rename under lock with successful rollback"
+T-VOL-1 = "Interleaved link and stat for one volume"
+T-VOL-4 = "Clean exit after successful abstract flush"
+T-UNFS-3 = "One protection record before attachment per task"
+T-SHM-1 = "Per-guest configuration attempts in the lifecycle model"
+
+T-SHM-3 = "One serialized exec port with an uncertain start or failed release"
+T-SHM-4 = "First-start discard boundary assuming truthful pre-execution errors"
+
+[checks.contracts]
+T-VPD-1 = "Rust route and state-guard contract tests with baseline checks"
+T-AZ-2 = "Go share bind and volume policy tests"
+T-DRO-2 = "Go tests of incoming Upgrade and upstream 101"
+T-DRO-4 = "Go tests of disconnected and quiet streams"
+T-VOL-2 = "Go ownership and preservation tests"
+T-UNFS-1 = "C protected identity and anchor eviction tests from the patch"
+T-UNFS-2 = "C parser examples including truncated, malformed and excess records"
+
+[checks.linux]
+T-VOL-2 = "Stale reseed rejection tests"
+T-VOL-3 = "Guest ext4 label, journal recovery bit and config tests"
+T-SHM-2 = "Live Unix peer UID and PID comparisons on Linux"
+
+# Composition goals. Dependencies are necessary conditions, never sufficient
+# for a proof. Include bounds that limit the scope of each intended claim.
+[system]
+SYS-01 = { goal = "Only loopback clients reach published services", needs = ["T-PRT-1", "T-PRT-2", "T-PRT-3", "T-PRT-4", "T-PRT-5"] }
+SYS-02 = { goal = "Docker read-only clients cannot mutate state", needs = ["T-DRO-1", "T-DRO-2", "T-DRO-5", "T-AZ-1"] }
+SYS-03 = { goal = "Docker policy preserves runtime isolation", needs = ["T-AZ-1", "T-AZ-2", "T-AZ-3", "T-AZ-4", "T-AZ-5", "T-AZ-6", "T-AZ-7"] }
+SYS-04 = { goal = "Shared files respect read-only policy", needs = ["T-UNFS-1", "T-UNFS-2", "T-UNFS-3", "T-UNFS-4", "T-UNFS-5", "T-UNFS-6", "T-AZ-2"] }
+SYS-05 = { goal = "Volume ownership and data survive task transitions", needs = ["T-VOL-1", "T-VOL-2", "T-VOL-3", "T-VOL-4", "T-VOL-5", "T-VOL-6", "T-AZ-3", "T-SHM-4"] }
+SYS-06 = { goal = "Memory admission conserves reservations", needs = ["T-MEM-1", "T-MEM-3", "T-MEM-4", "T-MEM-5", "T-MEM-6", "T-MEM-7"] }
+SYS-07 = { goal = "Tasks preserve execution and session identity", needs = ["T-SHM-1", "T-SHM-2", "T-SHM-3", "T-SHM-4", "T-MEM-3"] }
+SYS-08 = { goal = "Network leases and DNS preserve isolation", needs = ["T-VPD-3", "T-VPD-4", "T-SHM-5"] }
+SYS-09 = { goal = "Control-plane replies preserve the baseline contract", needs = ["T-VPD-1", "T-VPD-5"] }
+SYS-10 = { goal = "Finite requests retain capacity and can progress", needs = ["T-DRO-3", "T-DRO-4", "T-DRO-6", "T-MEM-2", "T-PRT-3", "T-VPD-2", "T-VPD-5"] }

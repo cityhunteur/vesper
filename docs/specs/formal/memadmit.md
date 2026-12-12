@@ -223,6 +223,26 @@ Directory safety guard on every lock acquisition (`vesper-memadmit:120-123`): `D
 | Shim unreserved microVMs and warm standbys | `0` (explicitly reset from inherited shim score) | `0` | `vesper-microvm:1198, 1343, 1367` |
 | Reapers and share notifier (`vesper-microvm-reaper`, `vesper-vesperd-reaper`, `vesper-share-notify`) | `0` | Outside `vesper-vms` | `init.d/vesper-*-reaper`, `vesper-share-notify` |
 
+### 5.1 Counterexample to strict class ordering
+
+The original T-MEM-5 claim that unreserved guests always precede reserved
+guests and then control services is false in the upstream
+[Linux 6.12 score calculation](https://github.com/torvalds/linux/blob/v6.12/mm/oom_kill.c#L179-L226).
+For ordinary eligible candidates in the same domain, let `B` be the sum of
+resident, swap and page table pages and `S = floor(totalpages / 1000)`.
+The score is `B + oom_score_adj * S`. For 1,000,000 pages an unreserved guest
+with 50,000 base pages scores 50,000. A reserved guest with 650,000 base
+pages scores 150,000 despite the adjustment. The score can therefore favour
+killing the reserved guest.
+
+[The model](../../../verification/models.py) checks that witness and a
+sufficient condition for the intended ordering. The reserved base must
+exceed the unreserved base by less than `500*S`, and the service base must
+exceed the reserved base by less than `400*S` (negative differences allowed).
+Eligibility, successful score writes, other selection paths and the exact
+Alpine kernel remain separate runtime assumptions. A system claim requiring
+absolute class priority remains blocked.
+
 ## 6. Global lock-ordering DAG
 
 Locks across the System VM admission and lifecycle plane:
@@ -259,6 +279,6 @@ Verified lock-nesting paths:
 | `T-MEM-2` | **Deadlock freedom**: no execution of `launch`, `cleanup`, `reap`, `warm_refill`, `warm_drain`, `tryWarmLaunch`, `FastDeleteDocker`, or `vesper-vesperd launch` can form a circular wait over `{L_mvm, L_vpd, L_wb, L_warm, L_mem, L_stat}`. | TLA+ | Strictly acyclic lock order plus `SIGKILL` preemption of `warm_refill` by `warm_drain`; `TCB-3`, `TCB-4`. |
 | `T-MEM-3` | **No ledger loss across warm handoff**: `transferJailAndMemAdmit` preserves `committed()` liveness across the rename from `slot` to `id` with no window where both `oldJail` and `newJail` are absent while `mem.lock` is unlocked. | TLA+ | `warm_handoff_linux.go:838-863` holds `L_mem` across both renames and refreshes `mtime`; `TCB-3`, `TCB-4`. |
 | `T-MEM-4` | **Sizing monotonicity and evenness**: for all `v in 1..=32` and `l in 1..=1 TiB`, `SizeOf` terminates without signed 64-bit overflow, returns an even `MemMiB >= 256 + 8*(v - 1)`, and is monotonically non-decreasing in `l` and `v`. | Lean 4 / Kani | Exact integer bounds in Section 3.1. |
-| `T-MEM-5` | **OOM kill ordering**: under System VM memory pressure outside `vesper-vms`, the kernel OOM killer targets unreserved microVMs (`oom_score_adj = 0`) before reserved microVMs (`-500`) and before control-plane daemons (`-900`). | Audit / model note | `TCB-3` (Linux OOM badness score); note that reapers and `vesper-share-notify` run at `oom_score_adj = 0` (`init.d/vesper-*-reaper`). |
+| `T-MEM-5` | **OOM kill ordering**: strict class priority is refuted. Section 5.1 gives sufficient conditions for score ordering. | Z3 / kernel audit | `TCB-3` (Linux OOM badness score); note that reapers and `vesper-share-notify` run at `oom_score_adj = 0` (`init.d/vesper-*-reaper`). |
 | `T-MEM-6` | **Known bound (`--snapshot-room` without `--reserve-memory`)**: books `ceiling'(M) + outside` against `budget` but sets `res_min = 0` (`vesper-microvm:1487-1489`), so the snapshot-room guest is protected from admission overcommit but not from kernel reclaim (`memory.min = 0`). | Model note | By design for unreserved snapshot workloads. |
 | `T-MEM-7` | **Known bound (stale `memory.min` after `FastDeleteDocker` on reserved cold containers)**: `FastDeleteDocker` (`warm_handoff_linux.go:584`) unlinks `shim.<id>` via `releaseMemAdmit` without running `vesper-memadmit setup`, so if the deleted container was cold-launched with `--reserve-memory`, `PARENT/memory.min` and `PARENT/firecracker/memory.min` stay at the prior sum until the next `vesper-memadmit` `acquire`/`release`/`setup` reconciles them. | Model note | `warm_handoff_linux.go:467-586, 865-876`; ledger admission sum `sum_bytes` is immediately updated. |
