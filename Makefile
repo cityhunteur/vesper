@@ -55,12 +55,13 @@ verify-udp: verify-anneal verify-kani verify-wire
 verify-kani:
 	mkdir -p target/verification
 	kani --target-dir target/verification --output-format terse verification/udp/kani.rs
+	kani --target-dir target/verification --output-format terse verification/addresses.rs
 
 verify-wire:
 	mkdir -p target/verification
 	rustc --edition 2024 -O verification/udp/wire.rs -o target/verification/wire
 	cd shim && VESPER_WIRE_DRIVER="$(CURDIR)/target/verification/wire" go test -v -count=1 -tags formal ./internal/udpframe
-	$(CARGO) test --lib ports::udp
+	$(CARGO) test --lib ports::
 
 verify-anneal:
 	mkdir -p target/verification

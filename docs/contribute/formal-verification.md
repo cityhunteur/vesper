@@ -51,7 +51,7 @@ mode. CI publishes the report, logs and Anneal receipts as `formal-verification`
 | Target | What the check establishes | Remaining assumption or gap |
 |---|---|---|
 | verify-anneal | Lean proof of the production header decision. Requires the pinned audit, source hashes and an audit failure for 65508. | Standalone selected unit under Anneal semantics. |
-| verify-kani | Both directions of the seven-byte production header codec and arbitrary payloads up to eight bytes. | Allocation, longer payloads and async I/O remain open. |
+| verify-kani | Parsed bind and peer addresses, both directions of the seven-byte production header codec and arbitrary payloads up to eight bytes. | Allocation, longer payloads and async I/O remain open. |
 | verify-wire | One Rust-to-Go example per legal length plus CLOSE, EOF and Rust reader tests. | Test vectors sample payload contents. |
 | verify-models | Z3 checks satisfiable premises and unsatisfiable negations for sizing, ledger steps, proxy slots, stream arithmetic, handler reserve and lease offsets. Also sorts the documented wait graph. | Exact reads, successful setup, complete lock paths, accurate counts and distinct leases are assumptions. The formulas model the code by hand. |
 | verify-sizing | Go SizeOf at both ends of every positive MiB interval through 1 TiB for 1–32 CPUs. | Interior points, open sizing and shell correspondence need implementation proofs. |

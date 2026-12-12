@@ -65,6 +65,8 @@ def validate_log(check, output):
         "kani": (
             "Checking harness all_wire_headers",
             "Checking harness short_payloads",
+            "Checking harness binding_addresses",
+            "Checking harness peer_addresses",
             "2 successfully verified harnesses, 0 failures, 2 total",
         ),
         "sizing": ("--- PASS: TestReservedSizingIntervals",),

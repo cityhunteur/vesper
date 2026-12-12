@@ -19,7 +19,7 @@ T-VOL-1 = "systemvm/overlay/usr/local/bin/vesper-microvm"
 T-VOL-2 = "shim/internal/volumes/volumes.go"
 T-VOL-3 = "shim/cmd/vesper-console/volumes_linux.go"
 T-VOL-4 = "shim/cmd/vesper-console/volumes_linux.go"
-T-PRT-1 = "src/ports/listen.rs"
+T-PRT-1 = "src/ports/address.rs"
 T-PRT-2 = "src/ports/udp.rs"
 T-PRT-3 = "src/ports/udp.rs"
 T-VPD-1 = "src/api.rs"
@@ -57,6 +57,7 @@ T-UNFS-6 = "shim/internal/unfs/reattach_linux.go"
 T-PRT-2 = "Production kind and length predicate, x86-64 Linux, negative control"
 
 [checks.kani]
+T-PRT-1 = "All IPv4 and IPv6 bind and peer decisions, after parsing"
 T-PRT-2 = "Production seven-byte header, encoder with symbolic payloads through eight bytes"
 
 [checks.wire]

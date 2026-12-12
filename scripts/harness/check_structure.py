@@ -72,6 +72,7 @@ RULES: Dict[str, Set[str]] = {
     "src/proxy.rs": {"buildinfo", "platform"},
     "src/proxy/relay.rs": set(),
     "src/ports.rs": set(),
+    "src/ports/address.rs": set(),
     "src/ports/listen.rs": set(),
     "src/ports/udp.rs": set(),
     "src/ports/udp/codec.rs": set(),

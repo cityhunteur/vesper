@@ -47,7 +47,7 @@ See [index.md](index.md) for notation and [security-model.md](../../security/sec
 Given default loopback `bind_ip` and Docker binding `b = (host_ip, host_port, proto)`:
 
 1. If `proto not in {"tcp", "udp"}` -> status `unsupported`.
-2. If `host_ip in {"", "0.0.0.0", "::"}` -> target `Ok((bind_ip, host_port))`.
+2. If `host_ip in {"", "0.0.0.0", "::"}` -> target `Ok((bind_ip, host_port))` only if `bind_ip.is_loopback()`, otherwise `unsupported`.
 3. Else parse `addr = IpAddr::from_str(host_ip)`:
    - If `Ok(addr) && addr.is_loopback()` -> target `Ok((addr, host_port))`.
    - Otherwise -> status `unsupported`.
@@ -64,6 +64,13 @@ is_loopback_peer(peer) <=> peer.ip().to_canonical().is_loopback()
 This accepts `127.0.0.0/8`, `::1`, and IPv4-mapped `::ffff:127.0.0.0/104`, and rejects all non-loopback addresses.
 
 Fallback rule: ONLY when `bind(ip:port)` fails with `ErrorKind::PermissionDenied` AND `port < 1024` AND `ip.is_loopback()`, retry on `0.0.0.0:port` (IPv4) or `[::]:port` (IPv6) and record `peers = Some("loopback")` in `ports.json`. In both direct-loopback and fallback modes, every accepted TCP connection (`src/ports.rs:615`) and every received UDP datagram (`src/ports/udp.rs:246`) failing `is_loopback_peer(peer)` is dropped unconditionally before dialling the System VM bridge (UDP increments `counters.drops`).
+
+[Kani](../../../verification/addresses.rs) checks the production
+[address decisions](../../../src/ports/address.rs) against independent byte-prefix
+conditions for arbitrary IPv4, IPv6, port, flow and scope values. It covers the
+configured default as well as an explicitly parsed host address. Parsing,
+fallback socket behaviour and the ordering of async calls still require
+separate evidence.
 
 ## 4. TCP and UDP wire protocols
 

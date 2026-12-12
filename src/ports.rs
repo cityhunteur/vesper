@@ -13,6 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, UnixStream};
 use tokio::task::JoinHandle;
 
+mod address;
 pub mod listen;
 pub mod udp;
 
@@ -148,16 +149,17 @@ pub fn plan_binding(bind_ip: IpAddr, b: &Binding) -> Result<SocketAddr, String> 
             b.proto
         ));
     }
-    match b.host_ip.as_str() {
-        "" | "0.0.0.0" | "::" => Ok(SocketAddr::new(bind_ip, b.host_port)),
-        ip => match ip.parse::<IpAddr>() {
-            Ok(addr) if addr.is_loopback() => Ok(SocketAddr::new(addr, b.host_port)),
-            Ok(_) => Err(format!(
-                "host ip {ip} is not loopback; only localhost publishing is supported"
-            )),
-            Err(_) => Err(format!("host ip {ip:?} is not an address")),
-        },
-    }
+    let requested = match b.host_ip.as_str() {
+        "" | "0.0.0.0" | "::" => None,
+        ip => Some(
+            ip.parse::<IpAddr>()
+                .map_err(|_| format!("host ip {ip:?} is not an address"))?,
+        ),
+    };
+    address::plan(bind_ip, requested, b.host_port).ok_or_else(|| {
+        let ip = requested.unwrap_or(bind_ip);
+        format!("host ip {ip} is not loopback; only localhost publishing is supported")
+    })
 }
 
 /// Minimal HTTP/1.1 client over the Docker unix socket: returns `(status, body)` for a
@@ -709,6 +711,9 @@ mod tests {
             host_port: 8080,
         };
         let lo = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        for wildcard in ["", "0.0.0.0", "::"] {
+            assert!(plan_binding(IpAddr::V4(Ipv4Addr::UNSPECIFIED), &tcp(wildcard)).is_err());
+        }
         assert_eq!(
             plan_binding(lo, &tcp("0.0.0.0")).unwrap().to_string(),
             "127.0.0.1:8080"
