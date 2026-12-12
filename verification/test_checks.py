@@ -61,6 +61,13 @@ proved (model) T-MEM-5 former guest reversal corrected
         with self.assertRaisesRegex(ValueError, "Go worker verified"):
             validate_log("policy", "Go policy verified\nGo policy mutant rejected")
 
+    def test_abstract_dispatch_is_insufficient(self):
+        with self.assertRaisesRegex(ValueError, "T-AZ-1"):
+            replay("T-AZ-1", "proved (model) T-AZ-1 default deny")
+        gaps = proof_gaps(self.registry, {"T-AZ-1/dispatch"})
+        self.assertIn("T-AZ-1", gaps["system"]["SYS-02"])
+        self.assertIn("T-AZ-1", gaps["system"]["SYS-03"])
+
     def test_unchecked_url_segments(self):
         for path in ("/a?query", "/a#fragment", "/%2e", "/a/..", "/.*", "rel", "/a//b"):
             with self.subTest(path=path), self.assertRaises(ValueError):

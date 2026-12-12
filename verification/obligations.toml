@@ -81,7 +81,7 @@ T-VPD-3 = "SMT address arithmetic given distinct lease indices"
 [checks.policy]
 T-DRO-2 = "Go syntax and control flow proof for the HTTP handler under TCB-4"
 T-DRO-5 = "Gobra credential predicate and worker entry checks with syscall assumptions"
-T-AZ-1 = "32 route declarations, abstract dispatch and Go policy tests"
+T-AZ-1 = "Checked envelope and URI guards, 32 ordered route declarations, dispatch and contract tests"
 T-DRO-1 = "Ordered route table, URL alphabet, Gobra admission and checked request construction"
 
 [checks.sizing]

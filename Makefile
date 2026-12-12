@@ -58,6 +58,7 @@ verify-standby:
 	cd shim && go test -race -count=1 -v ./cmd/vesper-console -run '^TestConfigureFinality$$'
 
 verify-policy:
+	python3 -B verification/callers.py T-AZ-1
 	python3 -B verification/callers.py T-DRO-1
 	python3 -B verification/callers.py T-DRO-5
 	python3 -B verification/gobra.py worker

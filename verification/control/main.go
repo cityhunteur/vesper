@@ -120,6 +120,8 @@ func renderPackage(x ast.Expr) string {
 
 func main() {
 	switch os.Args[1] {
+	case "T-AZ-1":
+		authz()
 	case "T-DRO-1":
 		forward()
 	case "T-DRO-5":

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import re
-from z3 import And, Bool, If, Ints, Not, Or, String
+from z3 import And, Bool, Bools, If, Ints, Not, Or, String
 from models import prove
 
 
@@ -60,8 +60,19 @@ def authz():
     # Each path match and route-specific decision is an independent
     # Boolean. This over-approximates possible URI and body combinations.
     method = String("method")
-    canonical = Bool("canonical")
-    envelope = Bool("valid_envelope")
+    # Execute the checked handler's bounded read and error assignments.
+    # Model short reads on error independently of the envelope length.
+    limit = 4 << 20
+    size, partial = Ints("size partial")
+    read_ok, decoded = Bools("read_ok decoded")
+    count = If(read_ok, If(size > limit + 1, limit + 1, size), partial)
+    failed = If(And(read_ok, count > limit), True, Not(read_ok))
+    failed = If(Not(failed), Not(decoded), failed)
+    envelope = Not(failed)
+    parsed, host, scheme, absolute, clean = Bools("parsed host scheme absolute clean")
+    version, root = Bools("version root_after_strip")
+    malformed = Or(Not(parsed), host, scheme, Not(absolute))
+    canonical = If(malformed, False, If(Not(clean), False, Not(And(version, root))))
     allowed = False
     matched = []
     denied = []
@@ -75,13 +86,32 @@ def authz():
         allowed = If(matched[i], ok, allowed)
     decision = And(envelope, canonical, allowed)
     prove(
+        "T-AZ-1 envelope exact bound",
+        size >= 0,
+        envelope == And(read_ok, decoded, size <= 4194304),
+    )
+    prove(
         "T-AZ-1 default deny",
-        Or(Not(envelope), Not(canonical), Not(Or(*matched))),
+        And(
+            size >= 0,
+            Or(
+                Not(read_ok),
+                Not(decoded),
+                size > 4194304,
+                Not(parsed),
+                host,
+                scheme,
+                Not(absolute),
+                Not(clean),
+                And(version, root),
+                Not(Or(*matched)),
+            ),
+        ),
         Not(decision),
     )
     prove(
         "T-AZ-1 first matching check cannot be bypassed",
-        And(envelope, canonical, Or(*denied)),
+        And(size >= 0, envelope, canonical, Or(*denied)),
         Not(decision),
     )
 

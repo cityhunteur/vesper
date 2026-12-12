@@ -6,6 +6,16 @@ from pathlib import Path
 import subprocess
 
 INPUTS = {
+    "T-AZ-1": (
+        12,
+        "shim/internal/authz/policy.go",
+        "shim/internal/authz/server.go",
+        "shim/internal/authz/defaultruntime.go",
+        "shim/internal/authz/honesty.go",
+        "shim/internal/authz/store.go",
+        "docs/specs/formal/authz.md",
+        "verification/policy.py",
+    ),
     "T-DRO-1": (
         8,
         "shim/internal/dockerro/dockerro.go",
@@ -31,15 +41,16 @@ INPUTS = {
 
 def receipt(key):
     mutations, *paths = INPUTS[key]
-    if key == "T-DRO-5":
+    if key in ("T-DRO-5", "T-AZ-1"):
+        package = Path(paths[0]).parent.relative_to("shim")
         files = subprocess.check_output(
-            ["go", "list", "-f", '{{join .GoFiles " "}}', "./cmd/vesper-docker-ro"],
+            ["go", "list", "-f", '{{join .GoFiles " "}}', f"./{package}"],
             cwd="shim",
             env=dict(os.environ, GOOS="linux", GOARCH="arm64", CGO_ENABLED="0"),
             text=True,
         ).split()
-        if sorted(files) != sorted(Path(p).name for p in paths):
-            raise ValueError("unexpected Linux worker inputs")
+        if sorted(files) != sorted(Path(p).name for p in paths if p.endswith(".go")):
+            raise ValueError(f"unexpected Linux {package} inputs")
     checker = sorted(Path("verification/control").glob("*.go"))
     line = subprocess.check_output(
         ["go", "run", *[f"../{p}" for p in checker], key], cwd="shim", text=True
@@ -57,6 +68,7 @@ def replay(key, output):
     if output.splitlines().count(line) != 1:
         raise ValueError(f"stale or missing {key} caller evidence")
     assumptions = {
+        "T-AZ-1": ["TCB-4", "TCB-6"],
         "T-DRO-1": ["TCB-4", "TCB-6"],
         "T-DRO-5": ["TCB-3", "TCB-4", "TCB-6"],
         "T-MEM-4": ["TCB-4"],
