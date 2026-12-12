@@ -34,7 +34,13 @@ def launchers(shim, api):
         r'    \[ "\$actual" = \1 \] \|\| launch_fail ',
         api,
     )
-    if not setting or api.count(ADJ) != 2:
+    if (
+        not setting
+        or api.count(ADJ) != 2
+        or not api.index("ERR firecracker missing")
+        < setting.start()
+        < api.index("ensure_dirs ||")
+    ):
         raise ValueError("missing vesperd score verification")
     with TemporaryDirectory() as tmp:
         # Replace /proc access and setsid. Never adjust a host process.
