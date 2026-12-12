@@ -42,7 +42,7 @@ var allow = Decision{Allow: true}
 type check func(u *url.URL, body []byte) Decision
 
 type route struct {
-	methods string // space-separated
+	methods []string
 	path    *regexp.Regexp
 	check   check
 }
@@ -51,7 +51,7 @@ type route struct {
 const seg = `[^/]+`
 
 func r(methods, pattern string, c check) route {
-	return route{methods: " " + methods + " ", path: regexp.MustCompile(`^` + pattern + `$`), check: c}
+	return route{methods: strings.Fields(methods), path: regexp.MustCompile(`^` + pattern + `$`), check: c}
 }
 
 // routes is the allow-list, on paths with the API version removed. Swarm (/swarm, /services, /nodes, /tasks,
@@ -117,7 +117,7 @@ func Decide(req Request) Decision {
 		}
 	}
 	for _, rt := range routes {
-		if !strings.Contains(rt.methods, " "+req.Method+" ") || !rt.path.MatchString(p) {
+		if !slices.Contains(rt.methods, req.Method) || !rt.path.MatchString(p) {
 			continue
 		}
 		if rt.check == nil {

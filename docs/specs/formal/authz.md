@@ -26,7 +26,7 @@ Relied-on axioms: `TCB-3` (System VM Linux kernel), `TCB-4` (`dockerd` invokes `
 
 ## 2. Envelope, URI canonicalisation and route matching
 
-Envelope guard (`server.go:16, 44-56`): reads at most `maxMessage = 4194304` B (`4 MiB`). Any body exceeding `4 MiB` or failing JSON decode returns `{"Allow": false}` (fail closed).
+Envelope guard (`server.go:16, 44-56`): reads at most `maxMessage + 1` bytes to detect overflow. Any plugin envelope exceeding `maxMessage = 4194304` bytes or failing JSON decode returns `{"Allow": false}` (fail closed).
 
 Version prefix regex (`policy.go:99`): `VER_PFX = ^/v[0-9]+(\.[0-9]+)*(/|$)`.
 
@@ -35,7 +35,7 @@ Version prefix regex (`policy.go:99`): `VER_PFX = ^/v[0-9]+(\.[0-9]+)*(/|$)`.
 1. Parse `u, err = url.ParseRequestURI(req.URI)`. Deny if `err != nil || u.Host != "" || u.Scheme != "" || !HasPrefix(u.Path, "/")`.
 2. Let `p = u.Path`. Deny if `path.Clean(p) != p` (rejects `//`, `.`, `..`, and non-root trailing `/`).
 3. If `m = VER_PFX.FindString(p)` is non-empty, set `p = "/" + TrimPrefix(p, m)`. If `p == "/"`, deny.
-4. Scan the 32 entries of `routes` in order. On the first entry where `req.Method in rt.methods` and `rt.path` matches `p`, return `allow` if `rt.check == nil`, else `rt.check(u, req.Body)`.
+4. Scan the 32 entries of `routes` in order. On the first entry where `req.Method` equals one complete method token in `rt.methods` and `rt.path` matches `p`, return `allow` if `rt.check == nil`, else `rt.check(u, req.Body)`.
 5. If no entry matches, return `deny`.
 
 ### 2.1 Complete 32-entry allow-list (`policy.go:61-96`)
@@ -186,7 +186,7 @@ Evaluated in order; the first failing condition denies the request:
 
 | ID | Statement | Proof engine | Preconditions / bounds |
 |---|---|---|---|
-| `T-AZ-1` | **Default-deny soundness**: any request whose canonicalised `(method, path)` is not matched by entries 1..32, or whose URI has a scheme, host, uncleaned path, or non-JSON/oversized body (`> 4 MiB`), yields `Allow = false`. | Lean 4 / Verus | `TCB-4` (`dockerd` forwards verbatim request URI and method). |
+| `T-AZ-1` | **Default-deny soundness**: any request whose canonicalised `(method, path)` is not matched by entries 1..32, whose URI has a scheme, host or uncleaned path, or whose plugin envelope is invalid JSON or exceeds 4 MiB, yields `Allow = false`. | Lean 4 / Verus | `TCB-4` (`dockerd` forwards verbatim request URI and method). |
 | `T-AZ-2` | **No host-bind or raw-volume escape for `vesper` containers**: no `checkCreate` with effective runtime `"vesper"` permits a bind mount outside `{OnShare, IsDockerd}`, a `volumes/_data` host bind (`TD-108`), a direct bind of `docker-ro.sock` (`BUG-04`), privileged mode, host devices, `network=host`, or `container:` namespace sharing. | Lean 4 | Combined steps 5, 6, and 9 of Section 4.1. |
 | `T-AZ-3` | **Runtime-class volume disjointness (sequential)**: under sequential API execution, no named volume is simultaneously owned by a `vesper` container and mounted by a `vesper-runc` or `runc` container. | TLA+ | Sequential `create`/`start`; see TOCTOU bound 2 below for concurrent starts. |
 | `T-AZ-4` | **Known TOCTOU 1 (rename race on unresolved `checkStart`)**: if a container is renamed and started before `config.v2.json` flushes, `resolveContainer` returns `!found`. `checkStart` fails closed if any non-vesper container holds an owned volume, but falls through to allow if none does (relying on `dockerd` 404 or assuming no concurrent namespace-join rename). | Model note | `policy.go:480-493`. |
