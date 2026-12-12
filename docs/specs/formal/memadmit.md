@@ -178,8 +178,10 @@ sum_rvesp = sum(e.reserved for live e where owner == "vesperd")
 ```text
 cap'     = align64k(budget - out)
 require cap' > 0                               // else fail setup
-write PARENT/memory.max = cap' and verify readback == cap'
-// PARENT/memory.oom.group remains 0 (kill one guest, never all)
+if old_max == max or cap' < old_max:
+    require a valid memory.current reading <= cap'
+write PARENT/memory.max if changed and verify readback == cap'
+// memory.oom.group remains 0. Separate kills can happen in quick succession.
 
 su_rs    = align64k(rshim)
 su_rv    = align64k(rvesp)
@@ -203,7 +205,7 @@ Directory safety guard on every lock acquisition (`vesper-memadmit:120-123`): `D
      - If `now - old.mtime < 30`: reject `ERR busy` (exit 1).
      - Otherwise subtract `old` from `(sum_bytes, sum_out, sum_rshim/sum_rvesp)` (stale-id replacement).
    - If `sum_bytes + bytes > budget`: reject `ERR memory` (exit 1).
-   - Run `setup(sum_out + outside, nrshim, nrvesp)`; if it fails, leave `ledger` unchanged and return `ERR parent` (exit 1).
+   - Run `setup(sum_out + outside, nrshim, nrvesp)`. If observed usage exceeds a proposed lower cap, reject with `ERR memory` before changing the cap, minima or booking. Other setup failures return `ERR parent`. Neither adds a booking. The lock serializes ledger writers. Concurrent allocations can change usage between the check and the write.
    - Write `"bytes outside reserved"` to `$DIR/<owner>.<id>`.
 2. `release(owner, id)` (`vesper-memadmit:156-161`):
    - Unlink `$DIR/<owner>.<id>`, run `committed()`, and call `setup(sum_out, sum_rshim, sum_rvesp)` (ignoring setup error so `cap` remains safely conservative).
@@ -263,6 +265,16 @@ guest classes. Launch fails on a failed write or verification. Inheritance
 through the jailer, eligibility and other kernel selection paths remain
 runtime assumptions. A system claim requiring absolute class priority
 remains blocked.
+
+### 5.2 Lowering an active cap
+
+In an isolated test with two jailed Firecracker processes on Alpine
+6.12.115-0-virt, lowering the cap 32 MiB below observed usage killed the
+unreserved guest first. The kernel then selected the reserved guest before
+the first exit released enough pages. This is consistent with the
+[Linux 6.12 cap write loop](https://github.com/torvalds/linux/blob/v6.12/mm/memcontrol.c#L3858-L3918).
+The admission check in section 4.3 refused that reduction on replay. A score
+ordering cannot prove that a reserved guest survives a series of selections.
 
 ## 6. Global lock-ordering DAG
 

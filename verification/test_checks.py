@@ -35,8 +35,15 @@ class GateTests(unittest.TestCase):
             launchers(shim, api.replace("echo -500", "echo 0"))
 
     def test_oom_log_requires_counterexample(self):
-        with self.assertRaisesRegex(ValueError, "T-MEM-5"):
-            validate_log("models", "T-MEM-5 guest launch settings checked")
+        partial = """
+proved (model) T-MEM-1 preserve observed headroom on acquire
+T-MEM-5 guest launch settings checked
+proved (model) T-MEM-5 shared-cap guest scores
+proved (model) T-MEM-5 sufficient base-score margins
+proved (model) T-MEM-5 former guest reversal corrected
+"""
+        with self.assertRaisesRegex(ValueError, "T-MEM-5 global service counterexample"):
+            validate_log("models", partial)
 
     def test_duplicate(self):
         with self.assertRaisesRegex(ValueError, "duplicate"):

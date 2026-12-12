@@ -136,8 +136,9 @@ What a launch books depends on whether its task asked for memory (bounded overco
 - A task without one books an idle allowance `idle_of(mem) = 128 + (mem - 256) / 64` MiB (`128 MiB` for a 256 MiB
   guest; `131 MiB` for a 494 MiB guest). Ten such tasks fit the default 2 GiB System VM (`TD-100`).
 
-A guest without a limit can still grow to its ceiling. When the guests together reach the cap, the kernel kills one
-inside the parent (its task exits 137) and nothing outside it. Core System VM daemons (`dockerd`, `containerd`,
+A guest without a limit can still grow to its ceiling. A launch that would lower the shared cap below observed
+guest usage is refused before the cap changes. Usage can still rise after the check. At the shared cap the kernel
+can kill multiple guests in succession inside the parent (their tasks exit 137). Core System VM daemons (`dockerd`, `containerd`,
 `vesper-agent`, `vesper-authz`, `vesper-dns`, `vesper-docker-ro`, `vesper-docker-relay`, and `vesper-port-relay`) run
 with `oom_score_adj` `-900`, set where OpenRC starts their `supervise-daemon`, so a respawn keeps it, and
 `vesper-services` also sets it on the running daemons and their supervisors and says so on the console when that fails;

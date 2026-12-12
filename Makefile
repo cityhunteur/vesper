@@ -42,6 +42,7 @@ verify-contracts:
 	cd shim && go test -count=1 -v ./internal/volumes ./internal/authz ./internal/dockerro
 
 verify-linux:
+	$(CARGO) test --test bounds_helpers the_ledger_refuses_to_shrink_below_current_usage -- --exact --show-output
 	cd shim && go test -count=1 -v ./internal/warmpool ./internal/backend ./cmd/vesper-console -run '^Test(WarmClaimBeforeDispatch|UnconfiguredWarmControl|VerifyPeerIdentity|Ext4Label|CheckVolumesRefusesABadConfig|CheckPreservedVolumeRefusesStaleReseed)$$'
 
 verify-sizing:

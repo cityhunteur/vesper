@@ -84,6 +84,7 @@ def inventory(registry, specs):
 def validate_log(check, output):
     markers = {
         "models": (
+            "proved (model) T-MEM-1 preserve observed headroom on acquire",
             "T-MEM-5 guest launch settings checked",
             "proved (model) T-MEM-5 shared-cap guest scores",
             "proved (model) T-MEM-5 sufficient base-score margins",
@@ -124,6 +125,7 @@ def validate_log(check, output):
             "--- PASS: TestPreservedForAndSweepRemoved",
         ),
         "linux": (
+            "ledger cap guard exercised without root",
             "--- PASS: TestWarmClaimBeforeDispatch",
             "--- PASS: TestUnconfiguredWarmControl",
             "--- PASS: TestVerifyPeerIdentity",

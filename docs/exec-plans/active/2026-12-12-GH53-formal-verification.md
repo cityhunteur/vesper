@@ -22,6 +22,7 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 10:59Z) Check T-DRO-2 on the Go handler under TCB-4 and replay its proof on audit.
 - [x] (2026-12-12 11:28Z) Reserve the configuration claim before opening the listener and check dispatch, retries and rejected headers.
 - [x] (2026-12-12 11:33Z) Correct the shared-cap score reversal, prove conditional guest ordering and exercise cgroup selection on the pinned kernel.
+- [x] (2026-12-12 11:40Z) Reproduce consecutive Firecracker kills on cap reduction and reject proposals below observed usage.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries
@@ -45,8 +46,13 @@ memadmit.md section 5.1. SYS-06 cannot rely on absolute class priority.
 In a disposable Linux 6.12.115-0-virt VM the production launch helper
 gave a small unreserved worker +1000 and a large reserved worker -500.
 Lowering their shared cgroup limit killed just the unreserved worker.
-This used test processes. Nested Firecracker overcommit and inheritance
-through the jailer still require the full runtime suite.
+This used test processes. A second experiment used two nested jailed
+Firecracker v1.16.0 guests, a dummy network interface and disposable ext4
+drives. Both inherited the intended scores, mounted the root and configured
+once over vsock. Lowering the shared cap below usage killed both in order.
+With the admission guard a booking imposing that reduction was refused
+and both survived. The full Docker workload and concurrent charging during
+the cap write remain separate checks.
 
 The old ready file creation could succeed before close failed. A concurrent
 RUN could see readiness despite a configuration error. The console now links

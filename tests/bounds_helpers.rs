@@ -122,6 +122,14 @@ struct Ledger {
 #[cfg(target_os = "linux")] // only the Linux ledger test uses it
 impl Ledger {
     fn new(name: &str, mem_total_kib: u64) -> Ledger {
+        let ledger = Self::without_parent(name, mem_total_kib);
+        let parent = ledger.root.join("sys/fs/cgroup/vesper-vms");
+        fs::create_dir_all(&parent).unwrap();
+        fs::write(parent.join("memory.max"), "max\n").unwrap();
+        fs::write(parent.join("memory.current"), "0\n").unwrap();
+        ledger
+    }
+    fn without_parent(name: &str, mem_total_kib: u64) -> Ledger {
         let root = scratch(name);
         fs::create_dir_all(root.join("proc")).unwrap();
         fs::create_dir_all(root.join("sys/fs/cgroup")).unwrap();
@@ -310,11 +318,57 @@ fn the_ledger_caps_the_parent_cgroup_and_refuses_without_it() {
     let max = fs::read_to_string(parent.join("memory.max")).unwrap();
     assert_eq!(max.trim(), (1536 * MIB).to_string());
 
-    let l = Ledger::new("parent-blocked", 2 * 1024 * 1024);
+    let l = Ledger::without_parent("parent-blocked", 2 * 1024 * 1024);
     fs::write(l.root.join("sys/fs/cgroup/vesper-vms"), "not a directory").unwrap();
     let (rc, out) = l.run(&["acquire", "shim", "a", &(128 * MIB).to_string()]);
     assert!(rc == 1 && out.starts_with("ERR parent:"), "{out}");
     assert_eq!(l.committed(), (0, 0));
+}
+
+/// An outside booking must not force existing guests above a newly reduced cap.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_ledger_refuses_to_shrink_below_current_usage() {
+    if as_root() {
+        return;
+    }
+    let l = Ledger::new("live-pressure", 2 * 1024 * 1024);
+    let parent = l.root.join("sys/fs/cgroup/vesper-vms");
+    let current = parent.join("memory.current");
+    let max = parent.join("memory.max");
+    let book = (128 * MIB).to_string();
+    let outside = (32 * MIB).to_string();
+    let args = ["acquire", "shim", "new", &book, &outside];
+    assert_eq!(l.run(&["acquire", "shim", "live", &book, "0", &book]).0, 0);
+    fs::create_dir_all(l.jail("live")).unwrap();
+    let original = fs::read_to_string(&max).unwrap();
+    let cap = 1376 * MIB;
+    for (used, error) in [
+        (format!("{}\n", cap + 1), "ERR memory: current guest usage"),
+        ("bad\n".into(), "ERR parent:"),
+        (String::new(), "ERR parent:"),
+    ] {
+        fs::write(&current, used).unwrap();
+        let (rc, out) = l.run(&args);
+        assert_eq!(rc, 1, "{out}");
+        assert!(out.starts_with(error), "{out}");
+        assert_eq!(fs::read_to_string(&max).unwrap(), original);
+        assert_eq!(
+            fs::read_to_string(parent.join("memory.min"))
+                .unwrap()
+                .trim(),
+            book
+        );
+        assert_eq!(l.committed(), (128 * MIB, 1));
+    }
+    fs::write(&current, format!("{cap}\n")).unwrap();
+    assert_eq!(l.run(&args).0, 0);
+    assert_eq!(fs::read_to_string(&max).unwrap().trim(), cap.to_string());
+    // Increasing a cap must still work even if the usage reading failed.
+    fs::remove_file(current).unwrap();
+    assert_eq!(l.run(&["release", "shim", "new"]).0, 0);
+    assert_eq!(fs::read_to_string(max).unwrap(), original);
+    println!("ledger cap guard exercised without root");
 }
 
 /// Reserved bookings propagate hierarchical memory.min to vesper-vms and its owner cgroups, and release lowers it
