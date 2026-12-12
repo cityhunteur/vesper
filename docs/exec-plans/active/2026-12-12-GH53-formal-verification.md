@@ -24,6 +24,7 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 11:33Z) Correct the shared-cap score reversal, prove conditional guest ordering and exercise cgroup selection on the pinned kernel.
 - [x] (2026-12-12 11:40Z) Reproduce consecutive Firecracker kills on cap reduction and reject proposals below observed usage.
 - [x] (2026-12-12 17:26Z) Extend T-MEM-4 through CPU range insertion, quota rounding and the SizeOf call path. Check the parser rules against seven mutations and run the sizing intervals on arm64 Linux.
+- [x] (2026-12-12 17:31Z) Check worker credentials on Linux before adopting the listener. Verify the identity predicate and serving path. Reproduce worker restart with a private Docker API fixture.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries
@@ -58,6 +59,13 @@ the cap write remain separate checks.
 The old ready file creation could succeed before close failed. A concurrent
 RUN could see readiness despite a configuration error. The console now links
 the claim as its final action. The warm server now claims at startup so pre-claim errors cannot serve. T-SHM-1 requires the dispatch checker and Linux regressions. The proof relies on TCB-7. Retain full nested warm handoff as a separate integration check.
+
+The worker marker could select the serving branch before supervisor setup.
+In a disposable VM the supervisor also failed to resolve its executable
+after dropping privileges. Resolve it earlier and require each worker to
+validate its actual credentials and disable dumps. A first test fixture
+lacked normal device permissions. With the corrected fixture both worker
+generations ran as 10040 with just the mock upstream group and served a ping.
 
 ## Decision Log
 

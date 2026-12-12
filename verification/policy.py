@@ -115,8 +115,8 @@ def worker():
     base = Path("shim/cmd/vesper-docker-ro")
     src = (base / "main.go").read_text()
     for token in (
-        "const uid = 10040",
         "if st.Gid == 0 {",
+        "self, err := os.Executable()",
         "if os.Getuid() == 0 {",
         "syscall.Setgroups([]int{int(st.Gid)})",
         "syscall.Setgid(uid)",
@@ -124,7 +124,7 @@ def worker():
         "if syscall.Setuid(0) == nil {",
         "cmd := exec.Command(self)",
         "func worker(upstream string) {",
-        "notDumpable()",
+        "if err := prepareWorker(upstream); err != nil {",
         "net.FileListener(",
     ):
         _, found, src = src.partition(token)
@@ -135,7 +135,7 @@ def worker():
         not in (base / "dump_linux.go").read_text()
     ):
         raise ValueError("review worker dumpability")
-    print("T-DRO-5 worker setup source order")
+    print("T-DRO-5 supervisor setup source order")
 
 
 if __name__ == "__main__":

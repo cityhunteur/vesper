@@ -40,7 +40,13 @@ def validate_components(folder):
             raise ValueError(f"Verus input mismatch for {name}")
         verus.validate_result(record, name == "codec_mutant")
     for check, (src, companion, _, _, violation) in gobra.CHECKS.items():
-        output = (folder / f"verify-{check}.log").read_text()
+        group = "policy" if check == "worker" else check
+        output = (folder / f"verify-{group}.log").read_text()
+        if group == "policy":
+            # Two separate solver invocations share the policy log.
+            start = output.index(f"python3 -B verification/gobra.py {check}\n")
+            stop = output.index(f"Go {check} mutant rejected", start)
+            output = output[start:stop]
         paths = [Path("shim") / src]
         if companion:
             paths.append(Path("verification") / companion)

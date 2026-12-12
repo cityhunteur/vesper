@@ -36,6 +36,26 @@ func requires(source, rules string) bool {
 	if file.Name.Name != rule.Name.Name {
 		return false
 	}
+	// In the worker package, the only dockerro capabilities are its socket
+	// constant and the single Serve call in the checked worker declaration.
+	if file.Name.Name == "main" {
+		if len(file.Imports) != len(rule.Imports) {
+			return false
+		}
+		for _, decl := range file.Decls {
+			f, _ := decl.(*ast.FuncDecl)
+			for node := range ast.Preorder(decl) {
+				if sel, ok := node.(*ast.SelectorExpr); ok && renderPackage(sel.X) == "dockerro" {
+					if sel.Sel.Name == "Socket" {
+						continue
+					}
+					if f == nil || f.Name.Name != "worker" || sel.Sel.Name != "Serve" {
+						return false
+					}
+				}
+			}
+		}
+	}
 	counts := map[string]int{}
 	for _, decl := range file.Decls {
 		counts[canonical(decl)]++
@@ -80,8 +100,23 @@ func check(paths []string, rules []string, mutations []mutation) {
 	fmt.Printf("%s call paths checked, %d mutations rejected\n", os.Args[1], len(mutations))
 }
 
+func renderPackage(x ast.Expr) string {
+	for {
+		switch n := x.(type) {
+		case *ast.ParenExpr:
+			x = n.X
+		case *ast.Ident:
+			return n.Name
+		default:
+			return ""
+		}
+	}
+}
+
 func main() {
 	switch os.Args[1] {
+	case "T-DRO-5":
+		worker()
 	case "T-MEM-4":
 		sizing()
 	default:

@@ -16,10 +16,6 @@ import (
 	"github.com/cityhunteur/vesper/shim/internal/dockerro"
 )
 
-// uid is the user and group the service runs as: its own, shared with no other service, so that no other process
-// of the System VM may trace or signal it (council SEC-02). It has no entry in /etc/passwd and needs none.
-const uid = 10040
-
 // workerEnv marks the worker and carries dockerd's socket path to it.
 const workerEnv = "VESPER_DOCKER_RO_WORKER"
 
@@ -71,6 +67,12 @@ func main() {
 	if err := os.Chmod(listen, 0o666); err != nil {
 		fail(err)
 	}
+	// Resolve the pinned executable while /proc/self/exe is still readable.
+	// A credential change can make the link inaccessible on Linux.
+	self, err := os.Executable()
+	if err != nil {
+		fail(err)
+	}
 	if os.Getuid() == 0 {
 		if err := syscall.Setgroups([]int{int(st.Gid)}); err != nil {
 			fail(fmt.Errorf("setgroups: %w", err))
@@ -93,10 +95,6 @@ func main() {
 		fail(err)
 	}
 	l.(*net.UnixListener).SetUnlinkOnClose(false)
-	self, err := os.Executable()
-	if err != nil {
-		fail(err)
-	}
 	for {
 		cmd := exec.Command(self)
 		cmd.Env = []string{workerEnv + "=" + upstream}
@@ -110,7 +108,9 @@ func main() {
 
 // worker serves the socket it was given as descriptor 3.
 func worker(upstream string) {
-	notDumpable()
+	if err := prepareWorker(upstream); err != nil {
+		fail(err)
+	}
 	l, err := net.FileListener(os.NewFile(3, "listener"))
 	if err != nil {
 		fail(err)

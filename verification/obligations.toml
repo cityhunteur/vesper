@@ -80,7 +80,7 @@ T-VPD-3 = "SMT address arithmetic given distinct lease indices"
 
 [checks.policy]
 T-DRO-2 = "Go syntax and control flow proof for the HTTP handler under TCB-4"
-T-DRO-5 = "Static order of credential changes and dumpability request only"
+T-DRO-5 = "Gobra credential predicate and worker entry checks with syscall assumptions"
 T-AZ-1 = "32 route declarations, abstract dispatch and Go policy tests"
 T-DRO-1 = "11 route declarations, method projection and Gobra proof of the admission decision"
 
@@ -111,6 +111,7 @@ T-UNFS-1 = "C protected identity and anchor eviction tests from the patch"
 T-UNFS-2 = "C parser examples including truncated, malformed and excess records"
 
 [checks.linux]
+T-DRO-5 = "Linux identity and rejected worker startup tests"
 T-VOL-2 = "Stale reseed rejection tests"
 T-VOL-3 = "Guest ext4 label, journal recovery bit and config tests"
 T-SHM-2 = "Live Unix peer UID and PID comparisons on Linux"

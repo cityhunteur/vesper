@@ -129,6 +129,8 @@ def validate_log(check, output):
         ),
         "linux": (
             "ledger cap guard exercised without root",
+            "--- PASS: TestWorkerCredentials",
+            "--- PASS: TestWorkerRejectsUnprepared",
             "--- PASS: TestWarmClaimBeforeDispatch",
             "--- PASS: TestUnconfiguredWarmControl",
             "--- PASS: TestVerifyPeerIdentity",
@@ -143,7 +145,12 @@ def validate_log(check, output):
             "Checking harness peer_addresses",
             "2 successfully verified harnesses, 0 failures, 2 total",
         ),
-        "policy": ("Go policy verified", "Go policy mutant rejected"),
+        "policy": (
+            "Go policy verified",
+            "Go policy mutant rejected",
+            "Go worker verified",
+            "Go worker mutant rejected",
+        ),
         "sizing": (
             "Go sizing verified",
             "Go sizing mutant rejected",
@@ -205,6 +212,7 @@ def log_record(check, log, registry):
     record = dict(log=log.name, sha256=hashlib.sha256(log.read_bytes()).hexdigest())
     if check == "policy":
         record["protocol"] = check_protocol(output)
+        record["worker"] = replay("T-DRO-5", output)
     if check == "sizing":
         record["caller"] = replay("T-MEM-4", output)
     if check == "standby":
@@ -251,6 +259,8 @@ def build_report(mode, registry, entries, results):
         targets["T-MEM-4"] = results["sizing"]["caller"]
     if "policy" in results and "contracts" in results:
         targets["T-DRO-2"] = results["policy"]["protocol"]
+    if "policy" in results and "linux" in results:
+        targets["T-DRO-5"] = results["policy"]["worker"]
     if "standby" in results and "linux" in results:
         targets["T-SHM-1"] = results["standby"]["dispatch"]
     gaps = proof_gaps(registry, certified | targets.keys())

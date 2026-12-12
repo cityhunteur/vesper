@@ -53,6 +53,12 @@ proved (model) T-MEM-5 former guest reversal corrected
         self.assertIn("T-MEM-4", gaps["targets"])
         self.assertIn("T-MEM-4", gaps["system"]["SYS-06"])
 
+    def test_worker_requires_linux_and_identity_proof(self):
+        with self.assertRaisesRegex(ValueError, "T-DRO-5"):
+            replay("T-DRO-5", "Go worker verified")
+        with self.assertRaisesRegex(ValueError, "Go worker verified"):
+            validate_log("policy", "Go policy verified\nGo policy mutant rejected")
+
     def test_duplicate(self):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             inventory(self.registry, self.specs * 2)

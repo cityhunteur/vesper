@@ -35,7 +35,7 @@ Adversaries addressed: `ADV-1` (compromised microVM guest connecting on vsock po
 | `MaxStreams` | `48` | `shim/internal/dockerro/dockerro.go:39` |
 | `MaxPerClient` | `16` | `shim/internal/dockerro/dockerro.go:45` |
 | `MaxRejecting` | `16` (`MaxPerClient`) | `shim/internal/dockerro/dockerro.go:246` |
-| `WorkerUID`, `WorkerGID` | `10040`, `10040` | `shim/cmd/vesper-docker-ro/main.go:21` |
+| `WorkerUID`, `WorkerGID` | `10040`, `10040` | `shim/cmd/vesper-docker-ro/identity.go` |
 | `JailUID`, `JailGID` | `10000`, `10000` | `shim/internal/backend/docker_linux.go:49-50, 65` |
 | `ReadHeaderTimeout` | `10 s` | `shim/internal/dockerro/dockerro.go:242` |
 | `IdleTimeout` | `60 s` | `shim/internal/dockerro/dockerro.go:243` |
@@ -210,11 +210,25 @@ Rejection transition `reject(c)` (`dockerro.go:306-337`):
 Startup sequence (`shim/cmd/vesper-docker-ro/main.go:46-120`):
 
 1. Poll `syscall.Stat(upstream)` every `200 ms` up to `300` attempts (`60 s`). Fail if not `S_IFSOCK`.
-2. Group-0 refusal (`main.go:58-61`): require `st.Gid != 0`; otherwise exit 1 without creating the listening socket.
+2. Group-0 refusal (`main.go`): require `st.Gid != 0`; otherwise exit 1 without creating the listening socket.
 3. If `Lstat(listen)` succeeds and `Mode & ModeSocket != 0`, unlink `listen`. Bind Unix socket and `Chmod(listen, 0666)`.
-4. If `Getuid() == 0`: execute in exact order `Setgroups([st.Gid])`, `Setgid(10040)`, `Setuid(10040)`, and assert `Setuid(0) != nil` (exit 1 if root can be regained).
+4. Resolve the executable before changing credentials. If `Getuid() == 0`: execute in exact order `Setgroups([st.Gid])`, `Setgid(10040)`, `Setuid(10040)`, and assert `Setuid(0) != nil` (exit 1 if root can be regained).
 5. Supervisor clears unlink-on-close (`SetUnlinkOnClose(false)`) and loops: `exec` self with `VESPER_DOCKER_RO_WORKER=<upstream>` and listener fd as fd 3 (`ExtraFiles`), sleeping `1 s` after any worker exit.
-6. Worker calls `prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)` before serving fd 3.
+6. Each Linux worker requires a successful `prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)`.
+   Before adopting fd 3 it rechecks the upstream socket, real, effective and
+   saved user and group IDs and the supplementary group. A mismatch or
+   failed check terminates the worker, including on direct worker invocation.
+
+[The worker checker](../../../verification/control/worker.go) inspects the
+Linux service files and the only call to `dockerro.Serve`. It checks the
+complete path from the kernel observations through the exit branch and
+listener adoption. [Gobra checks the identity predicate](../../../shim/cmd/vesper-docker-ro/identity.go)
+for arbitrary inputs. The supervisor ordering check is supplementary. The
+proof applies independently to each serving worker, including restarts.
+It trusts Linux credential and prctl semantics (TCB-3), the Go libraries
+and stable Docker socket group (TCB-4), the pinned binary (TCB-6), and
+the checker. A failed worker need not become available. This establishes
+the identity at entry to service, not the eventual success of a restart.
 
 ## 7. Per-microVM vsock relay and `vesper-runc` swap
 
@@ -245,5 +259,5 @@ Startup sequence (`shim/cmd/vesper-docker-ro/main.go:46-120`):
 | `T-DRO-2` | **No protocol upgrade**: neither client-initiated `Upgrade` nor upstream `101 Switching Protocols` ever switches a connection to a raw bidirectional stream. | Go syntax and control flow | Steps 3 and 7 of Section 4; `TCB-4`. |
 | `T-DRO-3` | **Bounded resource reservation**: `slots <= 64`, `streams <= 48`, `forall k != "": held[k] <= 16`, `rejecting <= 16`. Under maximum `/events` stream load alone (`streams == 48`, zero idle keep-alive finite connections), at least `64 - 48 = 16` connection slots remain available for finite requests (note: 4 collaborating non-stream clients holding `16` keep-alive connections each can still saturate all `64` slots, `dockerro.go:44`). | TLA+ | Non-empty `peerKey`; `slotConn.Close` executes `sync.Once`. |
 | `T-DRO-4` | **Non-starvation of finite slots by gone stream clients**: once a client disconnects, its `/events` stream slot is released within `Grace` (`30 s`) and its per-microVM relay slot is released within `upstreamCloseGrace` (`1 s`) after upstream EOF. | TLA+ | `TCB-3`, `TCB-4` (kernel delivers EOF on peer close). |
-| `T-DRO-5` | **Non-root worker invariant**: when started as System VM root (`Getuid() == 0`), the worker process executes with `euid = ruid = suid = 10040`, `egid = rgid = sgid = 10040`, supplementary groups `[docker_gid]` where `docker_gid != 0`, and requests `PR_SET_DUMPABLE = 0` (`dump_linux.go:9` ignores `prctl` return error). | Verus / audit | `Getuid() == 0`; `TCB-3` (POSIX credential transitions and `prctl`). |
+| `T-DRO-5` | **Non-root worker invariant**: when started as System VM root (`Getuid() == 0`), the worker process executes with `euid = ruid = suid = 10040`, `egid = rgid = sgid = 10040`, supplementary groups `[docker_gid]` where `docker_gid != 0`, and successfully requests `PR_SET_DUMPABLE = 0` before serving. | Gobra / Go caller audit | `TCB-3`, `TCB-4`, `TCB-6` as detailed in section 6. |
 | `T-DRO-6` | **Known bound (single-client bucket for unnamed peers)**: peers whose `SO_PEERCRED` fails share the `"unnamed"` bucket (`cap = 16`); a host process running outside any 64-hex container cgroup uses `"pid:<pid>"` (each distinct PID gets its own 16-slot bucket). | Model note | `peer_linux.go:25-41`; all microVM relays run inside the shim process (one PID per container shim, so each microVM's relay is bounded by both `RelayMaxConnections = 8` and `MaxPerClient = 16`). |

@@ -19,6 +19,13 @@ CHECKS = {
         "n <= MaxPayload + 1",
         "Assertion ok ==",
     ),
+    "worker": (
+        "cmd/vesper-docker-ro/identity.go",
+        None,
+        "count == 1 && supplementary == docker && docker > 0\n}",
+        "count == 1 && supplementary == docker\n}",
+        "Assertion ok ==",
+    ),
     "policy": (
         "internal/dockerro/admission.go",
         None,

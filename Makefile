@@ -43,7 +43,7 @@ verify-contracts:
 
 verify-linux:
 	$(CARGO) test --test bounds_helpers the_ledger_refuses_to_shrink_below_current_usage -- --exact --show-output
-	cd shim && go test -count=1 -v ./internal/warmpool ./internal/backend ./cmd/vesper-console -run '^Test(WarmClaimBeforeDispatch|UnconfiguredWarmControl|VerifyPeerIdentity|Ext4Label|CheckVolumesRefusesABadConfig|CheckPreservedVolumeRefusesStaleReseed)$$'
+	cd shim && go test -count=1 -v ./internal/warmpool ./internal/backend ./cmd/vesper-console ./cmd/vesper-docker-ro -run '^Test(WorkerCredentials|WorkerRejectsUnprepared|WarmClaimBeforeDispatch|UnconfiguredWarmControl|VerifyPeerIdentity|Ext4Label|CheckVolumesRefusesABadConfig|CheckPreservedVolumeRefusesStaleReseed)$$'
 
 verify-sizing:
 	python3 -B verification/callers.py T-MEM-4
@@ -58,6 +58,8 @@ verify-standby:
 	cd shim && go test -race -count=1 -v ./cmd/vesper-console -run '^TestConfigureFinality$$'
 
 verify-policy:
+	python3 -B verification/callers.py T-DRO-5
+	python3 -B verification/gobra.py worker
 	cd shim && go run ../verification/upgrade.go
 	python3 -B verification/gobra.py policy
 	python3 -B verification/policy.py
