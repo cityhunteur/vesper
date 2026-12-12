@@ -52,7 +52,7 @@ budget() { echo $(( ( $(total) - $(reserve) ) / 65536 * 65536 )); }
 # (a launch's tmpfs jail copies, its share server): without that, the guests could fill the cap while those copies
 # took the reserve (council D-108 review). Fails, so the caller refuses the launch, when any of it cannot be made or
 # read back: a guest outside the parent would be outside the cap. memory.oom.group stays 0 on the parent, so an OOM
-# there kills one guest, not all of them.
+# there can select individual guests. Multiple kills are possible before reclaim catches up.
 # Its variables are its own (su_*): acquire calls it between reading the ledger and comparing with the budget.
 setup() { # OUTSIDE [RSHIM [RVESP]]
   # Rounded down to 64 KiB: the outside bytes are file sizes, and the kernel keeps memory.max only page-aligned.
@@ -72,7 +72,20 @@ setup() { # OUTSIDE [RSHIM [RVESP]]
     echo "+memory +pids" > "$PARENT/$su_o/cgroup.subtree_control" || return 1
     grep -qw cpu "$PARENT/cgroup.subtree_control" 2>/dev/null && { echo +cpu > "$PARENT/$su_o/cgroup.subtree_control" || return 1; }
   done
-  [ "$(cat "$PARENT/memory.max" 2>/dev/null)" = "$su_b" ] || echo "$su_b" > "$PARENT/memory.max" || return 1
+  IFS= read -r su_old < "$PARENT/memory.max" || return 1
+  if [ "$su_old" != "$su_b" ]; then
+    # A synchronous reduction below current usage can kill several guests before
+    # the first victim releases its pages. Refuse that booking. The ledger lock
+    # excludes other writers of the cap, but guest allocations can still race.
+    if [ "$su_old" = max ] || { digits "$su_old" && [ "$su_b" -lt "$su_old" ]; }; then
+      IFS= read -r su_used < "$PARENT/memory.current" || return 1
+      digits "$su_used" || return 1
+      [ "$su_used" -le "$su_b" ] || return 2
+    else
+      digits "$su_old" && [ "$su_b" -gt "$su_old" ] || return 1
+    fi
+    echo "$su_b" > "$PARENT/memory.max" || return 1
+  fi
   [ "$(cat "$PARENT/memory.max" 2>/dev/null)" = "$su_b" ] || return 1
   # Hierarchical reclaim protection for reserved microVMs (TD-117): parent and owner cgroups must hold at least the
   # sum of their protected children's memory.min so the kernel grants effective protection (cgroup v2 emin rule).
@@ -150,7 +163,14 @@ case "$cmd" in
     fi
     if [ "$owner" = shim ]; then nrshim=$((rshim + reserved)); nrvesp=$rvesp; else nrshim=$rshim; nrvesp=$((rvesp + reserved)); fi
     # The cap goes down by this launch's outside bytes before the launch makes them, and memory.min rises for reserved guests.
-    setup $((o + outside)) "$nrshim" "$nrvesp" || { echo "ERR parent: the memory cgroup $PARENT could not be made or capped; no microVM is admitted outside it"; exit 1; }
+    setup $((o + outside)) "$nrshim" "$nrvesp" || {
+      if [ "$?" = 2 ]; then
+        echo "ERR memory: current guest usage $su_used exceeds proposed cap $su_b"
+      else
+        echo "ERR parent: the memory cgroup $PARENT could not be made or capped; no microVM is admitted outside it"
+      fi
+      exit 1
+    }
     echo "$bytes $outside $reserved" > "$e"
     echo "ADMIT $owner $id bytes=$bytes committed=$((c + bytes)) budget=$budget cap=$(cat "$PARENT/memory.max" 2>/dev/null) reserved=$((nrshim + nrvesp))" ;;
   release)

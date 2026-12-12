@@ -8,6 +8,7 @@ from graphlib import TopologicalSorter
 from pathlib import Path
 import re
 
+from oom import adjustments
 from z3 import (
     And,
     Array,
@@ -15,6 +16,7 @@ from z3 import (
     Bool,
     If,
     Implies,
+    Int,
     Ints,
     IntSort,
     Not,
@@ -122,7 +124,28 @@ def ledger():
         And(valid(*new), booking, o >= 0, s >= 0, v >= 0, o + s + v <= c),
         valid(c, o, s, v),
     )
+    # A refused reduction keeps the old cap. This is an observation made
+    # under the ledger lock. Workloads can still allocate after the read.
+    used = Int("used")
     cap = align(budget - o)
+    proposed = align(budget - o - outside)
+    result = If(And(proposed < cap, used > proposed), cap, proposed)
+    prove(
+        "T-MEM-1 preserve observed headroom on acquire",
+        And(
+            valid(c, o, s, v),
+            booking,
+            c + book <= budget,
+            used >= 0,
+            used <= cap,
+            proposed > 0,
+        ),
+        And(
+            used <= result,
+            result <= cap,
+            Implies(used + outside + 65535 <= cap, result == proposed),
+        ),
+    )
     top = If(align(s) + align(v) > cap, cap, align(s) + align(v))
     prove(
         "T-MEM-1 successful setup",
@@ -298,31 +321,39 @@ def oom():
     # in the same scoring domain, with no machine integer overflow.
     total, normal, reserved, daemon = Ints("pages normal reserved daemon")
     scale = total / 1000
-    domain = And(
-        total >= 1000,
-        normal > 0,
-        reserved > 0,
-        daemon > 0,
-        normal + reserved + daemon <= total,
-    )
-    r = reserved - 500 * scale
+    unreserved_adj, reserved_adj = adjustments()
+    n = normal + unreserved_adj * scale
+    r = reserved + reserved_adj * scale
     d = daemon - 900 * scale
+    pair = And(total >= 2000, normal >= 0, reserved >= 0)
+    prove(
+        "T-MEM-5 shared-cap guest scores",
+        And(pair, reserved <= total),
+        n > r,
+    )
+    domain = And(pair, daemon >= 0)
     prove(
         "T-MEM-5 sufficient base-score margins",
-        And(domain, reserved - normal < 500 * scale, daemon - reserved < 400 * scale),
-        And(normal > r, r > d),
+        And(domain, reserved - normal < 1500 * scale, daemon - reserved < 400 * scale),
+        And(n > r, r > d),
     )
-    # Refute a strict class guarantee with a fixed, feasible witness.
     prove(
-        "T-MEM-5 counterexample to unconditional priority",
+        "T-MEM-5 former guest reversal corrected",
+        And(pair, total == 1000000, normal == 50000, reserved == 650000),
+        And(r == 150000, r > normal, n > r),
+    )
+    # Control services are outside the shared cap. A global score ordering
+    # still fails for an eligible service with a large enough base.
+    prove(
+        "T-MEM-5 global service counterexample",
         And(
             domain,
             total == 1000000,
-            normal == 50000,
-            reserved == 650000,
-            daemon == 20000,
+            normal == 20000,
+            reserved == 50000,
+            daemon == 650000,
         ),
-        And(r == 150000, r > normal),
+        And(normal + reserved + daemon <= total, d > r),
     )
 
 

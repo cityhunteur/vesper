@@ -7,9 +7,12 @@ import unittest
 
 from z3 import BoolVal
 
+from complete import require_complete, validate_report
 from models import prove
+from oom import BIN, launchers
 from policy import require_table
-from run import inventory, validate_log
+from run import check_protocol, inventory, proof_gaps, validate_log
+from standby import check_dispatch
 from udp.check import accepts, digest
 
 
@@ -17,6 +20,30 @@ class GateTests(unittest.TestCase):
     def setUp(self):
         self.registry = tomllib.loads(Path("verification/obligations.toml").read_text())
         self.specs = sorted(Path("docs/specs/formal").glob("*.md"))
+
+    def test_oom_launcher_drift(self):
+        shim = (BIN / "vesper-microvm").read_text()
+        api = (BIN / "vesper-vesperd").read_text()
+        for old, new in (
+            ("guest_adj=1000", "guest_adj=0"),
+            ("exec_guest 0", "exec_guest 1"),
+            ('exec_guest "$reserve"', "exec_guest 0"),
+        ):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                launchers(shim.replace(old, new), api)
+        with self.assertRaises(ValueError):
+            launchers(shim, api.replace("echo -500", "echo 0"))
+
+    def test_oom_log_requires_counterexample(self):
+        partial = """
+proved (model) T-MEM-1 preserve observed headroom on acquire
+T-MEM-5 guest launch settings checked
+proved (model) T-MEM-5 shared-cap guest scores
+proved (model) T-MEM-5 sufficient base-score margins
+proved (model) T-MEM-5 former guest reversal corrected
+"""
+        with self.assertRaisesRegex(ValueError, "T-MEM-5 global service counterexample"):
+            validate_log("models", partial)
 
     def test_duplicate(self):
         with self.assertRaisesRegex(ValueError, "duplicate"):
@@ -42,6 +69,69 @@ class GateTests(unittest.TestCase):
         del self.registry["checks"]["contracts"]["T-VPD-1"]
         with self.assertRaisesRegex(ValueError, "missing evidence"):
             inventory(self.registry, self.specs)
+
+    def test_missing_followup(self):
+        del self.registry["remaining"]["T-AZ-1"]
+        with self.assertRaisesRegex(ValueError, "remaining"):
+            inventory(self.registry, self.specs)
+
+    def test_component_does_not_close_parent_or_system(self):
+        gaps = proof_gaps(self.registry, {"T-PRT-2/header", "SYS-01"})
+        self.assertIn("T-PRT-2", gaps["targets"])
+        self.assertIn("T-PRT-2", gaps["system"]["SYS-01"])
+        self.assertIn("T-PRT-5", gaps["system"]["SYS-01"])
+
+    def test_composition_needs_its_own_proof(self):
+        certified = self.registry["targets"].keys() | self.registry["bounds"].keys()
+        gaps = proof_gaps(self.registry, certified)
+        self.assertEqual(gaps["system"]["SYS-01"], ["SYS-01"])
+        certified.update(self.registry["system"])
+        closed = dict(
+            outstanding=proof_gaps(self.registry, certified), counterexamples={}
+        )
+        require_complete(closed)
+        closed["counterexamples"]["T-MEM-5"] = "refuted"
+        with self.assertRaises(SystemExit):
+            require_complete(closed)
+
+    def test_reject_partial_stale_and_fabricated_reports(self):
+        expected = dict(
+            mode="all",
+            dirty=False,
+            skipped=[],
+            revision="abc",
+            passed={"sizing": "digest"},
+            outstanding={"targets": ["T-MEM-4"]},
+        )
+        validate_report(expected, expected)
+        for change in (
+            dict(mode="local"),
+            dict(dirty=True),
+            dict(skipped=["linux"]),
+            dict(revision="old"),
+            dict(passed={}),
+            dict(outstanding={}),
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate_report(expected | change, expected)
+
+    def test_protocol_receipt_is_bound_to_handler(self):
+        with self.assertRaisesRegex(ValueError, "stale"):
+            check_protocol("T-DRO-2 handler deadbeef, rejected five protocol mutations")
+
+    def test_protocol_does_not_prove_mutation_exclusion(self):
+        gaps = proof_gaps(self.registry, {"T-DRO-2"})
+        self.assertNotIn("T-DRO-2", gaps["targets"])
+        self.assertIn("T-DRO-1", gaps["system"]["SYS-02"])
+        self.assertIn("SYS-02", gaps["system"]["SYS-02"])
+
+    def test_standby_needs_source_bindings(self):
+        with self.assertRaisesRegex(ValueError, "stale"):
+            check_dispatch("T-SHM-1 dispatch checked, four mutations rejected")
+
+    def test_standby_component_cannot_certify_dispatch(self):
+        gaps = proof_gaps(self.registry, {"T-SHM-1/claimed-configuration"})
+        self.assertIn("T-SHM-1", gaps["system"]["SYS-07"])
 
     def test_missing_harness(self):
         with self.assertRaises(ValueError):

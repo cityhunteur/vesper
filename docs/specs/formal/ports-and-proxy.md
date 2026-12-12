@@ -15,7 +15,7 @@ See [index.md](index.md) for notation and [security-model.md](../../security/sec
 | Component | Source files | Role |
 |---|---|---|
 | Bind planner, TCP relay & reconciliation | `src/ports.rs`, `src/ports/listen.rs` | Plans host bindings, filters loopback peers, caps TCP connections, watches dockerd `/events`, publishes atomic `ports.json` |
-| Host UDP relay & wire codec | `src/ports/udp.rs` | Multiplexes UDP flows over length-prefixed vsock stream with LRU eviction |
+| Host UDP relay & wire codec | `src/ports/udp.rs`, `src/ports/udp/codec.rs`, `src/ports/udp/header.rs` | Multiplexes UDP flows over length-prefixed vsock stream with LRU eviction |
 | Guest UDP relay | `shim/cmd/vesper-udp-relay/main.go` | Demultiplexes vsock stream to `127.0.0.1:<port>` inside System VM |
 | Socket claiming | `src/proxy.rs`, `src/bin/vesperd.rs`, `src/bin/vesper-proxy.rs` | Differentiates `vesperd` lock-guarded claiming from `vesper-proxy` listener setup |
 
@@ -134,8 +134,36 @@ unpack functions for all seven-byte headers, including invalid inputs, and
 the encoder with arbitrary payloads up to eight bytes. Run `make verify-kani`.
 `make verify-wire` streams one patterned payload of each valid length from
 Rust to Go, compares both encoders and checks the Go reader, CLOSE and EOF.
-These tests complement the header proof. They leave the asynchronous reader
-and general payload copying outside the implementation proof.
+These tests exercise the adapters with real buffers.
+
+#### All legal lengths and cross-language byte order
+
+Run `make verify-codec` after the [verifier setup](../../contribute/formal-verification.md).
+The [Verus driver](../../../verification/verus.py) attaches contracts to the
+signatures of the production Rust functions and preserves their bodies.
+Verus checks the whole generated crate with `--no-cheating`. It verifies
+`pack`, `unpack`, `valid_header` and `encode`. The [stream proof](../../../verification/udp/contracts.rs)
+covers every legal kind, flow ID, byte sequence and suffix. Decoding one
+encoded frame preserves the suffix. A short header, invalid kind or length,
+or truncated payload gives a fatal error in the exact-read model.
+
+Gobra checks the inline contracts of the [Go implementation](../../../shim/internal/udpframe/codec.go)
+with overflow checking. They specify header fields by base-256 arithmetic,
+the same admission predicate and preservation of every input byte under
+read permission. The Verus lemmas `network_order`, `rust_to_go` and
+`go_to_rust` connect that arithmetic specification to Rust bit operations.
+Review the correspondence between the Go postconditions and `go_frame`
+when changing either. There is no certified translation between the solvers.
+The negative controls omit the payload in Rust and allow 65508 bytes in Go.
+Both must fail their intended postconditions.
+
+The proofs assume successful allocation, standard collection semantics,
+valid encoder inputs, and exact reads from a finite stream. Tokio scheduling,
+error propagation, partial transport writes, cancellation, and the adapter
+calls in `read_frame`, `Read` and `Write` still need implementation proofs.
+Tests check the actual adapters, including short writes and truncation.
+The proofs apply to these source functions. Compiler and binary correspondence
+remain open.
 
 ### 4.3 Host and guest UDP flow-table state machines
 
@@ -182,7 +210,7 @@ loop:
 | ID | Statement | Proof engine | Preconditions / bounds |
 |---|---|---|---|
 | `T-PRT-1` | **Loopback-only exposure**: no non-loopback host address is planned as `listening`; in both direct-loopback and privileged-port fallback modes, no non-loopback peer packet or connection ever triggers a bridge dial. | Kani / Verus | `TCB-1` (macOS kernel peer address reporting), `ADV-5`, Section 3. |
-| `T-PRT-2` | **UDP codec round-trip and rejection**: `encode` followed by `decode` is the identity on all valid `(Kind, FlowID, Payload)` with `len <= 65507` (and `len == 0` for `CLOSE`), and every malformed frame produces a fatal error without panic or out-of-bounds read. | Anneal / Lean 4 (header decision), Kani / Verus (remaining) | `src/ports/udp.rs`. |
+| `T-PRT-2` | **UDP codec round-trip and rejection**: `encode` followed by `decode` is the identity on all valid `(Kind, FlowID, Payload)` with `len <= 65507` (and `len == 0` for `CLOSE`), and every malformed frame produces a fatal error without panic or out-of-bounds read. | Anneal / Lean 4 (header decision), Verus / Gobra (byte operations), Kani (independent header check) | Section 4.2. I/O adapters remain open. |
 | `T-PRT-3` | **Bounded concurrency and memory**: per-port TCP connections `<= 64`; host UDP flows `<= 1024`; guest UDP flows `<= 1280`; host UDP queued `DATA` frames `<= 256` and queued `CLOSE` frames `<= 1024`, excluding the in-flight write. | Z3 / TLA+ | Section 4. |
 | `T-PRT-4` | **Known bound (`flow_id` ABA on `2^32` wrap)**: `FlowID` is an un-versioned `u32`; after `2^32` flow creations in a single uninterrupted session, a late `CLOSE(id)` could close a newly wrapped flow sharing the same ID. | Model note | `src/ports/udp.rs`; bounded by session reset on reconnect. |
 | `T-PRT-5` | **Known bound (write-half failure detection)**: a blocked write without an error has no independent deadline. Both sides terminate the session on a reported write failure. | Model note | `src/ports/udp.rs`, `shim/cmd/vesper-udp-relay/main.go`. |

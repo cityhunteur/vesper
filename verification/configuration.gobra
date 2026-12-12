@@ -1,0 +1,71 @@
+package main
+
+// Atomic effects on one guest's private tmpfs. The outcomes of the
+// filesystem operations and guest setup are arbitrary Go errors.
+type configuration struct {
+    claimed bool
+    ready bool
+    calls int
+    openErr error
+    closeErr error
+    setupErr error
+    linkErr error
+    existsErr error
+}
+
+requires acc(c) && c.existsErr != nil
+ensures acc(c) && c.ready == old(c.ready) && c.calls == old(c.calls)
+ensures c.claimed == (old(c.claimed) || old(c.openErr) == nil)
+ensures err == nil ==> c.claimed && !old(c.claimed)
+decreases
+func (c *configuration) claim() (err error) {
+    if c.claimed { return c.existsErr }
+    if c.openErr != nil { return c.openErr }
+    c.claimed = true
+    return c.closeErr
+}
+
+requires acc(c) && c.claimed && c.calls == 0 && !c.ready
+ensures acc(c) && c.claimed && c.calls == 1 && !c.ready
+decreases
+func (c *configuration) personalize() (err error) {
+    c.calls++
+    return c.setupErr
+}
+
+requires acc(c) && c.claimed && c.calls == 1 && !c.ready
+ensures acc(c) && c.claimed && c.calls == 1 && (c.ready == (err == nil))
+decreases
+func (c *configuration) publish() (err error) {
+    if c.linkErr != nil { return c.linkErr }
+    c.ready = true
+    return nil
+}
+
+// The postcondition of execute is an inductive invariant. A retry may
+// have completely different I/O outcomes. It cannot run setup again.
+requires acc(c) && c.existsErr != nil && c.claimed && !c.ready
+requires 0 <= c.calls && c.calls <= 1
+decreases
+func retryFailed(c *configuration) {
+    err := c.execute()
+    assert err != nil && c.claimed && !c.ready
+    assert c.calls == old(c.calls)
+    ok := mayStart(true, c.ready)
+    assert !ok
+}
+
+// A complete or malformed first request consumes the same attempt.
+// The second request cannot change either outcome of the first.
+requires acc(c) && c.claimed && !c.ready && c.calls == 0
+requires acc(pending) && *pending
+decreases
+func dispatchTwice(c *configuration, pending *bool) {
+    a, err := c.attempt(pending)
+    assert a && !*pending && c.calls == 1 && c.claimed
+    firstReady := c.ready
+    b, _ := c.attempt(pending)
+    assert !b && !*pending && c.claimed && c.calls == 1 && firstReady == c.ready
+    ok := mayStart(true, c.ready)
+    assert ok == (err == nil)
+}

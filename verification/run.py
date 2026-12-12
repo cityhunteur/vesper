@@ -9,10 +9,14 @@ import subprocess
 import sys
 import tomllib
 
+from standby import check_dispatch
+
 OUT = Path("target/verification")
 CHECKS = (
     "models",
     "sizing",
+    "codec",
+    "standby",
     "policy",
     "tla",
     "kani",
@@ -60,6 +64,9 @@ def inventory(registry, specs):
     uncovered = [k for k in targets if not entries[k]["checks"]]
     if uncovered:
         raise ValueError(f"missing evidence mappings: {uncovered}")
+    remaining = registry["remaining"]
+    if remaining.keys() != targets.keys() or not all(remaining.values()):
+        raise ValueError("each target needs an explicit remaining proof obligation")
     needs = set()
     for key, item in registry["system"].items():
         if (
@@ -76,6 +83,31 @@ def inventory(registry, specs):
 
 def validate_log(check, output):
     markers = {
+        "models": (
+            "proved (model) T-MEM-1 preserve observed headroom on acquire",
+            "T-MEM-5 guest launch settings checked",
+            "proved (model) T-MEM-5 shared-cap guest scores",
+            "proved (model) T-MEM-5 sufficient base-score margins",
+            "proved (model) T-MEM-5 former guest reversal corrected",
+            "proved (model) T-MEM-5 global service counterexample",
+        ),
+        "standby": (
+            "proved (model) T-SHM-1 arm before listen",
+            "proved (model) T-SHM-1 preclaim errors cannot serve",
+            "proved (model) T-SHM-1 consume before validation",
+            "Go standby verified",
+            "Go standby mutant rejected",
+            "proved (model) T-SHM-1 atomic publication",
+            "proved (model) T-SHM-1 warm RUN and EXEC",
+            "proved (model) T-SHM-1 old close failure",
+            "--- PASS: TestConfigureFinality",
+        ),
+        "codec": (
+            "codec all lengths verified",
+            "codec_mutant expected payload postcondition failure",
+            "Go codec verified",
+            "Go codec mutant rejected",
+        ),
         "contracts": (
             "T-UNFS-1 protected IDs and anchor eviction examples passed",
             "T-UNFS-2 patched prot_pair and prot_read examples passed",
@@ -84,6 +116,7 @@ def validate_log(check, output):
             "test documented_postboot_only_routes_reject_before_start ... ok",
             "--- PASS: TestVesperShareBindsAllowed",
             "--- PASS: TestVesperNamedVolumes",
+            "--- PASS: TestAdmissionPrecedence",
             "--- PASS: TestReadsPassAndTheRestStopsHere",
             "--- PASS: TestRefuseUpstreamProtocolSwitch",
             "--- PASS: TestAQuietStreamEndsAfterItsClientIsGone",
@@ -92,6 +125,9 @@ def validate_log(check, output):
             "--- PASS: TestPreservedForAndSweepRemoved",
         ),
         "linux": (
+            "ledger cap guard exercised without root",
+            "--- PASS: TestWarmClaimBeforeDispatch",
+            "--- PASS: TestUnconfiguredWarmControl",
             "--- PASS: TestVerifyPeerIdentity",
             "--- PASS: TestExt4Label",
             "--- PASS: TestCheckVolumesRefusesABadConfig",
@@ -104,9 +140,15 @@ def validate_log(check, output):
             "Checking harness peer_addresses",
             "2 successfully verified harnesses, 0 failures, 2 total",
         ),
-        "sizing": ("--- PASS: TestReservedSizingIntervals",),
+        "policy": ("Go policy verified", "Go policy mutant rejected"),
+        "sizing": (
+            "Go sizing verified",
+            "Go sizing mutant rejected",
+            "--- PASS: TestReservedSizingIntervals",
+        ),
         "wire": (
             "--- PASS: TestRustWire",
+            "--- PASS: TestShortWriteAndTruncation",
             "relay round trip and write-half shutdown passed",
             "test result: ok.",
         ),
@@ -129,6 +171,108 @@ def validate_log(check, output):
             raise ValueError(f"{check}: missing expected output {marker!r}")
 
 
+def check_protocol(output):
+    # Re-run the syntactic proof on this checkout, including during audit.
+    # A log line or a registry declaration alone cannot confer proof credit.
+    source = Path("shim/internal/dockerro/dockerro.go")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    expected = f"T-DRO-2 handler {digest}, rejected five protocol mutations"
+    replay = subprocess.check_output(
+        ["go", "run", "../verification/upgrade.go"], cwd="shim", text=True
+    )
+    if replay.strip() != expected or output.splitlines().count(expected) != 1:
+        raise ValueError("missing or stale T-DRO-2 protocol proof")
+    return {
+        "source_sha256": digest,
+        "assumptions": ["TCB-4"],
+        "checker_sha256": hashlib.sha256(
+            Path("verification/upgrade.go").read_bytes()
+        ).hexdigest(),
+    }
+
+
+def log_record(check, log, registry):
+    output = log.read_text()
+    validate_log(check, output)
+    if check in ("models", "policy"):
+        for key in registry["checks"][check]:
+            if key not in output:
+                raise ValueError(f"missing {key} in {log}")
+    record = dict(log=log.name, sha256=hashlib.sha256(log.read_bytes()).hexdigest())
+    if check == "policy":
+        record["protocol"] = check_protocol(output)
+    if check == "standby":
+        record["dispatch"] = check_dispatch(output)
+    return record
+
+
+def proof_gaps(registry, certified):
+    # Only exact theorem IDs returned by checked proof adapters count.
+    # A component (e.g. T-PRT-2/header) cannot certify the enclosing target.
+    targets = {k: v for k, v in registry["remaining"].items() if k not in certified}
+    bounds = sorted(registry["bounds"].keys() - certified)
+    goals = {}
+    for key, goal in registry["system"].items():
+        missing = sorted(set(goal["needs"]) - certified)
+        if key not in certified:
+            missing.append(key)
+        if missing:
+            goals[key] = missing
+    return dict(targets=targets, bounds=bounds, system=goals)
+
+
+def build_report(mode, registry, entries, results):
+    security = Path("docs/security/security-model.md")
+    assumptions = re.findall(
+        r"^\| \*\*((?:TCB|ADV)-\d+)\*\* \|", security.read_text(), re.M
+    )
+    if sorted(assumptions) != sorted(
+        [f"TCB-{i}" for i in range(1, 9)] + [f"ADV-{i}" for i in range(1, 6)]
+    ):
+        raise ValueError("review changed trust assumptions or adversary classes")
+    components = {
+        "anneal": "T-PRT-2/header",
+        "codec": "T-PRT-2/byte-operations",
+        "policy": "T-DRO-1/admission",
+        "standby": "T-SHM-1/claimed-configuration",
+        "sizing": "T-MEM-4/guest-memory",
+        "models": "T-MEM-5/shared-cap-scores",
+        "kani": "T-PRT-1/parsed-addresses",
+    }
+    certified = {scope for check, scope in components.items() if check in results}
+    targets = {}
+    if "policy" in results and "contracts" in results:
+        targets["T-DRO-2"] = results["policy"]["protocol"]
+    if "standby" in results and "linux" in results:
+        targets["T-SHM-1"] = results["standby"]["dispatch"]
+    gaps = proof_gaps(registry, certified | targets.keys())
+    return dict(
+        checked_components=sorted(certified),
+        checked_targets=targets,
+        outstanding=gaps,
+        mode=mode,
+        revision=subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True
+        ).strip(),
+        assumptions=dict(
+            source=str(security),
+            ids=assumptions,
+            sha256=hashlib.sha256(security.read_bytes()).hexdigest(),
+        ),
+        system={
+            key: dict(**goal, status="open" if key in gaps["system"] else "proved")
+            for key, goal in registry["system"].items()
+        },
+        dirty=bool(subprocess.check_output(["git", "status", "--porcelain"])),
+        passed=results,
+        skipped=sorted(set(CHECKS) - results.keys()),
+        counterexamples={
+            "T-MEM-5": "A service can outscore a reserved guest under global pressure. See memadmit.md section 5."
+        },
+        obligations=entries,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("inventory", "local", "all"))
@@ -140,16 +284,8 @@ def main():
     entries = inventory(registry, sorted(Path("docs/specs/formal").glob("*.md")))
     print(
         f"{len(registry['targets'])} targets, {len(registry['bounds'])} known bounds, "
-        f"{sum(bool(e['checks']) for e in entries.values())} targets with partial checks"
+        f"{sum(bool(e['checks']) for e in entries.values())} targets with mapped checks"
     )
-    security = Path("docs/security/security-model.md")
-    assumptions = re.findall(
-        r"^\| \*\*((?:TCB|ADV)-\d+)\*\* \|", security.read_text(), re.M
-    )
-    if sorted(assumptions) != sorted(
-        [f"TCB-{i}" for i in range(1, 9)] + [f"ADV-{i}" for i in range(1, 6)]
-    ):
-        raise ValueError("review changed trust assumptions or adversary classes")
     results = {}
     for check in CHECKS:
         if mode == "inventory" or (mode == "local" and check == "anneal"):
@@ -164,36 +300,8 @@ def main():
             )
         if run.returncode:
             raise SystemExit(log.read_text())
-        output = log.read_text()
-        validate_log(check, output)
-        if check in ("models", "policy"):
-            for key in registry["checks"][check]:
-                if key not in output:
-                    raise ValueError(f"missing {key} in {log}")
-        results[check] = dict(
-            log=log.name, sha256=hashlib.sha256(log.read_bytes()).hexdigest()
-        )
-    data = dict(
-        mode=mode,
-        revision=subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], text=True
-        ).strip(),
-        assumptions=dict(
-            source=str(security),
-            ids=assumptions,
-            sha256=hashlib.sha256(security.read_bytes()).hexdigest(),
-        ),
-        system={
-            key: dict(**goal, status="open") for key, goal in registry["system"].items()
-        },
-        dirty=bool(subprocess.check_output(["git", "status", "--porcelain"])),
-        passed=results,
-        skipped=sorted(set(CHECKS) - results.keys()),
-        counterexamples={
-            "T-MEM-5": "Strict ordering by class alone is false in the score model. See memadmit.md section 5."
-        },
-        obligations=entries,
-    )
+        results[check] = log_record(check, log, registry)
+    data = build_report(mode, registry, entries, results)
     report.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     print(f"Wrote {report}")
 

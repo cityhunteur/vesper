@@ -5,32 +5,20 @@
 package udpframe
 
 import (
-	"encoding/binary"
 	"fmt"
 	"io"
 )
 
-const (
-	// Data carries one datagram of the flow.
-	Data byte = 0
-	// Close ends the flow: its socket is closed and its id may be used again.
-	Close byte = 1
-	// MaxPayload is the largest UDP payload over IPv4.
-	MaxPayload = 65507
-	headerLen  = 7
-)
-
 // Write sends one frame. A Close frame has no payload.
 func Write(w io.Writer, kind byte, flow uint32, payload []byte) error {
-	if len(payload) > MaxPayload || (kind == Close && len(payload) != 0) || (kind != Data && kind != Close) {
+	if !valid(kind, len(payload)) {
 		return fmt.Errorf("udpframe: bad frame kind %d with %d bytes", kind, len(payload))
 	}
-	buf := make([]byte, headerLen+len(payload))
-	buf[0] = kind
-	binary.BigEndian.PutUint32(buf[1:5], flow)
-	binary.BigEndian.PutUint16(buf[5:7], uint16(len(payload)))
-	copy(buf[headerLen:], payload)
-	_, err := w.Write(buf)
+	buf := encode(kind, flow, payload)
+	n, err := w.Write(buf)
+	if err == nil && n != len(buf) {
+		return io.ErrShortWrite
+	}
 	return err
 }
 
@@ -41,9 +29,8 @@ func Read(r io.Reader) (kind byte, flow uint32, payload []byte, err error) {
 	if _, err = io.ReadFull(r, head[:]); err != nil {
 		return 0, 0, nil, err
 	}
-	kind, flow = head[0], binary.BigEndian.Uint32(head[1:5])
-	n := int(binary.BigEndian.Uint16(head[5:7]))
-	if (kind != Data && kind != Close) || n > MaxPayload || (kind == Close && n != 0) {
+	kind, flow, n := unpack(head)
+	if !valid(kind, n) {
 		return 0, 0, nil, fmt.Errorf("udpframe: bad frame kind %d length %d", kind, n)
 	}
 	payload = make([]byte, n)

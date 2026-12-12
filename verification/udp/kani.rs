@@ -4,14 +4,14 @@ mod codec;
 #[path = "../../src/ports/udp/header.rs"]
 mod header;
 
-// All 2^56 possible headers, including rejected inputs. Use arithmetic
-// independently of Rust's endian helpers to fix the wire order.
+// All 2^56 possible headers, including rejected inputs. Use standard
+// endian helpers as an independent reference for the wire order.
 #[kani::proof]
 fn all_wire_headers() {
     let raw: [u8; 7] = kani::any();
     let [kind, a, b, c, d, hi, lo] = raw;
-    let flow = (a as u32) << 24 | (b as u32) << 16 | (c as u32) << 8 | d as u32;
-    let len = (hi as u16) << 8 | lo as u16;
+    let flow = u32::from_be_bytes([a, b, c, d]);
+    let len = u16::from_be_bytes([hi, lo]);
     assert_eq!(codec::pack(kind, flow, len), raw);
     if matches!((kind, len), (0, 0..=65507) | (1, 0)) {
         assert_eq!(codec::unpack(raw), Ok((kind, flow, len)));

@@ -29,7 +29,10 @@ type sessionServer struct {
 	ttyMu sync.Mutex
 	tty   *os.File
 
-	cfgMu sync.Mutex // serializes MOUNT_ROOT, UNMOUNT_ROOT, and CONFIGURE (SEC-06)
+	warmStandby bool
+	markers     configuration
+	pending     bool       // protected by cfgMu, initialized once before accepting requests
+	cfgMu       sync.Mutex // serializes MOUNT_ROOT, UNMOUNT_ROOT, and CONFIGURE (SEC-06)
 
 	sessMu   sync.Mutex
 	sessions map[uint32]chan struct{}
@@ -43,17 +46,26 @@ func serveControl(warmStandby bool) error {
 	_ = unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: 1048576, Max: 1048576})
 	_ = unix.Setrlimit(unix.RLIMIT_NPROC, &unix.Rlimit{Cur: unix.RLIM_INFINITY, Max: unix.RLIM_INFINITY})
 
+	srv := &sessionServer{
+		warmStandby: warmStandby,
+		sessions:    make(map[uint32]chan struct{}),
+	}
+	if warmStandby {
+		if _, err := os.Stat(warmStandbyMarker); err != nil {
+			return fmt.Errorf("missing warm standby marker: %w", err)
+		}
+		if err := srv.arm(guestConfiguration()); err != nil {
+			return err
+		}
+	}
+
 	lfd, err := listenVsock(vsockControlPort, 64, false)
 	if err != nil {
 		return fmt.Errorf("listen vsock %d: %w", vsockControlPort, err)
 	}
 	defer unix.Close(lfd)
 
-	tty, _ := os.OpenFile("/dev/ttyS0", os.O_WRONLY|os.O_APPEND, 0)
-	srv := &sessionServer{
-		tty:      tty,
-		sessions: make(map[uint32]chan struct{}),
-	}
+	srv.tty, _ = os.OpenFile("/dev/ttyS0", os.O_WRONLY|os.O_APPEND, 0)
 
 	if warmStandby {
 		// Pre-warm /usr/bin/runc into the guest page cache while the standby VM is idle
@@ -131,25 +143,93 @@ func sanitizeError(msg string) string {
 	return out
 }
 
+// arm is called once, before the listener opens. An existing claim
+// prevents a restarted server from granting a second attempt.
+func (s *sessionServer) arm(c configuration) error {
+	if _, err := os.Stat(c.ready); !os.IsNotExist(err) {
+		return fmt.Errorf("cannot establish an unconfigured guest")
+	}
+	if err := c.claim(); err != nil {
+		return err
+	}
+	s.markers = c
+	s.pending = true
+	return nil
+}
+
+func controlPort(field string) (uint32, bool) {
+	port, err := strconv.ParseUint(field, 10, 32)
+	return uint32(port), err == nil && port >= 1028 && port <= 65528 && port%4 == 0
+}
+
+// Consume the attempt even on a bad header. Only one call can get
+// through to setup. Do not hold cfgMu while writing the response.
+func (s *sessionServer) configure(fields []string, br io.Reader) error {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	if !s.warmStandby {
+		return fmt.Errorf("not-a-warm-guest")
+	}
+	c := s.markers
+	c.personalize = func() error { return readConfiguration(fields, br) }
+	granted, err := c.attempt(&s.pending)
+	if !granted {
+		return fmt.Errorf("configure already claimed")
+	}
+	return err
+}
+
+func readConfiguration(fields []string, br io.Reader) error {
+	if len(fields) != 4 {
+		return fmt.Errorf("invalid-request")
+	}
+	if _, ok := controlPort(fields[1]); !ok {
+		return fmt.Errorf("invalid-port")
+	}
+	size, err := strconv.ParseInt(fields[2], 10, 64)
+	if err != nil || size <= 0 || size > 16384 {
+		return fmt.Errorf("invalid-size")
+	}
+	if fields[3] != "0" {
+		return fmt.Errorf("invalid-terminal")
+	}
+	payload := make([]byte, size)
+	if _, err := io.ReadFull(br, payload); err != nil {
+		return fmt.Errorf("read configure payload: %w", err)
+	}
+	return personalizeGuestBytes(payload)
+}
+
 func (s *sessionServer) handleControl(conn *os.File) {
 	defer conn.Close()
 	br := bufio.NewReader(conn)
 	line, err := br.ReadString('\n')
+	fields := strings.Fields(line)
+	if len(fields) > 0 && fields[0] == "CONFIGURE" {
+		if err != nil {
+			fields = fields[:1] // unterminated header still spends the attempt
+		}
+		if cerr := s.configure(fields, br); cerr != nil {
+			s.logTTY("VESPER-CONFIGURE-ERROR %v", cerr)
+			writeFail(conn, "configure", cerr.Error())
+			return
+		}
+		_, _ = fmt.Fprintln(conn, "OK")
+		return
+	}
 	if err != nil {
 		return
 	}
-	fields := strings.Fields(line)
 	if len(fields) != 4 {
 		writeFail(conn, "request", "invalid-request")
 		return
 	}
 	op := fields[0]
-	port64, err := strconv.ParseUint(fields[1], 10, 32)
-	if err != nil || port64 < 1028 || port64 > 65528 || port64%4 != 0 {
+	port, valid := controlPort(fields[1])
+	if !valid {
 		writeFail(conn, "request", "invalid-port")
 		return
 	}
-	port := uint32(port64)
 	arg3, err3 := strconv.ParseInt(fields[2], 10, 64)
 	arg4, err4 := strconv.ParseInt(fields[3], 10, 64)
 	dir := fmt.Sprintf("/run/sessions/p%d", port)
@@ -215,7 +295,7 @@ func (s *sessionServer) handleControl(conn *os.File) {
 			return
 		}
 		s.cfgMu.Lock()
-		merr := mountRootOnly(uint64(arg3))
+		merr := s.mountRootOnly(uint64(arg3))
 		s.cfgMu.Unlock()
 		if merr != nil {
 			s.logTTY("VESPER-MOUNTROOT-ERROR %v", merr)
@@ -225,33 +305,19 @@ func (s *sessionServer) handleControl(conn *os.File) {
 		_, _ = fmt.Fprintln(conn, "OK")
 	case "UNMOUNT_ROOT":
 		s.cfgMu.Lock()
-		uerr := unmountPrestagedRoot()
+		uerr := s.unmountPrestagedRoot()
 		s.cfgMu.Unlock()
 		if uerr != nil {
 			writeFail(conn, "unmountroot", uerr.Error())
 			return
 		}
 		_, _ = fmt.Fprintln(conn, "OK")
-	case "CONFIGURE":
-		if !fileExists(warmStandbyMarker) {
-			writeFail(conn, "configure", "not-a-warm-guest")
-			return
-		}
-		if err3 != nil || arg3 <= 0 || arg3 > 16384 {
-			writeFail(conn, "configure", "invalid-size")
-			return
-		}
-		s.cfgMu.Lock()
-		cerr := configureGuest(io.LimitReader(br, arg3))
-		s.cfgMu.Unlock()
-		if cerr != nil {
-			s.logTTY("VESPER-CONFIGURE-ERROR %v", cerr)
-			writeFail(conn, "configure", cerr.Error())
-			return
-		}
-		_, _ = fmt.Fprintln(conn, "OK")
 	case "RUN", "EXEC":
-		if fileExists(warmStandbyMarker) && !fileExists(configuredPath) {
+		ready := configuredPath
+		if s.warmStandby {
+			ready = s.markers.ready
+		}
+		if !mayStart(s.warmStandby || fileExists(warmStandbyMarker), fileExists(ready)) {
 			writeFail(conn, "start", "guest-not-configured")
 			return
 		}

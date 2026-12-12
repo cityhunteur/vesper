@@ -1,0 +1,54 @@
+package bundle
+
+// Mathematical integers for the independent specification in memadmit §3.1.
+ghost
+decreases
+pure func overhead(v integer) integer { return (v-1)*8 }
+
+ghost
+decreases
+pure func rounded(l integer) integer { return (l+1048575)/1048576 }
+
+ghost
+decreases
+pure func base(l integer, v integer) integer {
+    return rounded(l) + 160 + (rounded(l)+31)/32 + overhead(v)
+}
+
+ghost
+decreases
+pure func even(m integer) integer { return m + m%2 }
+
+ghost
+decreases
+pure func adjust(m integer) integer { return m > 2048 ? m+112 : m }
+
+ghost
+decreases
+pure func larger(x integer, y integer) integer { return x > y ? x : y }
+
+ghost
+decreases
+pure func targetMiB(l integer, v integer) integer {
+    return even(larger(256+overhead(v), adjust(base(l,v))))
+}
+
+ghost
+decreases
+pure func openTarget(v integer, sys integer) integer {
+    return even(larger(256+overhead(v), sys/4+overhead(v) > 1024 ? 1024 : sys/4+overhead(v)))
+}
+
+// Compare two calls to the production function on arbitrary ordered inputs.
+requires 1 <= v && v <= w && w <= 32
+requires 0 < l && l <= h && h <= 1099511627776
+requires 0 <= sys && sys <= more
+decreases
+func monotone(l, h int64, v, w, sys, more int) {
+    a := guestMemMiB(l, v, sys)
+    b := guestMemMiB(h, w, more)
+    assert a <= b
+    c := guestMemMiB(0, v, sys)
+    d := guestMemMiB(0, w, more)
+    assert c <= d
+}

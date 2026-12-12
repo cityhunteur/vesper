@@ -10,9 +10,19 @@ reproducible and distinguish model assumptions from implementation evidence.
 
 - [x] (2026-12-12 06:30Z) Merge PR #342 after checking its receipts and nine CI checks.
 - [x] (2026-12-12 06:40Z) Map proof targets and known limitations to sources, assumptions and evidence.
-- [ ] Verify UDP wire encoding, rejection and payload preservation.
+- [x] (2026-12-12 09:13Z) Merge PR #343 at `73d16a6` and verify main CI.
+- [x] (2026-12-12 09:15Z) Verify both production UDP byte codecs at all legal lengths and prove round trip in the exact-read model.
+- [ ] Prove correspondence for async I/O, cancellation and mixed-language adapters.
 - [x] (2026-12-12 06:42Z) Check initial models for sizing, admission, policy and lifecycle properties.
 - [x] (2026-12-12 06:50Z) Require a partial check for each of 31 targets and map all 16 bounds.
+- [x] (2026-12-12 09:19Z) Prove Go guest memory arithmetic and monotonicity within both reservation modes.
+- [x] (2026-12-12 09:23Z) Verify the read-only Docker admission decision for parsed fields and an arbitrary route result.
+- [x] (2026-12-12 09:24Z) Separate native evidence validation from the strict completion check and record missing proofs.
+- [x] (2026-12-12 10:54Z) Verify warm guest configuration after claim, including publication and retry failures.
+- [x] (2026-12-12 10:59Z) Check T-DRO-2 on the Go handler under TCB-4 and replay its proof on audit.
+- [x] (2026-12-12 11:28Z) Reserve the configuration claim before opening the listener and check dispatch, retries and rejected headers.
+- [x] (2026-12-12 11:33Z) Correct the shared-cap score reversal, prove conditional guest ordering and exercise cgroup selection on the pinned kernel.
+- [x] (2026-12-12 11:40Z) Reproduce consecutive Firecracker kills on cap reduction and reject proposals below observed usage.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries
@@ -33,6 +43,20 @@ without an error remains open under T-PRT-5.
 
 The unconditional OOM claim in T-MEM-5 has a score counterexample. See
 memadmit.md section 5.1. SYS-06 cannot rely on absolute class priority.
+In a disposable Linux 6.12.115-0-virt VM the production launch helper
+gave a small unreserved worker +1000 and a large reserved worker -500.
+Lowering their shared cgroup limit killed just the unreserved worker.
+This used test processes. A second experiment used two nested jailed
+Firecracker v1.16.0 guests, a dummy network interface and disposable ext4
+drives. Both inherited the intended scores, mounted the root and configured
+once over vsock. Lowering the shared cap below usage killed both in order.
+With the admission guard a booking imposing that reduction was refused
+and both survived. The full Docker workload and concurrent charging during
+the cap write remain separate checks.
+
+The old ready file creation could succeed before close failed. A concurrent
+RUN could see readiness despite a configuration error. The console now links
+the claim as its final action. The warm server now claims at startup so pre-claim errors cannot serve. T-SHM-1 requires the dispatch checker and Linux regressions. The proof relies on TCB-7. Retain full nested warm handoff as a separate integration check.
 
 ## Decision Log
 
@@ -46,8 +70,12 @@ The gate maps all 47 catalogue entries. TLC reached 496 lifecycle, seven
 ownership and 45 session states. Each of four guard changes caused its
 expected invariant violation. The Rust and Go codec tests cover all legal
 lengths, but a full-size symbolic array exhausted the practical local memory
-budget. Kani covers the header and payloads through eight bytes. The remaining
-copy proof needs a symbolic index or a verified slice contract.
+budget. Kani covers the header and payloads through eight bytes. Verus now proves
+sequence equality for every legal length using the library slice contracts.
+Gobra verifies Go header arithmetic and the sequence after append. Keep Kani
+as an independent check against standard endian helpers. A short writer
+returning no error exposed a missing Go length check. It now returns
+`io.ErrShortWrite` and has a regression test.
 
 This plan remains active while any subsystem lacks implementation proofs.
 
