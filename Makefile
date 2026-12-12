@@ -61,6 +61,9 @@ verify-wire:
 	mkdir -p target/verification
 	rustc --edition 2024 -O verification/udp/wire.rs -o target/verification/wire
 	cd shim && VESPER_WIRE_DRIVER="$(CURDIR)/target/verification/wire" go test -v -count=1 -tags formal ./internal/udpframe
+	cd shim && go test -count=1 ./cmd/vesper-udp-relay
+	cd shim && go build -o ../target/verification/relay ./cmd/vesper-udp-relay
+	python3 -B verification/udp/relay.py
 	$(CARGO) test --lib ports::
 
 verify-anneal:

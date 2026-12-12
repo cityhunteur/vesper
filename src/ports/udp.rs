@@ -190,10 +190,11 @@ pub async fn session(
 ) {
     let (mut rd, mut wr) = stream.into_split();
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(QUEUE);
-    // Close frames have their own queue, served first, so a busy data queue never loses one: a lost close would
-    // leave the guest holding a flow the host has forgotten. At most one close per flow is ever queued.
-    let (ctl, mut ctl_rx) = mpsc::unbounded_channel::<Vec<u8>>();
-    let _writer = AbortOnDrop(tokio::spawn(async move {
+    // Prioritize CLOSE over DATA. During sustained churn a stalled writer
+    // can accumulate more closes than live flows. Reset the session if
+    // this bounded queue fills, so the guest discards all stale flows.
+    let (ctl, mut ctl_rx) = mpsc::channel::<Vec<u8>>(MAX_FLOWS);
+    let mut writer = AbortOnDrop(tokio::spawn(async move {
         loop {
             let frame = tokio::select! {
                 biased;
@@ -249,7 +250,9 @@ pub async fn session(
                 };
                 if let Some(old) = evicted {
                     counters.evictions.fetch_add(1, Ordering::Relaxed);
-                    let _ = ctl.send(encode(CLOSE, old, &[]));
+                    if ctl.try_send(encode(CLOSE, old, &[])).is_err() {
+                        return;
+                    }
                 }
                 if tx.try_send(encode(DATA, id, &buf[..n])).is_err() {
                     counters.drops.fetch_add(1, Ordering::Relaxed);
@@ -259,10 +262,13 @@ pub async fn session(
                 let old = flows.lock().unwrap().expire(Instant::now(), idle);
                 counters.expired.fetch_add(old.len() as u64, Ordering::Relaxed);
                 for id in old {
-                    let _ = ctl.send(encode(CLOSE, id, &[]));
+                    if ctl.try_send(encode(CLOSE, id, &[])).is_err() {
+                        return;
+                    }
                 }
             }
             _ = &mut reader.0 => break,
+            _ = &mut writer.0 => break,
         }
     }
 }
@@ -281,6 +287,27 @@ impl Drop for AbortOnDrop {
 mod tests {
     use super::*;
     use tokio::net::UnixListener;
+
+    #[tokio::test]
+    async fn failed_writer_ends_session_without_reader_eof() {
+        let (mut host, guest) = UnixStream::pair().unwrap();
+        host.shutdown().await.unwrap();
+        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        client
+            .send_to(b"one", socket.local_addr().unwrap())
+            .await
+            .unwrap();
+        let counters = Arc::new(Counters::default());
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            session(&socket, host, &counters, IDLE),
+        )
+        .await
+        .expect("writer failure should end the session");
+        assert_eq!(counters.flows_opened.load(Ordering::Relaxed), 1);
+        drop(guest);
+    }
 
     #[tokio::test]
     async fn every_truncated_prefix_is_fatal() {

@@ -61,9 +61,10 @@ T-PRT-1 = "All IPv4 and IPv6 bind and peer decisions, after parsing"
 T-PRT-2 = "Production seven-byte header, encoder with symbolic payloads through eight bytes"
 
 [checks.wire]
-T-PRT-2 = "Rust and Go correspondence tests at all valid lengths, Rust async reader examples"
+T-PRT-2 = "Rust and Go correspondence tests at all valid lengths, Rust async reader examples and a live Go relay"
 
 [checks.models]
+T-PRT-3 = "Per-session flow and queue counts, per-port TCP permit transitions and source limits"
 T-MEM-1 = "SMT aggregate budget induction and successful cgroup setup arithmetic"
 T-MEM-2 = "Acyclicity of documented blocking edges"
 T-MEM-4 = "SMT sizing arithmetic for positive reserved limits"

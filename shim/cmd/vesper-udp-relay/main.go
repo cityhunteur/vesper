@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -35,13 +36,14 @@ type relay struct {
 	flows  map[uint32]*flow
 	wmu    sync.Mutex
 	out    *bufio.Writer
+	stop   context.CancelFunc
 }
 
 func (r *relay) send(kind byte, id uint32, payload []byte) {
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
-	if udpframe.Write(r.out, kind, id, payload) == nil {
-		_ = r.out.Flush()
+	if udpframe.Write(r.out, kind, id, payload) != nil || r.out.Flush() != nil {
+		r.stop()
 	}
 }
 
@@ -102,9 +104,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, "vesper-udp-relay: bad port")
 		os.Exit(2)
 	}
-	r := &relay{target: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}, flows: map[uint32]*flow{}, out: bufio.NewWriterSize(os.Stdout, 1<<17)}
+	// One process per bridge connection. Return from main on either
+	// half failing, even if the other half is blocked indefinitely.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := &relay{stop: cancel, target: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}, flows: map[uint32]*flow{}, out: bufio.NewWriterSize(os.Stdout, 1<<17)}
 	go r.janitor()
-	in := bufio.NewReaderSize(os.Stdin, 1<<17)
+	go r.read(bufio.NewReaderSize(os.Stdin, 1<<17))
+	<-ctx.Done()
+}
+
+func (r *relay) read(in *bufio.Reader) {
+	defer r.stop()
 	for {
 		kind, id, payload, err := udpframe.Read(in)
 		if err != nil {

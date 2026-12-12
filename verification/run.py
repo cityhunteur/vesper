@@ -70,7 +70,11 @@ def validate_log(check, output):
             "2 successfully verified harnesses, 0 failures, 2 total",
         ),
         "sizing": ("--- PASS: TestReservedSizingIntervals",),
-        "wire": ("--- PASS: TestRustWire", "test result: ok."),
+        "wire": (
+            "--- PASS: TestRustWire",
+            "relay round trip and write-half shutdown passed",
+            "test result: ok.",
+        ),
         "anneal": ("udp.json: selected_unit_verified", "udp-mutant.json: proof_failed"),
         "tla": (
             "Lifecycle passed",

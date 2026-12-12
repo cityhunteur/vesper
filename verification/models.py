@@ -237,6 +237,61 @@ def locks():
     print("T-MEM-2 documented blocking order", order)
 
 
+def relay():
+    # These are counts of permits, table entries and enqueued frames. A
+    # dequeue frees the slot before I/O. In-flight frames are separate.
+    rust = Path("src/ports.rs").read_text()
+    host = Path("src/ports/udp.rs").read_text()
+    guest = Path("shim/cmd/vesper-udp-relay/main.go").read_text()
+    for source, pattern in [
+        (rust, r"const MAX_CONNECTIONS_PER_PORT: usize = 64;"),
+        (host, r"const MAX_FLOWS: usize = 1024;"),
+        (host, r"const QUEUE: usize = 256;"),
+        (host, r"mpsc::channel::<Vec<u8>>\(QUEUE\)"),
+        (host, r"mpsc::channel::<Vec<u8>>\(MAX_FLOWS\)"),
+        (guest, r"^\s*MaxFlows\s*= 1280\b"),
+    ]:
+        if len(re.findall(pattern, source, re.M)) != 1:
+            raise ValueError(f"review relay capacity: {pattern}")
+    t, h, g, d, c, expired = Ints("tcp host guest data close expired")
+
+    def inv(t, h, g, d, c):
+        return And(
+            *[
+                And(0 <= x, x <= cap)
+                for x, cap in ((t, 64), (h, 1024), (g, 1280), (d, 256), (c, 1024))
+            ]
+        )
+
+    valid = inv(t, h, g, d, c)
+
+    def step(label, guard, *after):
+        prove("T-PRT-3 " + label, And(valid, guard), inv(*after))
+
+    step("acquire", t < 64, t + 1, h, g, d, c)
+    step("release", t > 0, t - 1, h, g, d, c)
+    # A new peer evicts exactly one live flow at capacity. A full CLOSE
+    # channel terminates the session, discarding the per-session state.
+    new_h = If(h < 1024, h + 1, h)
+    new_c = If(h < 1024, c, c + 1)
+    step("receive and evict", new_c <= 1024, t, new_h, g, If(d < 256, d + 1, d), new_c)
+    step(
+        "expire",
+        And(0 <= expired, expired <= h, c + expired <= 1024),
+        t,
+        h - expired,
+        g,
+        d,
+        c + expired,
+    )
+    step("reset", True, t, 0, 0, 0, 0)
+    step("guest open", g < 1280, t, h, g + 1, d, c)
+    step("guest close", g > 0, t, h, g - 1, d, c)
+    step("host close", h > 0, t, h - 1, g, d, c)
+    step("dequeue close", c > 0, t, h, g, d, c - 1)
+    step("dequeue data", And(c == 0, d > 0), t, h, g, d - 1, c)
+
+
 def network():
     # vesper-vesperd veth_ip: one /30 per distinct lease index.
     i, j, endpoint = Ints("i j endpoint")
@@ -269,4 +324,5 @@ if __name__ == "__main__":
     wire()
     capacity()
     locks()
+    relay()
     network()
