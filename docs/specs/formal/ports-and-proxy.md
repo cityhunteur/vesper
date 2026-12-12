@@ -105,7 +105,7 @@ Landlock with seccomp available. Run these commands from the repository root.
 ```sh
 cargo install --locked --debug cargo-anneal@0.2.0-alpha.18
 cargo anneal setup
-make verify-udp
+make verify-anneal
 ```
 
 [Anneal](https://github.com/google/anneal) compiles
@@ -121,6 +121,14 @@ This covers errors 1–3 after decoding. It assumes Anneal's alpha semantics, to
 and execution environment. It does not establish equivalence to the macOS binary,
 byte order, full round-trip correctness, short reads, allocations or the Go decoder.
 Run `cargo test --lib ports::udp` for the exhaustive Rust comparison and reader tests.
+
+[Kani 0.68.0](../../../verification/udp/kani.rs) checks the production pack and
+unpack functions for all seven-byte headers, including invalid inputs, and
+the encoder with arbitrary payloads up to eight bytes. Run `make verify-kani`.
+`make verify-wire` streams one patterned payload of each valid length from
+Rust to Go, compares both encoders and checks the Go reader, CLOSE and EOF.
+These tests complement the header proof. They leave the asynchronous reader
+and general payload copying outside the implementation proof.
 
 ### 4.3 Host and guest UDP flow-table state machines
 

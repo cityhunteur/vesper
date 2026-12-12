@@ -35,7 +35,7 @@ jobs:
         run: |
           cargo install --locked --debug cargo-anneal@0.2.0-alpha.18
           cargo anneal setup </dev/null
-      - run: make verify-udp
+      - run: make verify-anneal
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

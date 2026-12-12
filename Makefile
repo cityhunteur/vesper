@@ -18,8 +18,20 @@ lint:
 test:
 	$(CARGO) test
 
-.PHONY: verify-udp
-verify-udp:
+.PHONY: verify-udp verify-anneal verify-kani verify-wire
+verify-udp: verify-anneal verify-kani verify-wire
+
+verify-kani:
+	mkdir -p target/verification
+	kani --target-dir target/verification --output-format terse verification/udp/kani.rs
+
+verify-wire:
+	mkdir -p target/verification
+	rustc --edition 2024 -O verification/udp/wire.rs -o target/verification/wire
+	cd shim && VESPER_WIRE_DRIVER="$(CURDIR)/target/verification/wire" go test -count=1 -tags formal ./internal/udpframe
+	$(CARGO) test --lib ports::udp
+
+verify-anneal:
 	mkdir -p target/verification
 	python3 verification/udp/check.py
 

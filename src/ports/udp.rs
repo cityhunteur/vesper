@@ -16,7 +16,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UdpSocket, UnixStream};
 use tokio::sync::mpsc;
 
+mod codec;
 mod header;
+pub use codec::encode;
 pub use header::{CLOSE, DATA, MAX_PAYLOAD};
 
 pub const MAX_FLOWS: usize = 1024;
@@ -24,28 +26,14 @@ pub const IDLE: Duration = Duration::from_secs(90);
 /// Frames waiting for the bridge; a datagram that finds the queue full is dropped.
 const QUEUE: usize = 256;
 
-/// One frame, ready to write.
-pub fn encode(kind: u8, flow: u32, payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(7 + payload.len());
-    out.push(kind);
-    out.extend_from_slice(&flow.to_be_bytes());
-    out.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-    out.extend_from_slice(payload);
-    out
-}
-
 /// Reads one frame; an unknown kind, a `CLOSE` with a payload or a length over `MAX_PAYLOAD` ends the stream.
 pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Result<(u8, u32, Vec<u8>), String> {
-    let mut head = [0u8; 7];
+    let mut head = [0u8; codec::HEADER_LEN];
     r.read_exact(&mut head)
         .await
         .map_err(|e| format!("frame: {e}"))?;
-    let kind = head[0];
-    let flow = u32::from_be_bytes([head[1], head[2], head[3], head[4]]);
-    let len = u16::from_be_bytes([head[5], head[6]]);
-    if !header::valid_header(kind, len) {
-        return Err(format!("bad frame: kind {kind}, length {len}"));
-    }
+    let (kind, flow, len) = codec::unpack(head)
+        .map_err(|(kind, len)| format!("bad frame: kind {kind}, length {len}"))?;
     let mut payload = vec![0u8; usize::from(len)];
     r.read_exact(&mut payload)
         .await
@@ -293,6 +281,16 @@ impl Drop for AbortOnDrop {
 mod tests {
     use super::*;
     use tokio::net::UnixListener;
+
+    #[tokio::test]
+    async fn every_truncated_prefix_is_fatal() {
+        let payload = b"wire";
+        let frame = encode(DATA, 0x01020304, payload);
+        assert_eq!(frame, b"\x00\x01\x02\x03\x04\x00\x04wire");
+        for end in 0..frame.len() {
+            assert!(read_frame(&mut &frame[..end]).await.is_err());
+        }
+    }
 
     #[tokio::test]
     async fn invalid_headers_leave_the_payload_unread() {
