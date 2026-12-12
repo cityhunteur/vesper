@@ -21,6 +21,7 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 10:54Z) Verify warm guest configuration after claim, including publication and retry failures.
 - [x] (2026-12-12 10:59Z) Check T-DRO-2 on the Go handler under TCB-4 and replay its proof on audit.
 - [x] (2026-12-12 11:28Z) Reserve the configuration claim before opening the listener and check dispatch, retries and rejected headers.
+- [x] (2026-12-12 11:33Z) Correct the shared-cap score reversal, prove conditional guest ordering and exercise cgroup selection on the pinned kernel.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries
@@ -41,6 +42,11 @@ without an error remains open under T-PRT-5.
 
 The unconditional OOM claim in T-MEM-5 has a score counterexample. See
 memadmit.md section 5.1. SYS-06 cannot rely on absolute class priority.
+In a disposable Linux 6.12.115-0-virt VM the production launch helper
+gave a small unreserved worker +1000 and a large reserved worker -500.
+Lowering their shared cgroup limit killed just the unreserved worker.
+This used test processes. Nested Firecracker overcommit and inheritance
+through the jailer still require the full runtime suite.
 
 The old ready file creation could succeed before close failed. A concurrent
 RUN could see readiness despite a configuration error. The console now links

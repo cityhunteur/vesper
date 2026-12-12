@@ -838,10 +838,10 @@ launch_fail() { echo "ERR $*"; exit 1; }
 launch() {
   LID=${1:-}; shift 2>/dev/null
   valid_id "$LID" || { echo "ERR bad id"; return 2; }
-  # The agent's -900 OOM protection must not reach the jailer and Firecracker. vesperd microVMs always book their
-  # full ceiling, so they run at -500 with hierarchical memory.min (TD-117): protected from unreserved overcommitted
-  # Docker guests at the shared cap, while still killable if they exceed their own memory.max ceiling.
-  echo -500 > /proc/self/oom_score_adj 2>/dev/null
+  # vesperd always reserves the full ceiling. Verify the adjustment before acquiring resources.
+  echo -500 > /proc/self/oom_score_adj &&
+    IFS= read -r actual < /proc/self/oom_score_adj &&
+    [ "$actual" = -500 ] || launch_fail "guest OOM adjustment"
   # TD-053: a Mac volume below the reserve takes no new microVM; a full volume would turn the data disk read-only.
   lh=$(hostfree_bytes); lr=$(reserve_bytes)
   if digits "$lh" && digits "$lr" && [ "$lh" -lt "$lr" ]; then

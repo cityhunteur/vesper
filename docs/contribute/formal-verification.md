@@ -73,8 +73,10 @@ writer, mixing ownership, recycling a held port and discarding an uncertain
 drive. A tool error or timeout fails the gate.
 
 The [OOM counterexample](../specs/formal/memadmit.md#51-counterexample-to-strict-class-ordering)
-is a required regression check. A passing job reproduces the discrepancy.
-It cannot be cited as evidence for strict class priority.
+is a required regression check. The model verifies the corrected guest ranking under its
+shared-cap assumptions and reproduces the remaining global service counterexample.
+The launcher check exercises the shell helper with a stand-in score file and checks
+the warm, cold and vesperd settings. Kernel selection remains outside that proof.
 
 ## Completion criteria
 

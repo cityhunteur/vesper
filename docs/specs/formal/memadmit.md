@@ -227,8 +227,8 @@ Directory safety guard on every lock acquisition (`vesper-memadmit:120-123`): `D
 | `containerd`, `dockerd` and their `supervise-daemon`s | `-900` | Outside `vesper-vms` | `init.d/vesper-services:79-80, 99-100` |
 | `vesper-agent`, `vesper-authz`, `vesper-dns`, `vesper-docker-ro`, `vesper-docker-relay`, `vesper-port-relay` | `-900` | Outside `vesper-vms` | `init.d/vesper-*:22-26` |
 | `vesper-vesperd` microVMs | `-500` | `align64k(ceiling)` | `vesper-vesperd:844, 895, 934` |
-| Shim reserved microVMs (`--reserve-memory`) | `-500` (launcher resets own score to `0` after spawning jailer) | `ceiling'(M)` | `vesper-microvm:1489, 1623-1634` |
-| Shim unreserved microVMs and warm standbys | `0` (explicitly reset from inherited shim score) | `0` | `vesper-microvm:1198, 1343, 1367` |
+| Shim reserved microVMs (`--reserve-memory`) | `-500` | `ceiling'(M)` | `vesper-microvm` cold launch via `exec_guest` |
+| Shim unreserved microVMs and warm standbys | `+1000` | `0` | `vesper-microvm` cold launch and refill via `exec_guest` |
 | Reapers and share notifier (`vesper-microvm-reaper`, `vesper-vesperd-reaper`, `vesper-share-notify`) | `0` | Outside `vesper-vms` | `init.d/vesper-*-reaper`, `vesper-share-notify` |
 
 ### 5.1 Counterexample to strict class ordering
@@ -238,18 +238,31 @@ guests and then control services is false in the upstream
 [Linux 6.12 score calculation](https://github.com/torvalds/linux/blob/v6.12/mm/oom_kill.c#L179-L226).
 For ordinary eligible candidates in the same domain, let `B` be the sum of
 resident, swap and page table pages and `S = floor(totalpages / 1000)`.
-The score is `B + oom_score_adj * S`. For 1,000,000 pages an unreserved guest
-with 50,000 base pages scores 50,000. A reserved guest with 650,000 base
-pages scores 150,000 despite the adjustment. The score can therefore favour
-killing the reserved guest.
+The score is `B + oom_score_adj * S`. Previously, at 1,000,000 pages the
+unreserved guest with 50,000 base pages scored 50,000. A reserved guest with
+650,000 base pages scored 150,000. D-141 changes the unreserved adjustment
+from 0 to +1000, raising the first score to 1,050,000 in this example.
 
-[The model](../../../verification/models.py) checks that witness and a
-sufficient condition for the intended ordering. The reserved base must
-exceed the unreserved base by less than `500*S`, and the service base must
-exceed the reserved base by less than `400*S` (negative differences allowed).
-Eligibility, successful score writes, other selection paths and the exact
-Alpine kernel remain separate runtime assumptions. A system claim requiring
-absolute class priority remains blocked.
+[The model](../../../verification/models.py) proves strict score ordering
+for a pair of eligible guests when `totalpages >= 2000`, the reserved base
+is at most `totalpages` and the unreserved base is nonnegative. In that case
+`1500*S > 1000*S + 999 >= totalpages`. This uses mathematical integers
+without overflow. The base bound is an assumption about accounting, not
+an implication of the configured guest memory size.
+
+More generally the sufficient margins are
+`reserved - unreserved < 1500*S` and `service - reserved < 400*S`, using
+base pages. Services outside the parent are excluded from a
+[local cgroup kill](https://docs.kernel.org/6.12/admin-guide/cgroup-v2.html#memory).
+Under global pressure a service with 650,000 base pages scores -250,000
+at 1,000,000 total pages. A reserved guest with 50,000 scores -450,000.
+The service scores higher. The model checks this counterexample too.
+
+[Launcher checks](../../../verification/oom.py) bind the scores to the
+guest classes. Launch fails on a failed write or verification. Inheritance
+through the jailer, eligibility and other kernel selection paths remain
+runtime assumptions. A system claim requiring absolute class priority
+remains blocked.
 
 ## 6. Global lock-ordering DAG
 

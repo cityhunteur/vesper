@@ -142,8 +142,10 @@ inside the parent (its task exits 137) and nothing outside it. Core System VM da
 with `oom_score_adj` `-900`, set where OpenRC starts their `supervise-daemon`, so a respawn keeps it, and
 `vesper-services` also sets it on the running daemons and their supervisors and says so on the console when that fails;
 reserved microVMs (`--reserve-memory`) and `vesperd` microVMs run at `oom_score_adj` `-500` with hierarchical
-`memory.min` protection (`D-135`), while unreserved microVMs reset their `oom_score_adj` to `0` before the jailer so
-the kernel kills unreserved guests first. Measured 2026-11-24 (`make vesper-overcommit-check`): 10 idle containers ran at once and the 11th was refused; each
+`memory.min` protection (`D-135`). Unreserved and warm microVMs run at `+1000` (`D-141`). Both launchers check
+the adjustment before starting the jailer. This favours killing an unreserved guest at the shared cap.
+The [score model](../specs/formal/memadmit.md#51-counterexample-to-strict-class-ordering) explains when
+this ordering holds. Both classes can still die at their own limits. Measured 2026-11-24 (`make vesper-overcommit-check`): 10 idle containers ran at once and the 11th was refused; each
 guest then wrote 60 MB into its `/dev/shm` at once; the parent reached its cap, the kernel killed 3 guests (each
 with its own line naming the shared cap), the other 7 ran on holding their 60 MB, dockerd and containerd kept their
 pids, and the bookings were released. Memory outside the parent (runc containers above all) is bounded only by the reserve; there the daemons'

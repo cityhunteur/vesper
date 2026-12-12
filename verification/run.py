@@ -83,6 +83,13 @@ def inventory(registry, specs):
 
 def validate_log(check, output):
     markers = {
+        "models": (
+            "T-MEM-5 guest launch settings checked",
+            "proved (model) T-MEM-5 shared-cap guest scores",
+            "proved (model) T-MEM-5 sufficient base-score margins",
+            "proved (model) T-MEM-5 former guest reversal corrected",
+            "proved (model) T-MEM-5 global service counterexample",
+        ),
         "standby": (
             "proved (model) T-SHM-1 arm before listen",
             "proved (model) T-SHM-1 preclaim errors cannot serve",
@@ -227,6 +234,7 @@ def build_report(mode, registry, entries, results):
         "policy": "T-DRO-1/admission",
         "standby": "T-SHM-1/claimed-configuration",
         "sizing": "T-MEM-4/guest-memory",
+        "models": "T-MEM-5/shared-cap-scores",
         "kani": "T-PRT-1/parsed-addresses",
     }
     certified = {scope for check, scope in components.items() if check in results}
@@ -257,7 +265,7 @@ def build_report(mode, registry, entries, results):
         passed=results,
         skipped=sorted(set(CHECKS) - results.keys()),
         counterexamples={
-            "T-MEM-5": "Strict ordering by class alone is false in the score model. See memadmit.md section 5."
+            "T-MEM-5": "A service can outscore a reserved guest under global pressure. See memadmit.md section 5."
         },
         obligations=entries,
     )

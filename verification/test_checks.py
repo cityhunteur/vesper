@@ -9,6 +9,7 @@ from z3 import BoolVal
 
 from complete import require_complete, validate_report
 from models import prove
+from oom import BIN, launchers
 from policy import require_table
 from run import check_protocol, inventory, proof_gaps, validate_log
 from standby import check_dispatch
@@ -19,6 +20,23 @@ class GateTests(unittest.TestCase):
     def setUp(self):
         self.registry = tomllib.loads(Path("verification/obligations.toml").read_text())
         self.specs = sorted(Path("docs/specs/formal").glob("*.md"))
+
+    def test_oom_launcher_drift(self):
+        shim = (BIN / "vesper-microvm").read_text()
+        api = (BIN / "vesper-vesperd").read_text()
+        for old, new in (
+            ("guest_adj=1000", "guest_adj=0"),
+            ("exec_guest 0", "exec_guest 1"),
+            ('exec_guest "$reserve"', "exec_guest 0"),
+        ):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                launchers(shim.replace(old, new), api)
+        with self.assertRaises(ValueError):
+            launchers(shim, api.replace("echo -500", "echo 0"))
+
+    def test_oom_log_requires_counterexample(self):
+        with self.assertRaisesRegex(ValueError, "T-MEM-5"):
+            validate_log("models", "T-MEM-5 guest launch settings checked")
 
     def test_duplicate(self):
         with self.assertRaisesRegex(ValueError, "duplicate"):
