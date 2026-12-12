@@ -27,6 +27,7 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 17:31Z) Check worker credentials on Linux before adopting the listener. Verify the identity predicate and serving path. Reproduce worker restart with a private Docker API fixture.
 - [x] (2026-12-12 17:35Z) Verify T-DRO-1 from the read-only matcher through fresh request construction and redirect refusal. Check all dynamic segment positions and reject eight handler mutations.
 - [x] (2026-12-12 17:41Z) Connect T-AZ-1 to AuthZReq, including the 4 MiB boundary, first-match callback and default denial. Replay twelve mutations and run the envelope tests on arm64 Linux. SYS-02 still needs a composition theorem across socket routing, the handler and dockerd effects.
+- [x] (2026-12-12 17:45Z) Check listener permit conservation for T-DRO-3. Model pending accepts and in-progress releases, test concurrent repeated closes on all 64 slots, and reject eleven source mutations.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries

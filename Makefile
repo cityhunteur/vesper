@@ -33,6 +33,7 @@ verification-report:
 	python3 -B verification/run.py inventory
 
 verify-models:
+	python3 -B verification/callers.py T-DRO-3
 	python3 -B -m unittest discover -s verification
 	python3 -B verification/models.py
 

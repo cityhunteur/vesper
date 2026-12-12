@@ -68,6 +68,12 @@ proved (model) T-MEM-5 former guest reversal corrected
         self.assertIn("T-AZ-1", gaps["system"]["SYS-02"])
         self.assertIn("T-AZ-1", gaps["system"]["SYS-03"])
 
+    def test_listener_model_needs_go_evidence(self):
+        with self.assertRaisesRegex(ValueError, "T-DRO-3"):
+            replay("T-DRO-3", "proved (model) T-DRO-3 finite reserve")
+        gaps = proof_gaps(self.registry, {"T-DRO-3/slots"})
+        self.assertIn("T-DRO-3", gaps["system"]["SYS-10"])
+
     def test_unchecked_url_segments(self):
         for path in ("/a?query", "/a#fragment", "/%2e", "/a/..", "/.*", "rel", "/a//b"):
             with self.subTest(path=path), self.assertRaises(ValueError):

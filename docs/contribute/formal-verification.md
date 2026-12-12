@@ -100,7 +100,7 @@ authenticate its origin. The audit reruns the Go caller and dispatch checkers an
 
 The report separates `checked_components` from `checked_targets`. The latter
 requires an exact proof adapter. T-DRO-2 records its source and checker
-digests and TCB-4 after both policy and contract checks succeed. T-SHM-1 additionally requires Linux control tests and replay of the Go dispatch checker under TCB-7. T-MEM-4 requires both the sizing proof and the arithmetic models. T-DRO-5 requires the worker proof, checked credential path and Linux tests. T-DRO-1 requires the matcher, segment proof, admission, request use and contract tests. T-AZ-1 requires both the checked policy path and authorization contract tests. A native run still has 25 outstanding targets and ten open system goals. The inventory
+digests and TCB-4 after both policy and contract checks succeed. T-SHM-1 additionally requires Linux control tests and replay of the Go dispatch checker under TCB-7. T-MEM-4 requires both the sizing proof and the arithmetic models. T-DRO-5 requires the worker proof, checked credential path and Linux tests. T-DRO-1 requires the matcher, segment proof, admission, request use and contract tests. T-AZ-1 requires both the checked policy path and authorization contract tests. T-DRO-3 requires the listener proof, the handler and the contract tests. A native run still has 24 outstanding targets and ten open system goals. The inventory
 alone gives no proof credit.
 
 The `outstanding` section

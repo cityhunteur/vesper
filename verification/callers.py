@@ -24,6 +24,14 @@ INPUTS = {
         "verification/upgrade.go",
         "verification/policy.py",
     ),
+    "T-DRO-3": (
+        11,
+        "shim/internal/dockerro/dockerro.go",
+        "shim/internal/dockerro/peer_linux.go",
+        "shim/internal/dockerro/admission.go",
+        "docs/specs/formal/docker-ro.md",
+        "verification/models.py",
+    ),
     "T-DRO-5": (
         6,
         "shim/cmd/vesper-docker-ro/main.go",
@@ -41,7 +49,7 @@ INPUTS = {
 
 def receipt(key):
     mutations, *paths = INPUTS[key]
-    if key in ("T-DRO-5", "T-AZ-1"):
+    if key in ("T-DRO-3", "T-DRO-5", "T-AZ-1"):
         package = Path(paths[0]).parent.relative_to("shim")
         files = subprocess.check_output(
             ["go", "list", "-f", '{{join .GoFiles " "}}', f"./{package}"],
@@ -70,6 +78,7 @@ def replay(key, output):
     assumptions = {
         "T-AZ-1": ["TCB-4", "TCB-6"],
         "T-DRO-1": ["TCB-4", "TCB-6"],
+        "T-DRO-3": ["TCB-4", "TCB-6"],
         "T-DRO-5": ["TCB-3", "TCB-4", "TCB-6"],
         "T-MEM-4": ["TCB-4"],
     }[key]

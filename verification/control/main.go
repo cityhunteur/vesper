@@ -122,6 +122,8 @@ func main() {
 	switch os.Args[1] {
 	case "T-AZ-1":
 		authz()
+	case "T-DRO-3":
+		capacity()
 	case "T-DRO-1":
 		forward()
 	case "T-DRO-5":

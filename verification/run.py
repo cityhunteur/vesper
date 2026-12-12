@@ -93,6 +93,23 @@ def validate_log(check, output):
             "proved (model) T-MEM-5 global service counterexample",
             "proved (model) T-MEM-4 range, evenness and signed 64-bit arithmetic",
             "proved (model) T-MEM-4 monotonicity in both inputs",
+            *(
+                f"proved (model) T-DRO-3 {name}\n"
+                for name in (
+                    "initial",
+                    "reserve",
+                    "accept error",
+                    "admit",
+                    "reject",
+                    "reject full",
+                    "finish rejection",
+                    "start stream",
+                    "finish stream",
+                    "close once",
+                    "return slot",
+                    "finite reserve",
+                )
+            ),
         ),
         "standby": (
             "proved (model) T-SHM-1 arm before listen",
@@ -124,6 +141,8 @@ def validate_log(check, output):
             "--- PASS: TestVesperNamedVolumes",
             "--- PASS: TestAdmissionPrecedence",
             "--- PASS: TestAllowed",
+            "--- PASS: TestSlotConservation",
+            "--- PASS: TestOneClientDoesNotTakeEveryConnection",
             "--- PASS: TestRedirectsAndTheStreamShare",
             "--- PASS: TestReadsPassAndTheRestStopsHere",
             "--- PASS: TestRefuseUpstreamProtocolSwitch",
@@ -225,6 +244,8 @@ def log_record(check, log, registry):
         record["forwarding"] = replay("T-DRO-1", output)
         record["protocol"] = check_protocol(output)
         record["worker"] = replay("T-DRO-5", output)
+    if check == "models":
+        record["capacity"] = replay("T-DRO-3", output)
     if check == "sizing":
         record["caller"] = replay("T-MEM-4", output)
     if check == "standby":
@@ -273,6 +294,8 @@ def build_report(mode, registry, entries, results):
         targets["T-AZ-1"] = results["policy"]["authorization"]
         targets["T-DRO-1"] = results["policy"]["forwarding"]
         targets["T-DRO-2"] = results["policy"]["protocol"]
+    if "T-DRO-1" in targets and "models" in results:
+        targets["T-DRO-3"] = results["models"]["capacity"]
     if "policy" in results and "linux" in results:
         targets["T-DRO-5"] = results["policy"]["worker"]
     if "standby" in results and "linux" in results:

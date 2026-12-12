@@ -195,6 +195,22 @@ State_Limited:
   rejecting : Nat            // 0 <= rejecting <= 16 (MaxRejecting)
 ```
 
+For T-DRO-3 the [Go checker](../../../verification/control/capacity.go)
+matches the listener, mutex, channel and release operations to the
+[transition proof](../../../verification/models.py). The translation of the
+restricted Go rules is trusted. The proof uses Go channel, mutex, defer and
+Once semantics and one serial accept loop per HTTP server. An acquired
+slot is pending in Accept, assigned to a connection, or being returned
+after the peer count has dropped. A rejected connection keeps the pending
+slot available to the next eligible peer. Stream and rejection tokens are
+bounded independently, including during concurrent teardown.
+
+The 16-place reserve describes capacity when the only assigned connections
+are 48 streams and no connection is being torn down. It includes the slot
+already waiting in Accept. An eligible client still needs a free place
+under its own peer limit. This is a safety property. T-DRO-4 covers
+progress and T-DRO-6 covers the peer identity boundary.
+
 Peer identity function `peerKey(c)` (`peer_linux.go:14-41`, `dockerro.go:355-369`):
 
 ```text
@@ -272,7 +288,7 @@ the identity at entry to service, not the eventual success of a restart.
 |---|---|---|---|
 | `T-DRO-1` | **Mutation exclusion**: no request forwarded to upstream `dockerd` uses a method outside `{GET, HEAD}`, carries a non-empty body, carries `Upgrade`, or targets a path outside `R_1 .. R_11` after canonicalisation. | Gobra / Z3 | `TCB-4` (`dockerd` HTTP framing agrees with Go `net/http`; `r.URL.EscapedPath()` equals path sent on wire), `TCB-6`. |
 | `T-DRO-2` | **No protocol upgrade**: neither client-initiated `Upgrade` nor upstream `101 Switching Protocols` ever switches a connection to a raw bidirectional stream. | Go syntax and control flow | Steps 3 and 7 of Section 4; `TCB-4`. |
-| `T-DRO-3` | **Bounded resource reservation**: `slots <= 64`, `streams <= 48`, `forall k != "": held[k] <= 16`, `rejecting <= 16`. Under maximum `/events` stream load alone (`streams == 48`, zero idle keep-alive finite connections), at least `64 - 48 = 16` connection slots remain available for finite requests (note: 4 collaborating non-stream clients holding `16` keep-alive connections each can still saturate all `64` slots, `dockerro.go:44`). | TLA+ | Non-empty `peerKey`; `slotConn.Close` executes `sync.Once`. |
+| `T-DRO-3` | **Bounded resource reservation**: `slots <= 64`, `streams <= 48`, `forall k != "": held[k] <= 16`, `rejecting <= 16`. Under maximum `/events` stream load alone (`streams == 48`, zero idle keep-alive finite connections), at least `64 - 48 = 16` connection slots remain available for finite requests (note: 4 collaborating non-stream clients holding `16` keep-alive connections each can still saturate all `64` slots, `dockerro.go:44`). | Go control flow and Z3 | TCB-4, TCB-6 and the listener assumptions above. |
 | `T-DRO-4` | **Non-starvation of finite slots by gone stream clients**: once a client disconnects, its `/events` stream slot is released within `Grace` (`30 s`) and its per-microVM relay slot is released within `upstreamCloseGrace` (`1 s`) after upstream EOF. | TLA+ | `TCB-3`, `TCB-4` (kernel delivers EOF on peer close). |
 | `T-DRO-5` | **Non-root worker invariant**: when started as System VM root (`Getuid() == 0`), the worker process executes with `euid = ruid = suid = 10040`, `egid = rgid = sgid = 10040`, supplementary groups `[docker_gid]` where `docker_gid != 0`, and successfully requests `PR_SET_DUMPABLE = 0` before serving. | Gobra / Go caller audit | `TCB-3`, `TCB-4`, `TCB-6` as detailed in section 6. |
 | `T-DRO-6` | **Known bound (single-client bucket for unnamed peers)**: peers whose `SO_PEERCRED` fails share the `"unnamed"` bucket (`cap = 16`); a host process running outside any 64-hex container cgroup uses `"pid:<pid>"` (each distinct PID gets its own 16-slot bucket). | Model note | `peer_linux.go:25-41`; all microVM relays run inside the shim process (one PID per container shim, so each microVM's relay is bounded by both `RelayMaxConnections = 8` and `MaxPerClient = 16`). |
