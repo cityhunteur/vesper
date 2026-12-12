@@ -16,7 +16,7 @@ a theorem when the job passes.
 
 ## Commands
 
-Use the repository Rust toolchain, Go from shim/go.mod, Java 21 or later,
+Use the repository Rust toolchain, Go from shim/go.mod, Java 25,
 curl, unzip, a C compiler, Python 3.11 or later and an activated virtual environment.
 
 ```sh

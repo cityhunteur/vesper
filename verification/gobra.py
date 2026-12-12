@@ -34,25 +34,30 @@ def check(jar, paths, violation=None):
     z3 = shutil.which("z3")
     if not z3:
         raise SystemExit("Activate the z3-solver environment first")
-    result = subprocess.run(
-        [
-            "java",
-            "-XX:ActiveProcessorCount=4",
-            "-Xss32m",
-            "-Xmx3g",
-            "-jar",
-            jar,
-            "--overflow",
-            "--z3Exe",
-            z3,
-            "-i",
-            *paths,
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        timeout=150,
-    )
+    command = [
+        "java",
+        "-XX:ActiveProcessorCount=4",
+        "-Xss32m",
+        "-Xmx3g",
+        "-jar",
+        jar,
+        "--overflow",
+        "--z3Exe",
+        z3,
+        "-i",
+        *paths,
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=150,
+        )
+    except subprocess.TimeoutExpired as error:
+        print((error.stdout or b"").decode(errors="replace"), flush=True)
+        raise
     log = result.stdout
     print(log, flush=True)
     if violation:
