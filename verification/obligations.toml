@@ -124,3 +124,37 @@ SYS-07 = { goal = "Tasks preserve execution and session identity", needs = ["T-S
 SYS-08 = { goal = "Network leases and DNS preserve isolation", needs = ["T-VPD-3", "T-VPD-4", "T-SHM-5"] }
 SYS-09 = { goal = "Control-plane replies preserve the baseline contract", needs = ["T-VPD-1", "T-VPD-5"] }
 SYS-10 = { goal = "Finite requests retain capacity and can progress", needs = ["T-DRO-3", "T-DRO-4", "T-DRO-6", "T-MEM-2", "T-PRT-3", "T-VPD-2", "T-VPD-5"] }
+
+# First missing proof at each implementation boundary. Never a status flag.
+[remaining]
+T-AZ-1 = "Refine Go URI parsing, method and ordered route matching and callback dispatch."
+T-AZ-2 = "Prove bind and volume checks on every decoded create request."
+T-AZ-3 = "Relate actual runtime selection and volume ownership to the sequential model."
+T-DRO-1 = "Verify canonical route matching and reconstruction of the upstream request."
+T-DRO-2 = "Prove the handler rejects protocol switches on both HTTP connections."
+T-DRO-3 = "Relate concurrent acquire, refusal and release paths to slot counters."
+T-DRO-4 = "Prove progress from disconnect through cancellation to stream release."
+T-DRO-5 = "Prove worker credentials and dumpability on every successful startup path."
+T-MEM-1 = "Refine locked ledger operations and cgroup writes, including failure paths."
+T-MEM-2 = "Account for every lock edge in shell and Go, including cleanup."
+T-MEM-3 = "Prove ownership across handoff, rollback and interrupted renames."
+T-MEM-4 = "Prove SizeOf and CPU parsing establish guestMemMiB preconditions and return its result."
+T-MEM-5 = "Audit kernel scoring and eligibility under a conditional claim. Strict class order is refuted."
+T-PRT-1 = "Prove parsing, listener creation and peer checks enforce loopback throughout."
+T-PRT-2 = "Refine async reads, writes, truncation and cancellation and certify the shared codec specification."
+T-PRT-3 = "Prove actual queue, flow and permit lifetimes respect the transition bounds."
+T-SHM-1 = "Prove guest configuration finality across retries and concurrent calls."
+T-SHM-2 = "Verify process identity and socket ownership through reuse and teardown."
+T-SHM-3 = "Relate all live port allocations, uncertain starts and releases to the model."
+T-SHM-4 = "Prove discard decisions preserve drives on every ambiguous start outcome."
+T-SHM-5 = "Verify the installed DNS rules and packet paths against the isolation model."
+T-UNFS-1 = "Prove mutation checks cover RPC dispatch, identity lookup and replacement races."
+T-UNFS-2 = "Verify the C parser for arbitrary record streams and truncation."
+T-UNFS-3 = "Prove protection publication precedes attachment under failure and recovery."
+T-VOL-1 = "Prove actual link and ownership checks prevent concurrent writers."
+T-VOL-2 = "Verify generation checks and preservation on every recreation path."
+T-VOL-3 = "Prove mount validation and identity checks cover all accepted images."
+T-VOL-4 = "Prove successful flush precedes every clean exit."
+T-VPD-1 = "Cover every model error path with deterministic baseline stamping."
+T-VPD-2 = "Relate actual handler counts and cleanup to the reservation invariant."
+T-VPD-3 = "Prove distinct lease allocation and actual egress filtering."

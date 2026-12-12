@@ -22,6 +22,10 @@ test:
 verify:
 	python3 -B verification/run.py all
 
+.PHONY: verify-complete
+verify-complete: verify
+	python3 -B verification/complete.py
+
 verify-local:
 	python3 -B verification/run.py local
 

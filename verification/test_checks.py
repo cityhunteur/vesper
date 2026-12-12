@@ -7,9 +7,10 @@ import unittest
 
 from z3 import BoolVal
 
+from complete import require_complete, validate_report
 from models import prove
 from policy import require_table
-from run import inventory, validate_log
+from run import inventory, proof_gaps, validate_log
 from udp.check import accepts, digest
 
 
@@ -42,6 +43,51 @@ class GateTests(unittest.TestCase):
         del self.registry["checks"]["contracts"]["T-VPD-1"]
         with self.assertRaisesRegex(ValueError, "missing evidence"):
             inventory(self.registry, self.specs)
+
+    def test_missing_followup(self):
+        del self.registry["remaining"]["T-AZ-1"]
+        with self.assertRaisesRegex(ValueError, "remaining"):
+            inventory(self.registry, self.specs)
+
+    def test_component_does_not_close_parent_or_system(self):
+        gaps = proof_gaps(self.registry, {"T-PRT-2/header", "SYS-01"})
+        self.assertIn("T-PRT-2", gaps["targets"])
+        self.assertIn("T-PRT-2", gaps["system"]["SYS-01"])
+        self.assertIn("T-PRT-5", gaps["system"]["SYS-01"])
+
+    def test_composition_needs_its_own_proof(self):
+        certified = self.registry["targets"].keys() | self.registry["bounds"].keys()
+        gaps = proof_gaps(self.registry, certified)
+        self.assertEqual(gaps["system"]["SYS-01"], ["SYS-01"])
+        certified.update(self.registry["system"])
+        closed = dict(
+            outstanding=proof_gaps(self.registry, certified), counterexamples={}
+        )
+        require_complete(closed)
+        closed["counterexamples"]["T-MEM-5"] = "refuted"
+        with self.assertRaises(SystemExit):
+            require_complete(closed)
+
+    def test_reject_partial_stale_and_fabricated_reports(self):
+        expected = dict(
+            mode="all",
+            dirty=False,
+            skipped=[],
+            revision="abc",
+            passed={"sizing": "digest"},
+            outstanding={"targets": ["T-MEM-4"]},
+        )
+        validate_report(expected, expected)
+        for change in (
+            dict(mode="local"),
+            dict(dirty=True),
+            dict(skipped=["linux"]),
+            dict(revision="old"),
+            dict(passed={}),
+            dict(outstanding={}),
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate_report(expected | change, expected)
 
     def test_missing_harness(self):
         with self.assertRaises(ValueError):

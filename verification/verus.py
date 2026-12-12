@@ -66,6 +66,25 @@ def check(exe, text, mutant):
     if not res.stdout:
         raise SystemExit(res.stderr)
     data = json.loads(res.stdout)
+    validate_result(data, mutant)
+    if res.returncode != int(mutant) or (
+        mutant
+        and (
+            "postcondition not satisfied" not in res.stderr
+            or "ensures wire@" not in res.stderr
+        )
+    ):
+        raise SystemExit(res.stderr)
+    data["input_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    (OUT / f"{name}.json").write_text(json.dumps(data, indent=2) + "\n")
+    print(
+        name,
+        "expected payload postcondition failure" if mutant else "all lengths verified",
+        data["verification-results"],
+    )
+
+
+def validate_result(data, mutant):
     result = data["verification-results"]
     if (
         data["verus"]["version"] != VERSION
@@ -74,13 +93,7 @@ def check(exe, text, mutant):
     ):
         raise SystemExit(f"unexpected Verus configuration {result}")
     if mutant:
-        ok = (
-            res.returncode == 1
-            and not result["success"]
-            and result["errors"] == 1
-            and "postcondition not satisfied" in res.stderr
-            and "ensures wire@" in res.stderr
-        )
+        ok = not result["success"] and result["errors"] == 1
     else:
         names = {
             "header::valid_header",
@@ -96,35 +109,32 @@ def check(exe, text, mutant):
             "network_order",
         }
         ok = (
-            res.returncode == 0
-            and result["success"]
+            result["success"]
             and not result["encountered-error"]
             and result["errors"] == 0
             and result["verified"] >= len(names)
-            and all(f"{name}::{fn}" in data["func-details"] for fn in names)
+            and all(f"codec::{fn}" in data["func-details"] for fn in names)
         )
     if not ok:
-        raise SystemExit(f"{result}\n{res.stderr}")
-    data["input_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-    (OUT / f"{name}.json").write_text(json.dumps(data, indent=2) + "\n")
-    print(
-        name,
-        "expected payload postcondition failure" if mutant else "all lengths verified",
-        result,
+        raise ValueError(f"unexpected Verus result {result}")
+
+
+def inputs():
+    source = harness(
+        (SOURCE / "header.rs").read_text(),
+        (SOURCE / "codec.rs").read_text(),
+        Path("verification/udp/contracts.rs").read_text(),
     )
+    copy = "out.extend_from_slice(payload);"
+    if source.count(copy) != 1:
+        raise SystemExit("update the payload negative control")
+    return source, source.replace(copy, "out.extend_from_slice(&[]);")
 
 
 if __name__ == "__main__":
     TOOLS.mkdir(parents=True, exist_ok=True)
     exe = verus()
     OUT.mkdir(parents=True, exist_ok=True)
-    source = harness(
-        (SOURCE / "header.rs").read_text(),
-        (SOURCE / "codec.rs").read_text(),
-        Path("verification/udp/contracts.rs").read_text(),
-    )
+    source, mutant = inputs()
     check(exe, source, False)
-    copy = "out.extend_from_slice(payload);"
-    if source.count(copy) != 1:
-        raise SystemExit("update the payload negative control")
-    check(exe, source.replace(copy, "out.extend_from_slice(&[]);"), True)
+    check(exe, mutant, True)

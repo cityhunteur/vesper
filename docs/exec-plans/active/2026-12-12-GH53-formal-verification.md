@@ -17,6 +17,7 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 06:50Z) Require a partial check for each of 31 targets and map all 16 bounds.
 - [x] (2026-12-12 09:19Z) Prove Go guest memory arithmetic and monotonicity within both reservation modes.
 - [x] (2026-12-12 09:23Z) Verify the read-only Docker admission decision for parsed fields and an arbitrary route result.
+- [x] (2026-12-12 09:24Z) Separate native evidence validation from the strict completion check and record missing proofs.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries

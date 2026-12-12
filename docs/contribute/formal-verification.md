@@ -29,7 +29,7 @@ make verify-local
 ```
 
 The local run skips Anneal and, on other platforms, Linux-only tests. On native x86-64 Linux with Landlock and seccomp,
-run the complete gate as in [CI](../../.github/workflows/anneal.yml).
+run all available checks as in [CI](../../.github/workflows/anneal.yml).
 
 ```sh
 cargo install --locked --debug cargo-anneal@0.2.0-alpha.18
@@ -76,6 +76,31 @@ is a required regression check. A passing job reproduces the discrepancy.
 It cannot be cited as evidence for strict class priority.
 
 ## Completion criteria
+
+On native Linux, `make verify-complete` runs `make verify`, audits the
+evidence and returns a failure while any proof, disposition of a bound,
+composition theorem or counterexample remains unresolved. This failure is
+expected today. Normal CI runs the audit alone after verification.
+
+To review an extracted `formal-verification` artifact on either supported
+host, use a clean checkout of the job's commit and run the following.
+
+```sh
+python3 -B verification/complete.py --audit-only /path/to/extracted-artifact
+python3 -B verification/complete.py /path/to/extracted-artifact
+```
+
+The audit rebuilds the inventory, checks the revision, checks all log digests
+and required markers, validates Anneal receipts and compares Verus and Gobra
+inputs with the checkout. Use a trusted CI artifact. Digests alone cannot
+authenticate its origin. The audit does not replay the solvers.
+
+The report separates `checked_components` from `outstanding`. The latter
+lists the next proof needed for each target, residual bounds and missing
+dependencies including each system theorem itself. Only a checker for an
+exact theorem can discharge that ID. Add a proof adapter and a negative
+control when expanding coverage. Editing registry descriptions or deleting
+a remaining task cannot close a target.
 
 Each proposed system goal lists required targets and residual bounds. All
 remain open. For each goal, trace the real entry points to the modeled

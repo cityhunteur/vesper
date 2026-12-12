@@ -1,0 +1,90 @@
+"""Reconcile a native verification bundle with a clean checkout of its revision."""
+
+import argparse
+import json
+from pathlib import Path
+import tomllib
+
+import gobra
+import verus
+from run import CHECKS, OUT, build_report, inventory, log_record
+from toolchain import JAR
+from udp.check import accepts, digest
+
+
+def validate_report(actual, expected):
+    if actual["mode"] != "all" or actual["skipped"] or actual["dirty"]:
+        raise ValueError("require all native checks on a clean revision")
+    if actual != expected:
+        raise ValueError(
+            "report differs from current sources, revision, logs or proof coverage"
+        )
+
+
+def validate_components(folder):
+    for name, status in (
+        ("udp", "selected_unit_verified"),
+        ("udp-mutant", "proof_failed"),
+    ):
+        if not accepts(
+            json.loads((folder / f"{name}.json").read_text()), status, Path.cwd()
+        ):
+            raise ValueError(f"invalid Anneal receipt for {name}")
+    for name, source in zip(("codec", "codec_mutant"), verus.inputs(), strict=True):
+        path = folder / f"{name}.rs"
+        record = json.loads((folder / f"{name}.json").read_text())
+        if path.read_bytes() != source.encode() or record["input_sha256"] != digest(
+            path
+        ):
+            raise ValueError(f"Verus input mismatch for {name}")
+        verus.validate_result(record, name == "codec_mutant")
+    for check, (src, companion, _, _, violation) in gobra.CHECKS.items():
+        output = (folder / f"verify-{check}.log").read_text()
+        paths = [Path("shim/internal") / src]
+        if companion:
+            paths.append(Path("verification") / companion)
+        markers = [f"{p.name} {digest(p)}" for p in paths]
+        markers.extend(
+            [
+                f"Gobra jar {JAR}",
+                "Gobra found 0 errors.",
+                "Gobra found 1 error.",
+                violation,
+            ]
+        )
+        if not all(marker in output for marker in markers):
+            raise ValueError(f"Gobra evidence mismatch for {check}")
+
+
+def audit(folder):
+    registry = tomllib.loads(Path("verification/obligations.toml").read_text())
+    entries = inventory(registry, sorted(Path("docs/specs/formal").glob("*.md")))
+    logs = {c: log_record(c, folder / f"verify-{c}.log", registry) for c in CHECKS}
+    expected = build_report("all", registry, entries, logs)
+    validate_report(json.loads((folder / "report.json").read_text()), expected)
+    validate_components(folder)
+    return expected
+
+
+def require_complete(report):
+    gaps = report["outstanding"]
+    if any(gaps.values()) or report["counterexamples"]:
+        for key, task in gaps["targets"].items():
+            print(key, task)
+        print("Unresolved bounds", *gaps["bounds"])
+        for key, missing in gaps["system"].items():
+            print(key, "requires proofs or scoped dispositions for", *missing)
+        for key, finding in report["counterexamples"].items():
+            print(key, finding)
+        raise SystemExit("Complete verification remains open")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("folder", type=Path, nargs="?", default=OUT)
+    parser.add_argument("--audit-only", action="store_true")
+    options = parser.parse_args()
+    report = audit(options.folder)
+    print("Native evidence matches", report["revision"])
+    if not options.audit_only:
+        require_complete(report)

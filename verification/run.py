@@ -61,6 +61,9 @@ def inventory(registry, specs):
     uncovered = [k for k in targets if not entries[k]["checks"]]
     if uncovered:
         raise ValueError(f"missing evidence mappings: {uncovered}")
+    remaining = registry["remaining"]
+    if remaining.keys() != targets.keys() or not all(remaining.values()):
+        raise ValueError("each target needs an explicit remaining proof obligation")
     needs = set()
     for key, item in registry["system"].items():
         if (
@@ -143,6 +146,75 @@ def validate_log(check, output):
             raise ValueError(f"{check}: missing expected output {marker!r}")
 
 
+def log_record(check, log, registry):
+    output = log.read_text()
+    validate_log(check, output)
+    if check in ("models", "policy"):
+        for key in registry["checks"][check]:
+            if key not in output:
+                raise ValueError(f"missing {key} in {log}")
+    return dict(log=log.name, sha256=hashlib.sha256(log.read_bytes()).hexdigest())
+
+
+def proof_gaps(registry, certified):
+    # Only exact theorem IDs returned by checked proof adapters count.
+    # A component (e.g. T-PRT-2/header) cannot certify the enclosing target.
+    targets = {k: v for k, v in registry["remaining"].items() if k not in certified}
+    bounds = sorted(registry["bounds"].keys() - certified)
+    goals = {}
+    for key, goal in registry["system"].items():
+        missing = sorted(set(goal["needs"]) - certified)
+        if key not in certified:
+            missing.append(key)
+        if missing:
+            goals[key] = missing
+    return dict(targets=targets, bounds=bounds, system=goals)
+
+
+def build_report(mode, registry, entries, results):
+    security = Path("docs/security/security-model.md")
+    assumptions = re.findall(
+        r"^\| \*\*((?:TCB|ADV)-\d+)\*\* \|", security.read_text(), re.M
+    )
+    if sorted(assumptions) != sorted(
+        [f"TCB-{i}" for i in range(1, 9)] + [f"ADV-{i}" for i in range(1, 6)]
+    ):
+        raise ValueError("review changed trust assumptions or adversary classes")
+    components = {
+        "anneal": "T-PRT-2/header",
+        "codec": "T-PRT-2/byte-operations",
+        "policy": "T-DRO-1/admission",
+        "sizing": "T-MEM-4/guest-memory",
+        "kani": "T-PRT-1/parsed-addresses",
+    }
+    certified = {scope for check, scope in components.items() if check in results}
+    gaps = proof_gaps(registry, certified)
+    return dict(
+        checked_components=sorted(certified),
+        outstanding=gaps,
+        mode=mode,
+        revision=subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True
+        ).strip(),
+        assumptions=dict(
+            source=str(security),
+            ids=assumptions,
+            sha256=hashlib.sha256(security.read_bytes()).hexdigest(),
+        ),
+        system={
+            key: dict(**goal, status="open" if key in gaps["system"] else "proved")
+            for key, goal in registry["system"].items()
+        },
+        dirty=bool(subprocess.check_output(["git", "status", "--porcelain"])),
+        passed=results,
+        skipped=sorted(set(CHECKS) - results.keys()),
+        counterexamples={
+            "T-MEM-5": "Strict ordering by class alone is false in the score model. See memadmit.md section 5."
+        },
+        obligations=entries,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("inventory", "local", "all"))
@@ -156,14 +228,6 @@ def main():
         f"{len(registry['targets'])} targets, {len(registry['bounds'])} known bounds, "
         f"{sum(bool(e['checks']) for e in entries.values())} targets with partial checks"
     )
-    security = Path("docs/security/security-model.md")
-    assumptions = re.findall(
-        r"^\| \*\*((?:TCB|ADV)-\d+)\*\* \|", security.read_text(), re.M
-    )
-    if sorted(assumptions) != sorted(
-        [f"TCB-{i}" for i in range(1, 9)] + [f"ADV-{i}" for i in range(1, 6)]
-    ):
-        raise ValueError("review changed trust assumptions or adversary classes")
     results = {}
     for check in CHECKS:
         if mode == "inventory" or (mode == "local" and check == "anneal"):
@@ -178,36 +242,8 @@ def main():
             )
         if run.returncode:
             raise SystemExit(log.read_text())
-        output = log.read_text()
-        validate_log(check, output)
-        if check in ("models", "policy"):
-            for key in registry["checks"][check]:
-                if key not in output:
-                    raise ValueError(f"missing {key} in {log}")
-        results[check] = dict(
-            log=log.name, sha256=hashlib.sha256(log.read_bytes()).hexdigest()
-        )
-    data = dict(
-        mode=mode,
-        revision=subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], text=True
-        ).strip(),
-        assumptions=dict(
-            source=str(security),
-            ids=assumptions,
-            sha256=hashlib.sha256(security.read_bytes()).hexdigest(),
-        ),
-        system={
-            key: dict(**goal, status="open") for key, goal in registry["system"].items()
-        },
-        dirty=bool(subprocess.check_output(["git", "status", "--porcelain"])),
-        passed=results,
-        skipped=sorted(set(CHECKS) - results.keys()),
-        counterexamples={
-            "T-MEM-5": "Strict ordering by class alone is false in the score model. See memadmit.md section 5."
-        },
-        obligations=entries,
-    )
+        results[check] = log_record(check, log, registry)
+    data = build_report(mode, registry, entries, results)
     report.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     print(f"Wrote {report}")
 
