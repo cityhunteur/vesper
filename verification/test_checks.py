@@ -11,7 +11,7 @@ from callers import replay
 from complete import require_complete, validate_report
 from models import prove
 from oom import BIN, launchers
-from policy import require_table
+from policy import require_table, safe_route
 from run import check_protocol, inventory, proof_gaps, validate_log
 from standby import check_dispatch
 from udp.check import accepts, digest
@@ -43,7 +43,9 @@ proved (model) T-MEM-5 shared-cap guest scores
 proved (model) T-MEM-5 sufficient base-score margins
 proved (model) T-MEM-5 former guest reversal corrected
 """
-        with self.assertRaisesRegex(ValueError, "T-MEM-5 global service counterexample"):
+        with self.assertRaisesRegex(
+            ValueError, "T-MEM-5 global service counterexample"
+        ):
             validate_log("models", partial)
 
     def test_sizing_needs_caller_proof(self):
@@ -58,6 +60,13 @@ proved (model) T-MEM-5 former guest reversal corrected
             replay("T-DRO-5", "Go worker verified")
         with self.assertRaisesRegex(ValueError, "Go worker verified"):
             validate_log("policy", "Go policy verified\nGo policy mutant rejected")
+
+    def test_unchecked_url_segments(self):
+        for path in ("/a?query", "/a#fragment", "/%2e", "/a/..", "/.*", "rel", "/a//b"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                safe_route(path)
+        with self.assertRaisesRegex(ValueError, "T-DRO-1"):
+            replay("T-DRO-1", "Go policy verified")
 
     def test_duplicate(self):
         with self.assertRaisesRegex(ValueError, "duplicate"):

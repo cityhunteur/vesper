@@ -120,6 +120,8 @@ def validate_log(check, output):
             "--- PASS: TestVesperShareBindsAllowed",
             "--- PASS: TestVesperNamedVolumes",
             "--- PASS: TestAdmissionPrecedence",
+            "--- PASS: TestAllowed",
+            "--- PASS: TestRedirectsAndTheStreamShare",
             "--- PASS: TestReadsPassAndTheRestStopsHere",
             "--- PASS: TestRefuseUpstreamProtocolSwitch",
             "--- PASS: TestAQuietStreamEndsAfterItsClientIsGone",
@@ -150,6 +152,8 @@ def validate_log(check, output):
             "Go policy mutant rejected",
             "Go worker verified",
             "Go worker mutant rejected",
+            "proved (model) T-DRO-1 allowed methods",
+            "proved (model) T-DRO-1 route segments preserve URL boundaries",
         ),
         "sizing": (
             "Go sizing verified",
@@ -211,6 +215,7 @@ def log_record(check, log, registry):
                 raise ValueError(f"missing {key} in {log}")
     record = dict(log=log.name, sha256=hashlib.sha256(log.read_bytes()).hexdigest())
     if check == "policy":
+        record["forwarding"] = replay("T-DRO-1", output)
         record["protocol"] = check_protocol(output)
         record["worker"] = replay("T-DRO-5", output)
     if check == "sizing":
@@ -258,6 +263,7 @@ def build_report(mode, registry, entries, results):
     if "sizing" in results and "models" in results:
         targets["T-MEM-4"] = results["sizing"]["caller"]
     if "policy" in results and "contracts" in results:
+        targets["T-DRO-1"] = results["policy"]["forwarding"]
         targets["T-DRO-2"] = results["policy"]["protocol"]
     if "policy" in results and "linux" in results:
         targets["T-DRO-5"] = results["policy"]["worker"]

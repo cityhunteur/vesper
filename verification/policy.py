@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import re
-from z3 import And, Bool, If, Not, Or, String
+from z3 import And, Bool, If, Ints, Not, Or, String
 from models import prove
 
 
@@ -86,12 +86,28 @@ def authz():
     )
 
 
+def safe_route(pattern):
+    # Literal segments and the single NAME nonterminal are the entire
+    # grammar. Reject regexp metacharacters and URL delimiters in literals.
+    segments = pattern.split("/")
+    if (
+        segments[0]
+        or len(segments) < 2
+        or not all(
+            seg == "<NAME>" or re.fullmatch(r"[a-zA-Z0-9_-]+", seg)
+            for seg in segments[1:]
+        )
+    ):
+        raise ValueError(f"nonliteral or ambiguous route: {pattern}")
+
+
 def docker_ro():
     source = Path("shim/internal/dockerro/dockerro.go").read_text()
     expected = []
     method = String("method")
     routes = []
     for i, (methods, pattern, _) in enumerate(table("docker-ro", 11)):
+        safe_route(pattern)
         prefix = methods[0] if len(methods) == 1 else "(?:" + "|".join(methods) + ")"
         pattern = pattern.replace("<NAME>", "` + name + `")
         expected.append(f"`{prefix} {pattern}`,".replace(" + ``,", ","))
@@ -107,6 +123,25 @@ def docker_ro():
     if "const name = `[a-zA-Z0-9][a-zA-Z0-9_.-]*`" not in source:
         raise ValueError("name grammar changed")
     prove("T-DRO-1 allowed methods", Or(*routes), Or(method == "GET", method == "HEAD"))
+    # With the checked literal routes, these are the only two unbounded
+    # substitutions. Every expansion is nonempty, contains no URL delimiter
+    # and cannot form a dot segment. Slash positions therefore stay fixed.
+    # Reason about an arbitrary position rather than enumerating lengths.
+    # NAME starts with an alphanumeric. A version starts with v, with
+    # digits and a dot in its tail. The union below overapproximates both.
+    size, pos, byte = Ints("segment_size index byte")
+    alnum = Or(
+        And(48 <= byte, byte <= 57),
+        And(65 <= byte, byte <= 90),
+        And(97 <= byte, byte <= 122),
+    )
+    tail = Or(alnum, byte == ord("_"), byte == ord("-"), byte == ord("."))
+    unreserved = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    prove(
+        "T-DRO-1 route segments preserve URL boundaries",
+        And(size > 0, 0 <= pos, pos < size, If(pos == 0, alnum, tail)),
+        And(Or(*[byte == ord(c) for c in unreserved]), Or(pos > 0, byte != ord("."))),
+    )
 
 
 def worker():

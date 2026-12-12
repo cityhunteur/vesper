@@ -100,7 +100,22 @@ Define `refuse(w, code, msg)` (`dockerro.go:125-130`): sets `Connection: close` 
 Gobra checks steps 1–3 of [admission](../../../shim/internal/dockerro/admission.go)
 for all method and Upgrade strings, route decisions, signed content lengths and
 nonnegative transfer counts, including refusal precedence. It assumes Go has
-parsed the fields and the route matcher has supplied its result. The matcher and HTTP framing remain separate obligations.
+parsed the fields and the route matcher has supplied its result. The [T-DRO-1 caller checker](../../../verification/control/forward.go)
+binds those arguments to the parsed request and checks that only the
+forward case can continue. It checks the actual `Allowed` function,
+version extraction, request construction, and no-redirect client.
+The ordered initializer must match the eleven rows in section 3 exactly.
+The checker accepts only literal route segments and the NAME rule. For
+any index in a NAME or version segment Z3 checks the URL-safe alphabet
+and a non-dot initial character. The query is appended after a literal
+question mark. The T-DRO-2 use check also requires a fresh nil-body
+request and permits no forwarding of Upgrade.
+
+The conclusion relies on TCB-4 and TCB-6, the Go parser, regexp, path,
+URL and HTTP library contracts, a fresh handler, immutable policy tables,
+and no concurrent mutation of the parsed request. It establishes the
+properties of forwarded requests. It makes no claim about side effects
+inside dockerd or callback policy.
 The handler evaluates these steps in order.
 
 | Step | Condition | Outcome | Upstream called |

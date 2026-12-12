@@ -6,6 +6,14 @@ from pathlib import Path
 import subprocess
 
 INPUTS = {
+    "T-DRO-1": (
+        8,
+        "shim/internal/dockerro/dockerro.go",
+        "shim/internal/dockerro/admission.go",
+        "docs/specs/formal/docker-ro.md",
+        "verification/upgrade.go",
+        "verification/policy.py",
+    ),
     "T-DRO-5": (
         6,
         "shim/cmd/vesper-docker-ro/main.go",
@@ -48,7 +56,11 @@ def replay(key, output):
     line = receipt(key)
     if output.splitlines().count(line) != 1:
         raise ValueError(f"stale or missing {key} caller evidence")
-    assumptions = ["TCB-3", "TCB-4", "TCB-6"] if key == "T-DRO-5" else ["TCB-4"]
+    assumptions = {
+        "T-DRO-1": ["TCB-4", "TCB-6"],
+        "T-DRO-5": ["TCB-3", "TCB-4", "TCB-6"],
+        "T-MEM-4": ["TCB-4"],
+    }[key]
     return {"inputs_sha256": line.split()[-1], "assumptions": assumptions}
 
 

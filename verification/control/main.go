@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-func canonical(d ast.Decl) string {
+func canonical(d ast.Node) string {
 	var b bytes.Buffer
 	if err := format.Node(&b, token.NewFileSet(), d); err != nil {
 		panic(err)
@@ -24,7 +24,7 @@ func canonical(d ast.Decl) string {
 
 // The declarations are parsed as Go. Keep error paths exact too, since
 // even a diagnostic argument could hide a call or a mutation.
-func requires(source, rules string) bool {
+func requires(source, rules string, extra ...func(*ast.File) bool) bool {
 	file, err := parser.ParseFile(token.NewFileSet(), "source", source, 0)
 	if err != nil {
 		return false
@@ -56,6 +56,11 @@ func requires(source, rules string) bool {
 			}
 		}
 	}
+	for _, validate := range extra {
+		if !validate(file) {
+			return false
+		}
+	}
 	counts := map[string]int{}
 	for _, decl := range file.Decls {
 		counts[canonical(decl)]++
@@ -70,7 +75,7 @@ func requires(source, rules string) bool {
 
 type mutation struct{ file, from, to string }
 
-func check(paths []string, rules []string, mutations []mutation) {
+func check(paths []string, rules []string, mutations []mutation, extra ...func(*ast.File) bool) {
 	src := map[string]string{}
 	for i, path := range paths {
 		raw, err := os.ReadFile(path)
@@ -78,7 +83,7 @@ func check(paths []string, rules []string, mutations []mutation) {
 			panic(err)
 		}
 		src[path] = string(raw)
-		if !requires(src[path], rules[i]) {
+		if !requires(src[path], rules[i], extra...) {
 			panic("unverified control flow in " + path)
 		}
 	}
@@ -92,7 +97,7 @@ func check(paths []string, rules []string, mutations []mutation) {
 			panic(err)
 		}
 		for i, path := range paths {
-			if path == m.file && requires(changed, rules[i]) {
+			if path == m.file && requires(changed, rules[i], extra...) {
 				panic("accepted mutation: " + m.from)
 			}
 		}
@@ -115,6 +120,8 @@ func renderPackage(x ast.Expr) string {
 
 func main() {
 	switch os.Args[1] {
+	case "T-DRO-1":
+		forward()
 	case "T-DRO-5":
 		worker()
 	case "T-MEM-4":
