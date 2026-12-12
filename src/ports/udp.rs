@@ -16,10 +16,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UdpSocket, UnixStream};
 use tokio::sync::mpsc;
 
-pub const DATA: u8 = 0;
-pub const CLOSE: u8 = 1;
-/// The largest UDP payload over IPv4.
-pub const MAX_PAYLOAD: usize = 65507;
+mod header;
+pub use header::{CLOSE, DATA, MAX_PAYLOAD};
+
 pub const MAX_FLOWS: usize = 1024;
 pub const IDLE: Duration = Duration::from_secs(90);
 /// Frames waiting for the bridge; a datagram that finds the queue full is dropped.
@@ -43,11 +42,11 @@ pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Result<(u8, u32, Vec
         .map_err(|e| format!("frame: {e}"))?;
     let kind = head[0];
     let flow = u32::from_be_bytes([head[1], head[2], head[3], head[4]]);
-    let len = u16::from_be_bytes([head[5], head[6]]) as usize;
-    if (kind != DATA && kind != CLOSE) || len > MAX_PAYLOAD || (kind == CLOSE && len != 0) {
+    let len = u16::from_be_bytes([head[5], head[6]]);
+    if !header::valid_header(kind, len) {
         return Err(format!("bad frame: kind {kind}, length {len}"));
     }
-    let mut payload = vec![0u8; len];
+    let mut payload = vec![0u8; usize::from(len)];
     r.read_exact(&mut payload)
         .await
         .map_err(|e| format!("frame payload: {e}"))?;
@@ -294,6 +293,30 @@ impl Drop for AbortOnDrop {
 mod tests {
     use super::*;
     use tokio::net::UnixListener;
+
+    #[tokio::test]
+    async fn invalid_headers_leave_the_payload_unread() {
+        for (kind, len) in [(0, 65508u16), (1, 1), (2, 0), (255, 65535)] {
+            let [hi, lo] = len.to_be_bytes();
+            let wire = [kind, 0, 0, 0, 0, hi, lo, 42];
+            let mut reader = &wire[..];
+            assert_eq!(
+                read_frame(&mut reader).await.unwrap_err(),
+                format!("bad frame: kind {kind}, length {len}")
+            );
+            assert_eq!(reader, &[42]);
+        }
+    }
+
+    #[test]
+    fn header_matches_wire_grammar_for_every_kind_and_length() {
+        for kind in 0..=u8::MAX {
+            for len in 0..=u16::MAX {
+                let expected = matches!((kind, len), (0, 0..=65507) | (1, 0));
+                assert_eq!(header::valid_header(kind, len), expected, "{kind} {len}");
+            }
+        }
+    }
 
     #[tokio::test]
     async fn frames_round_trip_and_bad_frames_end_the_stream() {

@@ -18,6 +18,11 @@ lint:
 test:
 	$(CARGO) test
 
+.PHONY: verify-udp
+verify-udp:
+	mkdir -p target/verification
+	python3 verification/udp/check.py
+
 contract-generate:
 	$(CARGO) run --bin contractgen -- --mode generate
 

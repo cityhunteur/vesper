@@ -4,6 +4,7 @@ Finished plans. Keep them: their Decision Logs and retrospectives explain why th
 
 | Plan | Outcome | Completed |
 |---|---|---|
+| [2026-12-11-GH53-anneal.md](2026-12-11-GH53-anneal.md) | Anneal verified UDP kind and length admission and rejected a one-byte relaxation (GH #53) | 2026-12-11 |
 | [2026-12-05-TD100-warm-snapshot-pool.md](2026-12-05-TD100-warm-snapshot-pool.md) | Roadmap Test 4 (`TD-100`, `< 600 ms` p50) met via live standby microVM warm pool, Create-time rootfs pre-staging, lower-layer ext4 sparse-copy drive cache, persistent Go `vesper-console serve` daemon, and in-process `FastDeleteDocker` (D-133): `vesper` warm p50 `585 ms` spaced / `594 ms` back-to-back vs `runc` `493 ms`, `make systemvm-docker-microvm-suite` `33/33` pass | 2026-12-05 |
 | [2026-11-22-remaining-work-programme.md](2026-11-22-remaining-work-programme.md) | All work streams P0 and A–H merged: CI foundation checks, opt-in `vesper` microVM Docker runtime (ADR 0011, D-091), API/proxy/runtime fixes, in-process seatbelt sandboxes (ADR 0012), `make nightly` evidence, CE-0011/CE-0012; follow-ups continue in the tracker and new ExecPlans | 2026-12-05 |
 | [2026-11-22-B3-docker-containers-in-microvms.md](2026-11-22-B3-docker-containers-in-microvms.md) | ADR 0011 built: `docker run --runtime vesper` runs the container in its own jailed microVM (network, ports, names, shares, pause, honesty refusals); `make phase4-vesper` 94 steps pass with four recorded deviations; slice 6 not needed (D-089); measured in D-088 (D-091) | 2026-11-23 |

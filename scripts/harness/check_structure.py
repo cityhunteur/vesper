@@ -74,6 +74,7 @@ RULES: Dict[str, Set[str]] = {
     "src/ports.rs": set(),
     "src/ports/listen.rs": set(),
     "src/ports/udp.rs": set(),
+    "src/ports/udp/header.rs": set(),
     "src/systemvm.rs": {"buildinfo", "platform"},
     "src/systemvm/boot_check.rs": set(),
     # The two below name their parent as `crate::systemvm` in their tests.

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import List, Tuple
 
 METHOD_PATH_RE = re.compile(r'\("([A-Z]+)",\s*"([^"]+)"\)\s*=>')
+BYPASS_RE = re.compile(r'route_match\.template\.method == "([A-Z]+)" && route_match\.template\.template == "([^"]+)"')
 
 
 def missing_route_behaviors(root: Path) -> List[str]:
@@ -19,10 +20,9 @@ def missing_route_behaviors(root: Path) -> List[str]:
     total = {(item["method"], item["path"]) for item in golden_routes}
     api_text = api.read_text(encoding="utf-8")
     handled = set(METHOD_PATH_RE.findall(api_text))
-    if (
-        'if route.method == "PUT" && route.template == "/actions"' in api_text
-        or 'if route_match.template.method == "PUT" && route_match.template.template == "/actions"' in api_text
-    ):
+    # Recognise early dispatch before the match, as in check_structure.py.
+    handled.update(BYPASS_RE.findall(api_text))
+    if 'if route.method == "PUT" && route.template == "/actions"' in api_text:
         handled.add(("PUT", "/actions"))
     return [f"warning: missing explicit route behavior for {method} {path}" for method, path in sorted(total - handled)]
 

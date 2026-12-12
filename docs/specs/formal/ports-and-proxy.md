@@ -97,6 +97,31 @@ Stream-fatal decode errors (terminate session and trigger reconnect):
 3. `Kind == 1 (CLOSE) && Length != 0`.
 4. Short read or unexpected EOF in header or payload.
 
+#### Machine check for the header decision (T-PRT-2, partial)
+
+Use an unprivileged account on x86-64 Linux with glibc and either bubblewrap or
+Landlock with seccomp available. Run these commands from the repository root.
+
+```sh
+cargo install --locked --debug cargo-anneal@0.2.0-alpha.18
+cargo anneal setup
+make verify-udp
+```
+
+[Anneal](https://github.com/google/anneal) compiles
+[`valid_header`](../../../src/ports/udp/header.rs) as a standalone Rust unit.
+The [Lean contract](../../../verification/udp/Spec.lean) requires termination and the
+exact boolean result for all unsigned 8-bit kinds and 16-bit lengths.
+The [proof](../../../verification/udp/Proof.lean) symbolically executes the captured
+compiler representation. CI requires `selected_unit_verified` in
+`target/verification/udp.json` and an audit rejection in `udp-mutant.json` for a
+temporary copy admitting 65508 bytes. Both receipts are in the Anneal workflow artifact.
+
+This covers errors 1–3 after decoding. It assumes Anneal's alpha semantics, toolchain
+and execution environment. It does not establish equivalence to the macOS binary,
+byte order, full round-trip correctness, short reads, allocations or the Go decoder.
+Run `cargo test --lib ports::udp` for the exhaustive Rust comparison and reader tests.
+
 ### 4.3 Host and guest UDP flow-table state machines
 
 - Host (`src/ports/udp.rs`):
@@ -141,7 +166,7 @@ loop:
 | ID | Statement | Proof engine | Preconditions / bounds |
 |---|---|---|---|
 | `T-PRT-1` | **Loopback-only exposure**: no non-loopback host address is planned as `listening`; in both direct-loopback and privileged-port fallback modes, no non-loopback peer packet or connection ever triggers a bridge dial. | Kani / Verus | `TCB-1` (macOS kernel peer address reporting), `ADV-5`, Section 3. |
-| `T-PRT-2` | **UDP codec round-trip and rejection**: `encode` followed by `decode` is the identity on all valid `(Kind, FlowID, Payload)` with `len <= 65507` (and `len == 0` for `CLOSE`), and every malformed frame produces a fatal error without panic or out-of-bounds read. | Kani / Verus | `src/ports/udp.rs`. |
+| `T-PRT-2` | **UDP codec round-trip and rejection**: `encode` followed by `decode` is the identity on all valid `(Kind, FlowID, Payload)` with `len <= 65507` (and `len == 0` for `CLOSE`), and every malformed frame produces a fatal error without panic or out-of-bounds read. | Anneal / Lean 4 (header decision), Kani / Verus (remaining) | `src/ports/udp.rs`. |
 | `T-PRT-3` | **Bounded concurrency and memory**: per-port TCP connections `<= 64`; host UDP flows `<= 1024`; guest UDP flows `<= 1280`; host UDP pending `DATA` frames `<= 256`. | TLA+ | Section 4. |
 | `T-PRT-4` | **Known bound (`flow_id` ABA on `2^32` wrap)**: `FlowID` is an un-versioned `u32`; after `2^32` flow creations in a single uninterrupted session, a late `CLOSE(id)` could close a newly wrapped flow sharing the same ID. | Model note | `src/ports/udp.rs`; bounded by session reset on reconnect. |
 | `T-PRT-5` | **Known bound (write-half failure detection)**: host `session()` does not `select!` on `_writer` exit (stays open until `reader` sees EOF), and guest `r.send()` ignores write/flush errors until the read loop exits. | Model note | `src/ports/udp.rs`, `shim/cmd/vesper-udp-relay/main.go`. |

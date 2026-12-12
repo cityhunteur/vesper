@@ -1,10 +1,18 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-11
+last_reviewed: 2026-12-11
 ---
 
 # Symphony milestones
+
+### GH-53 UDP header verification
+
+On 2026-12-11 [PR #342](https://github.com/cityhunteur/vesper/pull/342) added
+an [Anneal proof](../exec-plans/completed/2026-12-11-GH53-anneal.md) for the
+host UDP admission predicate. [Linux CI](https://github.com/cityhunteur/vesper/actions/runs/48870152046)
+verified the production source at `2009f2c` and rejected a one-byte increase in
+the maximum payload. This covers the kind and length rules of T-PRT-2.
 
 ### 2026-11-12 — GH-166 — upstream Firecracker suite in the System VM (feasibility)
 - GitHub issue: #166 (CE-0001); follow-ups #172, #173
