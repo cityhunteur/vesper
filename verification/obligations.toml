@@ -81,7 +81,7 @@ T-VPD-3 = "SMT address arithmetic given distinct lease indices"
 [checks.policy]
 T-DRO-5 = "Static order of credential changes and dumpability request only"
 T-AZ-1 = "32 route declarations, abstract dispatch and Go policy tests"
-T-DRO-1 = "11 route declarations, method projection and Go proxy tests"
+T-DRO-1 = "11 route declarations, method projection and Gobra proof of the admission decision"
 
 [checks.sizing]
 T-MEM-4 = "Gobra proof of reserved and open guest memory, monotonicity, overflow and rejection. SizeOf boundary tests."

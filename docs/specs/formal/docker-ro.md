@@ -97,11 +97,16 @@ Note that `Allowed` forbids percent-encoding (`%`), backslashes (`\`), relative 
 
 Define `refuse(w, code, msg)` (`dockerro.go:125-130`): sets `Connection: close` and `Content-Type: application/json`, writes status `code`, and writes JSON `{"message": msg}`.
 
-`ServeHTTP(w, r)` evaluates in strict sequential order (`dockerro.go:135-227`):
+Gobra checks steps 1–3 of [admission](../../../shim/internal/dockerro/admission.go)
+for all method and Upgrade strings, route decisions, signed content lengths and
+nonnegative transfer counts, including refusal precedence. It assumes Go has
+parsed the fields and the route matcher has supplied its result. The matcher,
+HTTP framing and the rest of `ServeHTTP` remain separate obligations.
+The handler evaluates these steps in order.
 
 | Step | Condition | Outcome | Upstream called |
 |---|---|---|---|
-| 1 | `!Allowed(r.Method, p)` | `refuse(w, 403, ...)` | No |
+| 1 | Method outside GET or HEAD, or `!Allowed(r.Method, p)` | `refuse(w, 403, ...)` | No |
 | 2 | `r.ContentLength != 0 \|\| len(r.TransferEncoding) > 0` | `refuse(w, 400, ...)` | No |
 | 3 | `r.Header.Get("Upgrade") != ""` | `refuse(w, 403, ...)` | No |
 | 4 | `isStream(p)` and non-blocking acquire on `streams` (`cap = 48`) fails | `refuse(w, 503, ...)` | No |
@@ -213,7 +218,7 @@ Startup sequence (`shim/cmd/vesper-docker-ro/main.go:46-120`):
 
 | ID | Statement | Proof engine | Preconditions / bounds |
 |---|---|---|---|
-| `T-DRO-1` | **Mutation exclusion**: no request forwarded to upstream `dockerd` uses a method outside `{GET, HEAD}`, carries a non-empty body, carries `Upgrade`, or targets a path outside `R_1 .. R_11` after canonicalisation. | Lean 4 / Verus | `TCB-4` (`dockerd` HTTP framing agrees with Go `net/http`; `r.URL.EscapedPath()` equals path sent on wire), `TCB-6`. |
+| `T-DRO-1` | **Mutation exclusion**: no request forwarded to upstream `dockerd` uses a method outside `{GET, HEAD}`, carries a non-empty body, carries `Upgrade`, or targets a path outside `R_1 .. R_11` after canonicalisation. | Gobra / Z3 | `TCB-4` (`dockerd` HTTP framing agrees with Go `net/http`; `r.URL.EscapedPath()` equals path sent on wire), `TCB-6`. |
 | `T-DRO-2` | **No protocol upgrade**: neither client-initiated `Upgrade` nor upstream `101 Switching Protocols` ever switches a connection to a raw bidirectional stream. | Lean 4 | Steps 3 and 7 of Section 4; `TCB-4`. |
 | `T-DRO-3` | **Bounded resource reservation**: `slots <= 64`, `streams <= 48`, `forall k != "": held[k] <= 16`, `rejecting <= 16`. Under maximum `/events` stream load alone (`streams == 48`, zero idle keep-alive finite connections), at least `64 - 48 = 16` connection slots remain available for finite requests (note: 4 collaborating non-stream clients holding `16` keep-alive connections each can still saturate all `64` slots, `dockerro.go:44`). | TLA+ | Non-empty `peerKey`; `slotConn.Close` executes `sync.Once`. |
 | `T-DRO-4` | **Non-starvation of finite slots by gone stream clients**: once a client disconnects, its `/events` stream slot is released within `Grace` (`30 s`) and its per-microVM relay slot is released within `upstreamCloseGrace` (`1 s`) after upstream EOF. | TLA+ | `TCB-3`, `TCB-4` (kernel delivers EOF on peer close). |

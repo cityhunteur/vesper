@@ -45,6 +45,7 @@ verify-sizing:
 	cd shim && go test -v -tags formal -count=1 ./internal/bundle -run '^TestReservedSizingIntervals$$'
 
 verify-policy:
+	python3 -B verification/gobra.py policy
 	python3 -B verification/policy.py
 
 verify-tla: target/formal-tools/tla2tools.jar

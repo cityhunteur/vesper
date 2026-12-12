@@ -91,6 +91,7 @@ def validate_log(check, output):
             "test documented_postboot_only_routes_reject_before_start ... ok",
             "--- PASS: TestVesperShareBindsAllowed",
             "--- PASS: TestVesperNamedVolumes",
+            "--- PASS: TestAdmissionPrecedence",
             "--- PASS: TestReadsPassAndTheRestStopsHere",
             "--- PASS: TestRefuseUpstreamProtocolSwitch",
             "--- PASS: TestAQuietStreamEndsAfterItsClientIsGone",
@@ -111,6 +112,7 @@ def validate_log(check, output):
             "Checking harness peer_addresses",
             "2 successfully verified harnesses, 0 failures, 2 total",
         ),
+        "policy": ("Go policy verified", "Go policy mutant rejected"),
         "sizing": (
             "Go sizing verified",
             "Go sizing mutant rejected",

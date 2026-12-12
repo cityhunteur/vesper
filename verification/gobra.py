@@ -19,6 +19,13 @@ CHECKS = {
         "n <= MaxPayload + 1",
         "Assertion ok ==",
     ),
+    "policy": (
+        "dockerro/admission.go",
+        None,
+        "if length != 0 || transfers > 0",
+        "if length > 0 || transfers > 0",
+        "decision ==",
+    ),
     "sizing": (
         "bundle/memory.go",
         "memory.gobra",

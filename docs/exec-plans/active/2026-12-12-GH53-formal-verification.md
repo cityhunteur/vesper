@@ -16,6 +16,7 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 06:42Z) Check initial models for sizing, admission, policy and lifecycle properties.
 - [x] (2026-12-12 06:50Z) Require a partial check for each of 31 targets and map all 16 bounds.
 - [x] (2026-12-12 09:19Z) Prove Go guest memory arithmetic and monotonicity within both reservation modes.
+- [x] (2026-12-12 09:23Z) Verify the read-only Docker admission decision for parsed fields and an arbitrary route result.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries
