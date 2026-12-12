@@ -73,8 +73,8 @@ error-reply  = "ERROR {\"stage\":\"" stage "\",\"message\":\"" sanitized "\"}" L
 |---|---|---|---|
 | `MOUNT_ROOT` | `MOUNT_ROOT <port> <sectors> 0` | None | `warmStandbyMarker` present; `sectors > 0`; `cfgMu`; `!configureLock && !configured`; `O_CREAT\|O_EXCL` `/run/vesper-mountroot.lock`; polls `/sys/block/vda/size == sectors` (`2 s`), `BLKFLSBUF`, mounts ext4 `/newroot`; writes `/run/vesper-root-mounted` -> `OK\n` \| `ERROR ...`. |
 | `UNMOUNT_ROOT` | `UNMOUNT_ROOT <port> 0 0` | None | `cfgMu`; `warmStandbyMarker`; `!configureLock && !configured`; unmounts `/newroot/...` -> `OK\n` \| `ERROR ...`. |
-| `CONFIGURE` | `CONFIGURE <port> <size> 0` | `1..16384` B `ConfigureReq` JSON | `cfgMu`; `warmStandbyMarker`; one-shot `O_CREAT\|O_EXCL` `/run/vesper-configure.lock` (never deleted on failure); injects 64 B entropy (`RNDADDENTROPY` + `RNDRESEEDCRNG`), sets `CLOCK_REALTIME`, configures DOWN `eth0` (MAC, MTU, UP, IP, route, `resolv.conf`), optional `eth1` DNS (`169.254.78.2/30` + `127.0.0.11/32` + socat + `waitDNSReady` `3 s`), checks or mounts root drive, creates `/run/vesper-configured` (`O_EXCL`) -> `OK\n` \| `ERROR ...`. |
-| `RUN` | `RUN <port> <size> <tty>` | `1..1048576` B OCI JSON; `tty in {0,1}` | Requires `/run/vesper-configured` if warm standby; atomic `Mkdir(/run/sessions/p<port>)`; runs `prepareRun` (shares, volumes, docker files, `net.*` sysctls); listens on `port..port+2` -> `READY <port>\n` -> `STARTED <pid>\n` -> pre-exit `syncGuestFS` + shares unmount -> optional `OOM <count>\n` (`port == 1028`) -> `EXIT <rc>\n` \| `ERROR ...`. |
+| `CONFIGURE` | `CONFIGURE <port> <size> 0` | `1..16384` B `ConfigureReq` JSON | `cfgMu`; `warmStandbyMarker`; one-shot `O_CREAT\|O_EXCL` `/run/vesper-configure.lock` (never deleted on failure); injects 64 B entropy (`RNDADDENTROPY` + `RNDRESEEDCRNG`), sets `CLOCK_REALTIME`, configures DOWN `eth0` (MAC, MTU, UP, IP, route, `resolv.conf`), optional `eth1` DNS (`169.254.78.2/30` + `127.0.0.11/32` + socat + `waitDNSReady` `3 s`), checks or mounts root drive, links the claimed file to `/run/vesper-configured` without replacement -> `OK\n` \| `ERROR ...`. |
+| `RUN` | `RUN <port> <size> <tty>` | `1..1048576` B OCI JSON; `tty in {0,1}` | Requires `/run/vesper-configured` when started with `--warm-standby` or the warm marker is present; atomic `Mkdir(/run/sessions/p<port>)`; runs `prepareRun` (shares, volumes, docker files, `net.*` sysctls); listens on `port..port+2` -> `READY <port>\n` -> `STARTED <pid>\n` -> pre-exit `syncGuestFS` + shares unmount -> optional `OOM <count>\n` (`port == 1028`) -> `EXIT <rc>\n` \| `ERROR ...`. |
 | `EXEC` | `EXEC <port> <size> <tty>` | `1..1048576` B OCI `Process` JSON | Same session sequence as `RUN` without `prepareRun`, volume sync, shares unmount, or `OOM`. |
 | `SIGNAL` | `SIGNAL <port> <sig> <all>` | None | `sig in 0..64`, `all in {0,1}`; requires `dir/pid && !dir/status` -> `OK\n` \| `ERROR ...`. |
 | `RESIZE` | `RESIZE <port> <rows> <cols>` | None | `rows, cols in 1..65535`; sends `TIOCSWINSZ` -> `OK\n` \| `ERROR ...`. |
@@ -85,6 +85,30 @@ error-reply  = "ERROR {\"stage\":\"" stage "\",\"message\":\"" sanitized "\"}" L
 `ErrBeforeExec` (`session.go:97-146`) is returned ONLY when (1) `len(config) == 0 || > 1 MiB`, (2) `dialPort(1025)` fails, (3) sending the header fails, or (4) guest replies `ERROR`/`FAIL` before `READY`. A failed `Launch` or optional `RelayDockerAPI` setup can discard an unused fresh root drive before `OpenSession` starts. Once the session attempt begins, only `ErrBeforeExec` allows discard. An ambiguous failure clears `builtDrive` while preserving the file.
 
 On `OOM <count>`, host `Session.Wait()` sets `s.oom = true` and a `30 s` deadline (`ExitAfterOOM`) to receive `EXIT <uint8>`, then waits for stdout/stderr drain (`session.go:243-262`).
+
+### One-shot configuration evidence
+
+The [console decision](../../../shim/cmd/vesper-console/once.go) calls
+[exclusive creation and publication](../../../shim/cmd/vesper-console/markers.go)
+on the guest's private tmpfs. Closing the claim precedes personalization.
+Publication is a single hard link to the empty claim file. No fallible close
+follows publication. A concurrent observer either sees no ready file or
+sees the completed configuration. A lost success reply may leave a configured
+guest. Retrying cannot personalize it again.
+
+[The Gobra proof](../../../verification/configuration.gobra) models arbitrary
+open, close, setup and link errors. It proves the count of setup calls remains
+at most one and failed claimed guests cannot become ready on retry.
+[The transition proof](../../../verification/standby.py) checks the invariant
+between steps, including concurrent observations and interrupted attempts.
+It assumes the guest starts with neither file, only this protocol changes the
+markers, exclusive creation and link are atomic, and successful stat reports
+a real marker. Source checks and race tests exercise those assumptions.
+
+The literal failure clause of T-SHM-1 needs qualification. A malformed request
+or failed open before acquisition can return an error without creating a
+lock. The proof covers failures after acquisition. The full claim remains
+open pending a decision on pre-claim errors and verification of dispatch.
 
 ## 4. Warm standby pool, handoff hardening and `FastDeleteDocker`
 
@@ -136,7 +160,7 @@ Written atomically (`0600`) on `Create`, init `Start`, init `Kill` (from `create
 
 | ID | Statement | Proof engine | Preconditions / bounds |
 |---|---|---|---|
-| `T-SHM-1` | **One-shot configuration finality**: a warm standby guest executes `CONFIGURE` at most once; any failed `CONFIGURE` leaves `/run/vesper-configure.lock` in place, preventing reuse or `RUN`. | TLA+ | `TCB-7` (`O_CREAT \| O_EXCL` on guest `/run` tmpfs and `vesper-console` before untrusted workload starts). |
+| `T-SHM-1` | **One-shot configuration finality**: a warm standby guest executes `CONFIGURE` at most once; any failed `CONFIGURE` leaves `/run/vesper-configure.lock` in place, preventing reuse or `RUN`. | Gobra / Z3 / TLA+ | `TCB-7` (`O_CREAT \| O_EXCL` on guest `/run` tmpfs and `vesper-console` before untrusted workload starts). |
 | `T-SHM-2` | **No PID-reuse kill or socket spoofing**: every warm-holder check/kill verifies `(pidfd, ProcStartTime)` after `PidfdOpen`, every cgroup kill verifies `procCgroup(pid)`, and every jail API/vsock connection verifies `SO_PEERCRED` `(uid == 10000, pid == fcPid)`. | Verus / audit | `TCB-3`, `TCB-4`, `TCB-5`. |
 | `T-SHM-3` | **Port-allocator non-aliasing**: no exec port in `1032..=65528` is reallocated to a new exec while the guest still holds `/run/sessions/p<port>`. | TLA+ | `TCB-4`; port pushed to `freePorts` only if `!t.guestKnows` or `RELEASE` returns `OK`. |
 | `T-SHM-4` | **Drive preservation on uncertain start**: a newly built container drive is discarded on `Start` error ONLY when pre-session setup (`Launch` or `RelayDockerAPI`) fails or `OpenSession` returns `ErrBeforeExec` (strictly before `runc` starts). | TLA+ | `TCB-4`, `TCB-7`; Section 3 `ErrBeforeExec` cases 1..4. |

@@ -18,6 +18,7 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 09:19Z) Prove Go guest memory arithmetic and monotonicity within both reservation modes.
 - [x] (2026-12-12 09:23Z) Verify the read-only Docker admission decision for parsed fields and an arbitrary route result.
 - [x] (2026-12-12 09:24Z) Separate native evidence validation from the strict completion check and record missing proofs.
+- [x] (2026-12-12 10:54Z) Verify warm guest configuration after claim, including publication and retry failures.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries
@@ -38,6 +39,12 @@ without an error remains open under T-PRT-5.
 
 The unconditional OOM claim in T-MEM-5 has a score counterexample. See
 memadmit.md section 5.1. SYS-06 cannot rely on absolute class priority.
+
+The old ready file creation could succeed before close failed. A concurrent
+RUN could see readiness despite a configuration error. The console now links
+the claim as its final action. Pre-claim errors do not imply a lock exists.
+Keep the broader T-SHM-1 claim open. Verify dispatch and tmpfs assumptions
+in a freshly booted warm guest before claiming end-to-end coverage.
 
 ## Decision Log
 

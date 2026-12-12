@@ -7,6 +7,7 @@ import tomllib
 
 import gobra
 import verus
+from standby import bindings
 from run import CHECKS, OUT, build_report, inventory, log_record
 from toolchain import JAR
 from udp.check import accepts, digest
@@ -40,10 +41,12 @@ def validate_components(folder):
         verus.validate_result(record, name == "codec_mutant")
     for check, (src, companion, _, _, violation) in gobra.CHECKS.items():
         output = (folder / f"verify-{check}.log").read_text()
-        paths = [Path("shim/internal") / src]
+        paths = [Path("shim") / src]
         if companion:
             paths.append(Path("verification") / companion)
         markers = [f"{p.name} {digest(p)}" for p in paths]
+        if check == "standby":
+            markers.extend(bindings())
         markers.extend(
             [
                 f"Gobra jar {JAR}",

@@ -86,6 +86,9 @@ T-DRO-1 = "11 route declarations, method projection and Gobra proof of the admis
 [checks.sizing]
 T-MEM-4 = "Gobra proof of reserved and open guest memory, monotonicity, overflow and rejection. SizeOf boundary tests."
 
+[checks.standby]
+T-SHM-1 = "Gobra configuration control flow, Z3 interleavings and concurrent filesystem tests"
+
 [checks.tla]
 T-AZ-3 = "Sequential ownership, one volume and one container of each class"
 T-MEM-3 = "Warm rename under lock with successful rollback"
@@ -143,7 +146,7 @@ T-MEM-5 = "Audit kernel scoring and eligibility under a conditional claim. Stric
 T-PRT-1 = "Prove parsing, listener creation and peer checks enforce loopback throughout."
 T-PRT-2 = "Refine async reads, writes, truncation and cancellation and certify the shared codec specification."
 T-PRT-3 = "Prove actual queue, flow and permit lifetimes respect the transition bounds."
-T-SHM-1 = "Prove guest configuration finality across retries and concurrent calls."
+T-SHM-1 = "Connect launch mode, dispatch and filesystem effects to the claimed-configuration proof. Pre-claim errors do not create a lock."
 T-SHM-2 = "Verify process identity and socket ownership through reuse and teardown."
 T-SHM-3 = "Relate all live port allocations, uncertain starts and releases to the model."
 T-SHM-4 = "Prove discard decisions preserve drives on every ambiguous start outcome."

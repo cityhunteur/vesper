@@ -14,6 +14,7 @@ CHECKS = (
     "models",
     "sizing",
     "codec",
+    "standby",
     "policy",
     "tla",
     "kani",
@@ -80,6 +81,14 @@ def inventory(registry, specs):
 
 def validate_log(check, output):
     markers = {
+        "standby": (
+            "Go standby verified",
+            "Go standby mutant rejected",
+            "proved (model) T-SHM-1 atomic publication",
+            "proved (model) T-SHM-1 warm RUN and EXEC",
+            "proved (model) T-SHM-1 old close failure",
+            "--- PASS: TestConfigureFinality",
+        ),
         "codec": (
             "codec all lengths verified",
             "codec_mutant expected payload postcondition failure",
@@ -103,6 +112,7 @@ def validate_log(check, output):
             "--- PASS: TestPreservedForAndSweepRemoved",
         ),
         "linux": (
+            "--- PASS: TestUnconfiguredWarmControl",
             "--- PASS: TestVerifyPeerIdentity",
             "--- PASS: TestExt4Label",
             "--- PASS: TestCheckVolumesRefusesABadConfig",
@@ -184,6 +194,7 @@ def build_report(mode, registry, entries, results):
         "anneal": "T-PRT-2/header",
         "codec": "T-PRT-2/byte-operations",
         "policy": "T-DRO-1/admission",
+        "standby": "T-SHM-1/claimed-configuration",
         "sizing": "T-MEM-4/guest-memory",
         "kani": "T-PRT-1/parsed-addresses",
     }

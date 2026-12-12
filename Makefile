@@ -42,11 +42,17 @@ verify-contracts:
 	cd shim && go test -count=1 -v ./internal/volumes ./internal/authz ./internal/dockerro
 
 verify-linux:
-	cd shim && go test -count=1 -v ./internal/warmpool ./internal/backend ./cmd/vesper-console -run '^Test(VerifyPeerIdentity|Ext4Label|CheckVolumesRefusesABadConfig|CheckPreservedVolumeRefusesStaleReseed)$$'
+	cd shim && go test -count=1 -v ./internal/warmpool ./internal/backend ./cmd/vesper-console -run '^Test(UnconfiguredWarmControl|VerifyPeerIdentity|Ext4Label|CheckVolumesRefusesABadConfig|CheckPreservedVolumeRefusesStaleReseed)$$'
 
 verify-sizing:
 	python3 -B verification/gobra.py sizing
 	cd shim && go test -v -tags formal -count=1 ./internal/bundle -run '^TestReservedSizingIntervals$$'
+
+.PHONY: verify-standby
+verify-standby:
+	python3 -B verification/gobra.py standby
+	python3 -B verification/standby.py
+	cd shim && go test -race -count=1 -v ./cmd/vesper-console -run '^TestConfigureFinality$$'
 
 verify-policy:
 	python3 -B verification/gobra.py policy

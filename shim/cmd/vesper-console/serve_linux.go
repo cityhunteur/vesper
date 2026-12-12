@@ -29,7 +29,8 @@ type sessionServer struct {
 	ttyMu sync.Mutex
 	tty   *os.File
 
-	cfgMu sync.Mutex // serializes MOUNT_ROOT, UNMOUNT_ROOT, and CONFIGURE (SEC-06)
+	warmStandby bool
+	cfgMu       sync.Mutex // serializes MOUNT_ROOT, UNMOUNT_ROOT, and CONFIGURE (SEC-06)
 
 	sessMu   sync.Mutex
 	sessions map[uint32]chan struct{}
@@ -51,8 +52,9 @@ func serveControl(warmStandby bool) error {
 
 	tty, _ := os.OpenFile("/dev/ttyS0", os.O_WRONLY|os.O_APPEND, 0)
 	srv := &sessionServer{
-		tty:      tty,
-		sessions: make(map[uint32]chan struct{}),
+		warmStandby: warmStandby,
+		tty:         tty,
+		sessions:    make(map[uint32]chan struct{}),
 	}
 
 	if warmStandby {
@@ -251,7 +253,7 @@ func (s *sessionServer) handleControl(conn *os.File) {
 		}
 		_, _ = fmt.Fprintln(conn, "OK")
 	case "RUN", "EXEC":
-		if fileExists(warmStandbyMarker) && !fileExists(configuredPath) {
+		if !mayStart(s.warmStandby || fileExists(warmStandbyMarker), fileExists(configuredPath)) {
 			writeFail(conn, "start", "guest-not-configured")
 			return
 		}

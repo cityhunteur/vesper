@@ -88,13 +88,14 @@ func configureGuest(r io.Reader) error {
 	if _, err := os.Stat(warmStandbyMarker); err != nil {
 		return fmt.Errorf("not a warm standby guest")
 	}
-	// Atomically claim one-shot configure lock; never remove on failure (SEC-02).
-	lf, err := os.OpenFile(configureLockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("configure already claimed: %w", err)
+	c := configuration{
+		lock: configureLockPath, ready: configuredPath,
+		personalize: func() error { return personalizeGuest(r) },
 	}
-	_ = lf.Close()
+	return c.execute()
+}
 
+func personalizeGuest(r io.Reader) error {
 	raw, err := io.ReadAll(io.LimitReader(r, warmpool.MaxConfigureBytes+1))
 	if err != nil {
 		return fmt.Errorf("read configure payload: %w", err)
@@ -141,13 +142,7 @@ func configureGuest(r io.Reader) error {
 			return fmt.Errorf("mount rootfs: %w", err)
 		}
 	}
-
-	// 6. Publish ready marker only after every step succeeded (SEC-02, REL-05).
-	rf, err := os.OpenFile(configuredPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("publish configured marker: %w", err)
-	}
-	return rf.Close()
+	return nil
 }
 
 // injectEntropy credits 512 bits of host entropy via RNDADDENTROPY and forces immediate

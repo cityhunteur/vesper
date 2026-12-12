@@ -65,6 +65,7 @@ mode. CI publishes the report, logs and Anneal receipts as `formal-verification`
 | verify-policy | Gobra checks the Go read-only admission decision and refusal order. Exact comparison of both ordered route tables and callbacks, symbolic decisions and a source-order check for worker setup. | Path matches and callback answers are independent inputs. URI parsing and callback correctness remain open. |
 | verify-contracts | Rust API contracts, Go bind, volume, upgrade and stream tests. Compiles the UNFS patch's parser and identity stores with a small C driver. | Test examples only. Excludes RPC dispatch, real path resolution, host replacement races and OS credential enforcement. |
 | verify-linux | Go stale-volume, ext4 metadata and live Unix peer credential tests. | Excludes real guest mounts, process reuse and verification of every caller. |
+| verify-standby | Gobra checks the guest configuration sequence and retry invariant. Z3 checks intermediate states. Go races 32 callers on real files. | Assumes private tmpfs, atomic creation and link, and faithful dispatch. Pre-claim errors can leave no lock. |
 | verify-tla | TLC checks three tasks competing for two reservations and one volume, sequential ownership for two classes, and one serialized exec port plus first start. Go tests check session boundaries. | Assumes rollback succeeds, a truthful guest, successful flush and atomic policy decisions. No unbounded liveness, filesystem or crash-recovery proof. |
 
 TLC must also report the specific counterexamples for permitting a second

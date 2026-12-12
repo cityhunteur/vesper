@@ -13,21 +13,28 @@ from toolchain import TOOLS, JAR, gobra
 # Source, companion proof (if any), and a targeted negative control.
 CHECKS = {
     "codec": (
-        "udpframe/codec.go",
+        "internal/udpframe/codec.go",
         None,
         "n <= MaxPayload",
         "n <= MaxPayload + 1",
         "Assertion ok ==",
     ),
     "policy": (
-        "dockerro/admission.go",
+        "internal/dockerro/admission.go",
         None,
         "if length != 0 || transfers > 0",
         "if length > 0 || transfers > 0",
         "decision ==",
     ),
+    "standby": (
+        "cmd/vesper-console/once.go",
+        "configuration.gobra",
+        "return c.publish()",
+        "return nil",
+        "c.ready == (err == nil)",
+    ),
     "sizing": (
-        "bundle/memory.go",
+        "internal/bundle/memory.go",
         "memory.gobra",
         "return m + m%2",
         "return m",
@@ -43,7 +50,9 @@ def check(jar, paths, violation=None):
         raise SystemExit("Activate the z3-solver environment first")
     command = [
         "java",
-        "-XX:ActiveProcessorCount=4",
+        # Limit JVM parallelism to reduce timing variance on the
+        # quantified UDP payload proof. Keep the full solver checks.
+        "-XX:ActiveProcessorCount=1",
         "-Xss32m",
         "-Xmx3g",
         "-jar",
@@ -89,7 +98,7 @@ def run(name):
     OUT.mkdir(parents=True, exist_ok=True)
     jar = gobra()
     path, companion, before, after, violation = CHECKS[name]
-    src = Path("shim/internal") / path
+    src = Path("shim") / path
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
         # Gobra requires package members in one directory. Copy the
         # source byte-for-byte, without interpreting Go annotations.
