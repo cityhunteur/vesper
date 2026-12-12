@@ -10,7 +10,7 @@ T-DRO-5 = "shim/cmd/vesper-docker-ro/main.go"
 T-MEM-1 = "systemvm/overlay/usr/local/bin/vesper-memadmit"
 T-MEM-2 = "systemvm/overlay/usr/local/bin/vesper-microvm"
 T-MEM-3 = "shim/internal/backend/warm_handoff_linux.go"
-T-MEM-4 = "shim/internal/bundle/size.go"
+T-MEM-4 = "shim/internal/bundle/memory.go"
 T-MEM-5 = "systemvm/overlay/usr/local/bin/vesper-microvm"
 T-AZ-1 = "shim/internal/authz/policy.go"
 T-AZ-2 = "shim/internal/authz/policy.go"
@@ -84,7 +84,7 @@ T-AZ-1 = "32 route declarations, abstract dispatch and Go policy tests"
 T-DRO-1 = "11 route declarations, method projection and Go proxy tests"
 
 [checks.sizing]
-T-MEM-4 = "Go SizeOf at both ends of every positive MiB interval for all CPU counts"
+T-MEM-4 = "Gobra proof of reserved and open guest memory, monotonicity, overflow and rejection. SizeOf boundary tests."
 
 [checks.tla]
 T-AZ-3 = "Sequential ownership, one volume and one container of each class"

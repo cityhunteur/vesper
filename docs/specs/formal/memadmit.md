@@ -15,7 +15,7 @@ See [index.md](index.md) for notation and [security-model.md](../../security/sec
 | Component | Source files | Role |
 |---|---|---|
 | Memory admission ledger | `systemvm/overlay/usr/local/bin/vesper-memadmit` | Serialises admission under `/run/vesper/mem.lock`, maintains ledger `/run/vesper/mem/<owner>.<id>`, configures `/sys/fs/cgroup/vesper-vms` |
-| MicroVM sizing (Go shim) | `shim/internal/bundle/size.go` | Computes `(VCPUs, CPUQuota, CPUPeriod, MemMiB, Reserved)` from OCI `config.json` |
+| MicroVM sizing (Go shim) | `shim/internal/bundle/size.go` and `memory.go` | Computes `(VCPUs, CPUQuota, CPUPeriod, MemMiB, Reserved)` from OCI `config.json` |
 | MicroVM launcher | `systemvm/overlay/usr/local/bin/vesper-microvm` | Computes `ceiling_of`, `idle_of`, `cpu_max_of`, `outside`, calls `vesper-memadmit`, triggers `warm_drain` on pressure |
 | Warm handoff (Go shim) | `shim/internal/backend/warm_handoff_linux.go` | Atomically transfers jail directory and ledger file `shim.<slot> -> shim.<id>` under `mem.lock` |
 | `vesperd` backend launcher | `systemvm/overlay/usr/local/bin/vesper-vesperd` | Admits reserved Firecracker instances under `vesper-vms/vesperd` |
@@ -30,16 +30,16 @@ See [index.md](index.md) for notation and [security-model.md](../../security/sec
 | `PAGE_ALIGN` | `65536` B (`64 KiB`) | `vesper-memadmit:48, 59, 79-80`; `vesper-vesperd:895` |
 | `PARENT` | `"/sys/fs/cgroup/vesper-vms"` | `vesper-memadmit:37` |
 | `DIR`, `LOCK`, `OVERRIDE` | `"/run/vesper/mem"`, `"/run/vesper/mem.lock"`, `"/run/vesper/mem.reserve"` | `vesper-memadmit:29-31` |
-| `DefaultMemMiB` (`MEM_MIB`) | `256` MiB | `vesper-microvm:110`; `size.go:34` |
-| `DefaultVCPUs` (`VCPUS`) | `1` | `vesper-microvm:111`; `size.go:35` |
-| `MaxVCPUs` (`VCPUS_MAX`) | `32` | `vesper-microvm:112`; `size.go:47` |
-| `OpenMaxMiB`, `openShare` | `1024` MiB, `4` | `size.go:44-45`; `vesper-microvm:1060-1061` |
-| `guestBaseMiB` | `160` MiB | `size.go:55` |
-| `guestPerMiB` | `32` | `size.go:58` |
-| `guestPerVCPUMiB` | `8` MiB | `size.go:60` |
-| `guestHighMiB`, `guestHighAtMiB` | `112` MiB, `2048` MiB | `size.go:63` |
-| `maxLimitMiB` | `1048576` MiB (`1 TiB`) | `size.go:65` |
-| `minCPUPeriod`, `maxCPUPeriod`, `minCPUQuota`, `defaultCPUPeriod` | `1000`, `1000000`, `1000`, `100000` us | `size.go:68, 193`; `vesper-microvm:1414` |
+| `DefaultMemMiB` (`MEM_MIB`) | `256` MiB | `vesper-microvm:110`; `memory.go` |
+| `DefaultVCPUs` (`VCPUS`) | `1` | `vesper-microvm:111`; `memory.go` |
+| `MaxVCPUs` (`VCPUS_MAX`) | `32` | `vesper-microvm:112`; `memory.go` |
+| `OpenMaxMiB`, `openShare` | `1024` MiB, `4` | `memory.go`; `vesper-microvm:1060-1061` |
+| `guestBaseMiB` | `160` MiB | `memory.go` |
+| `guestPerMiB` | `32` | `memory.go` |
+| `guestPerVCPUMiB` | `8` MiB | `memory.go` |
+| `guestHighMiB`, `guestHighAtMiB` | `112` MiB, `2048` MiB | `memory.go` |
+| `maxLimitMiB` | `1048576` MiB (`1 TiB`) | `memory.go` |
+| `minCPUPeriod`, `maxCPUPeriod`, `minCPUQuota`, `defaultCPUPeriod` | `1000`, `1000000`, `1000`, `100000` us | `size.go`; `vesper-microvm:1414` |
 | `IDLE_MIB` | `128` MiB | `vesper-microvm:120` |
 | `UNFS_MEM`, `UNFS_PIDS`, `UNFS_CPU` | `33554432` B (`32 MiB`), `32`, `"100000 100000"` | `vesper-microvm:170-174` |
 | `WARM_TARGET` | `2` slots | `vesper-microvm:150` |
@@ -50,23 +50,23 @@ See [index.md](index.md) for notation and [security-model.md](../../security/sec
 
 All `/` below denote integer floor division (`floor(a / b)`). Define `align64k(x) = (x / 65536) * 65536` and `even(x) = x + (x mod 2)`.
 
-### 3.1 OCI bundle sizing (`shim/internal/bundle/size.go:80-157`)
+### 3.1 OCI bundle sizing (`shim/internal/bundle/size.go`)
 
 Inputs: OCI `spec`, `systemCPUs : Nat`, `systemMemMiB : Nat`.
 
-1. vCPU count `v` and CPU quota `(q, p)` (`size.go:127-157`):
+1. vCPU count `v` and CPU quota `(q, p)` (`readCPUs`):
    - Start with `v = 1`, `q = 0`, `p = 0`.
    - If `CPU.Quota != nil && *CPU.Quota > 0`:
      - `p = *CPU.Period` if `CPU.Period != nil && *CPU.Period > 0` else `100000`.
      - Reject if `p < 1000 || p > 1000000 || *CPU.Quota < 1000`.
      - `most = min(32, systemCPUs)` if `systemCPUs > 0` else `32`.
-     - `q = *CPU.Quota`; `v = min((q / p) + (if q mod p != 0 then 1 else 0), most)` (overflow-safe ceiling division, `size.go:136-139`).
+     - `q = *CPU.Quota`; `v = min((q / p) + (if q mod p != 0 then 1 else 0), most)` (overflow-safe ceiling division, `readCPUs`).
    - If `CPU.Cpus != ""`: parse comma-separated integers or `a-b` ranges into a set `S`; reject if syntax invalid or `|S| > 32`; override `v = |S|`.
-   - Clamp quota (`size.go:89-91`): if `q > 0`, `q = min(q, v * p)`.
+   - Clamp quota (`SizeOf`): if `q > 0`, `q = min(q, v * p)`.
 
 2. Per-vCPU overhead: `perVCPU = (v - 1) * 8` MiB.
 
-3. **Unreserved guest memory (`Memory.Limit == nil || *Memory.Limit <= 0`) (`size.go:115-124`)**:
+3. **Unreserved guest memory (`Memory.Limit == nil || *Memory.Limit <= 0`) (`guestMemMiB`)**:
 
 ```text
 Reserved = false
@@ -75,7 +75,7 @@ MemMiB   = even(max(256 + perVCPU, min(1024, (systemMemMiB / 4) + perVCPU)))
 
 Warm pool default (`vesper-microvm:1057-1064`, `warm_handoff_linux.go:714-727`) evaluates the same formula at `v = 1` (falling back to `systemMemMiB = 2048` if `/proc/meminfo` is unreadable).
 
-4. **Reserved guest memory (`l = *Memory.Limit > 0`) (`size.go:94-110`)**:
+4. **Reserved guest memory (`l = *Memory.Limit > 0`) (`guestMemMiB`)**:
 
 ```text
 require l <= 1048576 * 1048576                 // 1 TiB
@@ -85,6 +85,14 @@ m0       = lm + 160 + ((lm + 31) / 32) + perVCPU
 m1       = if m0 > 2048 then m0 + 112 else m0
 MemMiB   = even(max(256 + perVCPU, m1))
 ```
+
+Gobra checks [guestMemMiB](../../../shim/internal/bundle/memory.go) against
+[integer formulas](../../../verification/memory.gobra) with overflow checking.
+For 1–32 vCPUs and nonnegative System VM memory it covers all signed 64-bit
+limits, including rejection above 1 TiB. The two-call proof compares both
+vCPU counts and limits for reserved guests, and vCPU counts and System VM
+memory for unreserved guests. It makes no monotonicity claim across the
+reservation boundary. The caller, CPU parsing, shell and cgroups remain open.
 
 ### 3.2 Cgroup limits and admission bookings
 
@@ -278,7 +286,7 @@ Verified lock-nesting paths:
 | `T-MEM-1` | **Budget conservation (without `test-reserve` tightening)**: at every quiescent state (outside `mem.lock`) not preceded by a `test-reserve` call that lowered `budget` below existing commitments, `sum_bytes <= budget`, `sum_out <= sum_bytes`, `cap == align64k(budget - sum_out) > 0`, and `su_rs + su_rv <= cap` implies `min_fc + min_vpd <= min_top <= cap` (with `min_fc`/`min_vpd` subject to `T-MEM-7` after `FastDeleteDocker` on reserved cold containers). | TLA+ / Lean 4 | `TCB-3` (`flock`, atomic rename, cgroup v2 enforcement), `TCB-4`; excludes `test-reserve` test hook (`vesper-memadmit:179-195`). |
 | `T-MEM-2` | **Deadlock freedom**: no execution of `launch`, `cleanup`, `reap`, `warm_refill`, `warm_drain`, `tryWarmLaunch`, `FastDeleteDocker`, or `vesper-vesperd launch` can form a circular wait over `{L_mvm, L_vpd, L_wb, L_warm, L_mem, L_stat}`. | TLA+ | Strictly acyclic lock order plus `SIGKILL` preemption of `warm_refill` by `warm_drain`; `TCB-3`, `TCB-4`. |
 | `T-MEM-3` | **No ledger loss across warm handoff**: `transferJailAndMemAdmit` preserves `committed()` liveness across the rename from `slot` to `id` with no window where both `oldJail` and `newJail` are absent while `mem.lock` is unlocked. | TLA+ | `warm_handoff_linux.go:838-863` holds `L_mem` across both renames and refreshes `mtime`; `TCB-3`, `TCB-4`. |
-| `T-MEM-4` | **Sizing monotonicity and evenness**: for all `v in 1..=32` and `l in 1..=1 TiB`, `SizeOf` terminates without signed 64-bit overflow, returns an even `MemMiB >= 256 + 8*(v - 1)`, and is monotonically non-decreasing in `l` and `v`. | Lean 4 / Kani | Exact integer bounds in Section 3.1. |
+| `T-MEM-4` | **Sizing monotonicity and evenness**: for all `v in 1..=32` and `l in 1..=1 TiB`, `SizeOf` terminates without signed 64-bit overflow, returns an even `MemMiB >= 256 + 8*(v - 1)`, and is monotonically non-decreasing in `l` and `v`. | Gobra / Z3 | Exact integer bounds in Section 3.1. |
 | `T-MEM-5` | **OOM kill ordering**: strict class priority is refuted. Section 5.1 gives sufficient conditions for score ordering. | Z3 / kernel audit | `TCB-3` (Linux OOM badness score); note that reapers and `vesper-share-notify` run at `oom_score_adj = 0` (`init.d/vesper-*-reaper`). |
 | `T-MEM-6` | **Known bound (`--snapshot-room` without `--reserve-memory`)**: books `ceiling'(M) + outside` against `budget` but sets `res_min = 0` (`vesper-microvm:1487-1489`), so the snapshot-room guest is protected from admission overcommit but not from kernel reclaim (`memory.min = 0`). | Model note | By design for unreserved snapshot workloads. |
 | `T-MEM-7` | **Known bound (stale `memory.min` after `FastDeleteDocker` on reserved cold containers)**: `FastDeleteDocker` (`warm_handoff_linux.go:584`) unlinks `shim.<id>` via `releaseMemAdmit` without running `vesper-memadmit setup`, so if the deleted container was cold-launched with `--reserve-memory`, `PARENT/memory.min` and `PARENT/firecracker/memory.min` stay at the prior sum until the next `vesper-memadmit` `acquire`/`release`/`setup` reconciles them. | Model note | `warm_handoff_linux.go:467-586, 865-876`; ledger admission sum `sum_bytes` is immediately updated. |

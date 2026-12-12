@@ -41,6 +41,7 @@ verify-linux:
 	cd shim && go test -count=1 -v ./internal/warmpool ./internal/backend ./cmd/vesper-console -run '^Test(VerifyPeerIdentity|Ext4Label|CheckVolumesRefusesABadConfig|CheckPreservedVolumeRefusesStaleReseed)$$'
 
 verify-sizing:
+	python3 -B verification/gobra.py sizing
 	cd shim && go test -v -tags formal -count=1 ./internal/bundle -run '^TestReservedSizingIntervals$$'
 
 verify-policy:
@@ -61,7 +62,7 @@ verify-udp: verify-anneal verify-kani verify-wire verify-codec
 
 verify-codec:
 	python3 -B verification/verus.py
-	python3 -B verification/gobra.py
+	python3 -B verification/gobra.py codec
 
 verify-kani:
 	mkdir -p target/verification

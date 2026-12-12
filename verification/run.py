@@ -81,7 +81,7 @@ def validate_log(check, output):
             "codec all lengths verified",
             "codec_mutant expected payload postcondition failure",
             "Go codec verified",
-            "Go admission mutant rejected",
+            "Go codec mutant rejected",
         ),
         "contracts": (
             "T-UNFS-1 protected IDs and anchor eviction examples passed",
@@ -111,7 +111,11 @@ def validate_log(check, output):
             "Checking harness peer_addresses",
             "2 successfully verified harnesses, 0 failures, 2 total",
         ),
-        "sizing": ("--- PASS: TestReservedSizingIntervals",),
+        "sizing": (
+            "Go sizing verified",
+            "Go sizing mutant rejected",
+            "--- PASS: TestReservedSizingIntervals",
+        ),
         "wire": (
             "--- PASS: TestRustWire",
             "--- PASS: TestShortWriteAndTruncation",
