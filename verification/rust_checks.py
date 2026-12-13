@@ -152,6 +152,45 @@ def _valid_prt3(sources):
     )
 
 
+def _valid_vpd1(sources):
+    api = sources["src/api.rs"]
+    if "const BODY_LIMIT: usize = 2 * 1024 * 1024;" not in api:
+        return False
+    ha = _extract_fn(api, "async fn handle_all(")
+    if not all(
+        tok in ha
+        for tok in (
+            "error_response(\n            &state.firecracker_revision,",
+            "if declared.is_some_and(|n| n > BODY_LIMIT as u64)",
+            "axum::body::to_bytes(body, BODY_LIMIT).await",
+            'StatusCode::PAYLOAD_TOO_LARGE,\n            "PayloadTooLarge",',
+            "tokio::task::spawn_blocking(move || dispatch(task_state, task_method, uri, body))",
+            'StatusCode::INTERNAL_SERVER_ERROR,\n                    "InternalError",',
+        )
+    ):
+        return False
+    disp = _extract_fn(api, "fn dispatch(")
+    not_found = disp.find('"NotFound",')
+    act = disp.find('route_match.template.template == "/actions"')
+    pvm = disp.find('route_match.template.template == "/vm"')
+    drv = disp.find('("PUT", "/drives/{drive_id}") =>')
+    net = disp.find('("PUT", "/network-interfaces/{iface_id}") =>')
+    pmem = disp.find('("PUT", "/pmem/{id}") =>')
+    guard = disp.find("if let Some(message) = validate_state_guard(&state, route_match.template)")
+    inv = disp.find('"InvalidState",', guard) if guard >= 0 else -1
+    root_get = disp.find('("GET", "/") =>', inv) if inv >= 0 else -1
+    if not (0 < not_found < act < pvm < drv < net < pmem < guard < inv < root_get):
+        return False
+    vsg = _extract_fn(api, "fn validate_state_guard(")
+    return all(
+        tok in vsg
+        for tok in (
+            "RouteSemantics::PreBoot if vm_state != VmState::PreBoot =>",
+            "RouteSemantics::PostBoot if vm_state == VmState::PreBoot =>",
+        )
+    )
+
+
 CHECKS = {
     "T-PRT-1": (
         ["src/ports.rs", "src/ports/listen.rs", "src/ports/address.rs", "src/ports/udp.rs"],
@@ -189,6 +228,19 @@ CHECKS = {
             ("src/ports/udp.rs", "if n > MAX_PAYLOAD {", "if false {"),
         ],
     ),
+    "T-VPD-1": (
+        ["src/api.rs"],
+        _valid_vpd1,
+        [
+            ("src/api.rs", "const BODY_LIMIT: usize = 2 * 1024 * 1024;", "const BODY_LIMIT: usize = 1024;"),
+            ("src/api.rs", "if declared.is_some_and(|n| n > BODY_LIMIT as u64)", "if false"),
+            ("src/api.rs", "axum::body::to_bytes(body, BODY_LIMIT).await", "axum::body::to_bytes(body, usize::MAX).await"),
+            ("src/api.rs", '"InternalError",', '"PlainError",'),
+            ("src/api.rs", "if let Some(message) = validate_state_guard(&state, route_match.template)", "if let Some(message) = Option::<String>::None"),
+            ("src/api.rs", "RouteSemantics::PreBoot if vm_state != VmState::PreBoot =>", "RouteSemantics::PreBoot if false =>"),
+            ("src/api.rs", "RouteSemantics::PostBoot if vm_state == VmState::PreBoot =>", "RouteSemantics::PostBoot if false =>"),
+        ],
+    ),
 }
 
 
@@ -205,6 +257,7 @@ def replay(key, output):
         "T-PRT-1": ["TCB-1", "TCB-2"],
         "T-PRT-2": ["TCB-1", "TCB-3", "TCB-4"],
         "T-PRT-3": ["TCB-1", "TCB-3", "TCB-4"],
+        "T-VPD-1": ["TCB-4"],
     }[key]
     return {"inputs_sha256": line.split()[-1], "assumptions": assumptions}
 

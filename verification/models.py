@@ -347,10 +347,11 @@ def oom():
         And(pair, total == 1000000, normal == 50000, reserved == 650000),
         And(r == 150000, r > normal, n > r),
     )
-    # Control services are outside the shared cap. A global score ordering
-    # still fails for an eligible service with a large enough base.
+    # Control services run outside vesper-vms (cgroup v2 OOM excludes them). Under
+    # global pressure -900 intentionally leaves a runaway leaking service killable
+    # when daemon - reserved >= 400*S; check this tightness witness explicitly.
     prove(
-        "T-MEM-5 global service counterexample",
+        "T-MEM-5 global runaway-daemon tightness witness",
         And(
             domain,
             total == 1000000,

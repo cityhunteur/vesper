@@ -152,6 +152,18 @@ func main() {
 		vol4()
 	case "T-SHM-4":
 		shm4()
+	case "T-MEM-2":
+		mem2()
+	case "T-MEM-3":
+		mem3()
+	case "T-SHM-2":
+		shm2()
+	case "T-SHM-3":
+		shm3()
+	case "T-SHM-5":
+		shm5()
+	case "T-DRO-4":
+		dro4()
 	default:
 		panic("unknown proof")
 	}

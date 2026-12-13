@@ -38,6 +38,13 @@ verify-models:
 	python3 -B verification/rust_checks.py T-PRT-1
 	python3 -B verification/rust_checks.py T-PRT-3
 	python3 -B verification/bounds.py
+	python3 -B verification/shell_checks.py T-MEM-1
+	python3 -B verification/shell_checks.py T-MEM-2
+	python3 -B verification/callers.py T-MEM-2
+	python3 -B verification/shell_checks.py T-SHM-5
+	python3 -B verification/callers.py T-SHM-5
+	python3 -B verification/shell_checks.py T-VPD-2
+	python3 -B verification/shell_checks.py T-VPD-3
 	python3 -B -m unittest discover -s verification
 	python3 -B verification/models.py
 	python3 -B verification/compose.py
@@ -50,11 +57,14 @@ verify-contracts:
 	python3 -B verification/callers.py T-VOL-3
 	python3 -B verification/callers.py T-VOL-4
 	python3 -B verification/callers.py T-SHM-4
+	python3 -B verification/callers.py T-DRO-4
 	python3 -B verification/shell_checks.py T-VOL-1
+	python3 -B verification/rust_checks.py T-VPD-1
 	$(CARGO) test --test api_contract
 	cd shim && go test -count=1 -v ./internal/volumes ./internal/authz ./internal/dockerro ./internal/dockersock/relay ./internal/runcwrap
 
 verify-linux:
+	python3 -B verification/callers.py T-SHM-2
 	$(CARGO) test --test bounds_helpers the_ledger_refuses_to_shrink_below_current_usage -- --exact --show-output
 	cd shim && go test -count=1 -v ./internal/warmpool ./internal/backend ./cmd/vesper-console ./cmd/vesper-docker-ro -run '^Test(WorkerCredentials|WorkerRejectsUnprepared|WarmClaimBeforeDispatch|UnconfiguredWarmControl|VerifyPeerIdentity|Ext4Label|CheckVolumesRefusesABadConfig|CheckPreservedVolumeRefusesStaleReseed)$$'
 
@@ -84,6 +94,8 @@ verify-policy:
 
 verify-tla: target/formal-tools/tla2tools.jar
 	mkdir -p target/verification
+	python3 -B verification/callers.py T-MEM-3
+	python3 -B verification/callers.py T-SHM-3
 	python3 -B verification/tla/check.py
 	cd shim && go test -count=1 -v ./internal/task -run '^Test(DeletedExecPortsAreReused|StartDriveDiscardBoundary|RelaySetupFailure)$$'
 

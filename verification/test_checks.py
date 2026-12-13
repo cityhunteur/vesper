@@ -35,7 +35,9 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             launchers(shim, api.replace("echo -500", "echo 0"))
 
-    def test_oom_log_requires_counterexample(self):
+    def test_oom_log_requires_tightness_witness(self):
+        from oom import replay as replay_oom
+
         partial = """
 proved (model) T-MEM-1 preserve observed headroom on acquire
 T-MEM-5 guest launch settings checked
@@ -44,9 +46,11 @@ proved (model) T-MEM-5 sufficient base-score margins
 proved (model) T-MEM-5 former guest reversal corrected
 """
         with self.assertRaisesRegex(
-            ValueError, "T-MEM-5 global service counterexample"
+            ValueError, "T-MEM-5 global runaway-daemon tightness witness"
         ):
             validate_log("models", partial)
+        with self.assertRaisesRegex(ValueError, "T-MEM-5"):
+            replay_oom("stale output")
 
     def test_sizing_needs_caller_proof(self):
         with self.assertRaisesRegex(ValueError, "T-MEM-4"):
@@ -191,6 +195,19 @@ proved (model) T-MEM-5 former guest reversal corrected
         with self.assertRaisesRegex(ValueError, "T-VOL-1"):
             replay_shell("T-VOL-1", "stale output")
         for key in ("T-UNFS-1", "T-UNFS-3", "T-VOL-2", "T-VOL-3", "T-VOL-4", "T-SHM-4"):
+            with self.subTest(go=key), self.assertRaisesRegex(ValueError, key):
+                replay(key, "stale output")
+
+    def test_sys06_through_sys10_receipts_fail_closed(self):
+        from rust_checks import replay as replay_rust
+        from shell_checks import replay as replay_shell
+
+        for key in ("T-MEM-1", "T-MEM-2", "T-SHM-5", "T-VPD-2", "T-VPD-3"):
+            with self.subTest(shell=key), self.assertRaisesRegex(ValueError, key):
+                replay_shell(key, "stale output")
+        with self.assertRaisesRegex(ValueError, "T-VPD-1"):
+            replay_rust("T-VPD-1", "stale output")
+        for key in ("T-MEM-2", "T-MEM-3", "T-SHM-2", "T-SHM-3", "T-SHM-5", "T-DRO-4"):
             with self.subTest(go=key), self.assertRaisesRegex(ValueError, key):
                 replay(key, "stale output")
 

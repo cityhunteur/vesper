@@ -111,6 +111,36 @@ INPUTS = {
         "shim/internal/backend/session.go",
         "shim/internal/task/service.go",
     ),
+    "T-MEM-2": (
+        4,
+        "shim/internal/backend/warm_handoff_linux.go",
+        "shim/internal/ctrns/ctrns.go",
+    ),
+    "T-MEM-3": (
+        6,
+        "shim/internal/backend/warm_handoff_linux.go",
+    ),
+    "T-SHM-2": (
+        7,
+        "shim/internal/warmpool/fc_linux.go",
+        "shim/internal/ctrns/ctrns.go",
+        "shim/internal/backend/warm_handoff_linux.go",
+    ),
+    "T-SHM-3": (
+        7,
+        "shim/internal/task/service.go",
+        "shim/cmd/vesper-console/serve_linux.go",
+    ),
+    "T-SHM-5": (
+        6,
+        "shim/internal/backend/warm_handoff_linux.go",
+        "shim/cmd/vesper-dns/main.go",
+    ),
+    "T-DRO-4": (
+        6,
+        "shim/internal/dockerro/dockerro.go",
+        "shim/internal/dockersock/relay/relay.go",
+    ),
 }
 
 
@@ -159,6 +189,12 @@ def replay(key, output):
         "T-VOL-3": ["TCB-5", "TCB-7"],
         "T-VOL-4": ["TCB-7"],
         "T-SHM-4": ["TCB-4", "TCB-7"],
+        "T-MEM-2": ["TCB-3", "TCB-4"],
+        "T-MEM-3": ["TCB-3", "TCB-4"],
+        "T-SHM-2": ["TCB-3", "TCB-4", "TCB-5"],
+        "T-SHM-3": ["TCB-4", "TCB-7"],
+        "T-SHM-5": ["TCB-3", "TCB-4", "TCB-5"],
+        "T-DRO-4": ["TCB-3", "TCB-4"],
     }[key]
     return {"inputs_sha256": line.split()[-1], "assumptions": assumptions}
 

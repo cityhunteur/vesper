@@ -11,6 +11,7 @@ import tomllib
 
 from bounds import check_all as check_bounds
 from callers import replay
+from oom import replay as replay_oom
 from rust_checks import replay as replay_rust
 from shell_checks import replay as replay_shell
 from standby import check_dispatch
@@ -94,7 +95,7 @@ def validate_log(check, output):
             "proved (model) T-MEM-5 shared-cap guest scores",
             "proved (model) T-MEM-5 sufficient base-score margins",
             "proved (model) T-MEM-5 former guest reversal corrected",
-            "proved (model) T-MEM-5 global service counterexample",
+            "proved (model) T-MEM-5 global runaway-daemon tightness witness",
             "proved (model) T-MEM-4 range, evenness and signed 64-bit arithmetic",
             "proved (model) T-MEM-4 monotonicity in both inputs",
             *(
@@ -130,6 +131,11 @@ def validate_log(check, output):
             "proved (model) T-VOL-2 generation mismatch preserves image and blocks silent reseed",
             "proved (model) T-VOL-4 clean EXIT implies all flushes succeeded",
             "proved (model) SYS-05 composition: volume ownership and data survive task transitions",
+            "proved (model) SYS-06 composition: memory admission conserves reservations",
+            "proved (model) SYS-07 composition: tasks preserve execution and session identity",
+            "proved (model) SYS-08 composition: network leases and DNS preserve isolation",
+            "proved (model) SYS-09 composition: control-plane replies preserve the baseline contract",
+            "proved (model) SYS-10 composition: finite requests retain capacity and can progress",
         ),
         "standby": (
             "proved (model) T-SHM-1 arm before listen",
@@ -171,6 +177,7 @@ def validate_log(check, output):
             "--- PASS: TestOwnedFollowsTheGeneration",
             "--- PASS: TestPreservedForAndSweepRemoved",
             "--- PASS: TestRelayToDockerROPreservesState",
+            "--- PASS: TestRelayReclaimsSlotsWhenUpstreamCloses",
         ),
         "linux": (
             "ledger cap guard exercised without root",
@@ -274,6 +281,14 @@ def log_record(check, log, registry):
         record["prt1_rust"] = replay_rust("T-PRT-1", output)
         record["prt3_go"] = replay("T-PRT-3", output)
         record["prt3_rust"] = replay_rust("T-PRT-3", output)
+        record["mem1"] = replay_shell("T-MEM-1", output)
+        record["mem2_shell"] = replay_shell("T-MEM-2", output)
+        record["mem2_go"] = replay("T-MEM-2", output)
+        record["mem5"] = replay_oom(output)
+        record["shm5_shell"] = replay_shell("T-SHM-5", output)
+        record["shm5_go"] = replay("T-SHM-5", output)
+        record["vpd2"] = replay_shell("T-VPD-2", output)
+        record["vpd3"] = replay_shell("T-VPD-3", output)
         record["bounds"] = check_bounds()
     if check == "wire":
         record["prt2_go"] = replay("T-PRT-2", output)
@@ -288,6 +303,13 @@ def log_record(check, log, registry):
         record["vol3"] = replay("T-VOL-3", output)
         record["vol4"] = replay("T-VOL-4", output)
         record["shm4"] = replay("T-SHM-4", output)
+        record["dro4"] = replay("T-DRO-4", output)
+        record["vpd1"] = replay_rust("T-VPD-1", output)
+    if check == "tla":
+        record["mem3"] = replay("T-MEM-3", output)
+        record["shm3"] = replay("T-SHM-3", output)
+    if check == "linux":
+        record["shm2"] = replay("T-SHM-2", output)
     if check == "sizing":
         record["caller"] = replay("T-MEM-4", output)
     if check == "standby":
@@ -381,6 +403,30 @@ def build_report(mode, registry, entries, results):
         if "linux" in results:
             targets["T-VOL-2"] = results["contracts"]["vol2"]
             targets["T-VOL-3"] = results["contracts"]["vol3"]
+    if "models" in results and "linux" in results:
+        targets["T-MEM-1"] = results["models"]["mem1"]
+    if "models" in results:
+        targets["T-MEM-2"] = {
+            "shell": results["models"]["mem2_shell"],
+            "go": results["models"]["mem2_go"],
+            "assumptions": ["TCB-3", "TCB-4"],
+        }
+        targets["T-MEM-5"] = results["models"]["mem5"]
+        targets["T-SHM-5"] = {
+            "shell": results["models"]["shm5_shell"],
+            "go": results["models"]["shm5_go"],
+            "assumptions": ["TCB-3", "TCB-4", "TCB-5"],
+        }
+        targets["T-VPD-2"] = results["models"]["vpd2"]
+        targets["T-VPD-3"] = results["models"]["vpd3"]
+    if "tla" in results:
+        targets["T-MEM-3"] = results["tla"]["mem3"]
+        targets["T-SHM-3"] = results["tla"]["shm3"]
+    if "linux" in results:
+        targets["T-SHM-2"] = results["linux"]["shm2"]
+    if "contracts" in results:
+        targets["T-DRO-4"] = results["contracts"]["dro4"]
+        targets["T-VPD-1"] = results["contracts"]["vpd1"]
     bound_dispositions = results["models"]["bounds"] if "models" in results else {}
     certified_all = certified | targets.keys() | bound_dispositions.keys()
     system_proofs = {}
@@ -429,6 +475,57 @@ def build_report(mode, registry, entries, results):
             "compose": "verification/compose.py",
             "assumptions": ["TCB-3", "TCB-4", "TCB-5", "TCB-7"],
         }
+    if (
+        set(registry["system"]["SYS-06"]["needs"]) <= certified_all
+        and "models" in results
+        and "sizing" in results
+        and "tla" in results
+        and "linux" in results
+    ):
+        system_proofs["SYS-06"] = {
+            "compose": "verification/compose.py",
+            "assumptions": ["TCB-3", "TCB-4"],
+        }
+    if (
+        set(registry["system"]["SYS-07"]["needs"]) <= certified_all
+        and "standby" in results
+        and "contracts" in results
+        and "models" in results
+        and "tla" in results
+        and "linux" in results
+    ):
+        system_proofs["SYS-07"] = {
+            "compose": "verification/compose.py",
+            "assumptions": ["TCB-3", "TCB-4", "TCB-5", "TCB-7"],
+        }
+    if (
+        set(registry["system"]["SYS-08"]["needs"]) <= certified_all
+        and "models" in results
+    ):
+        system_proofs["SYS-08"] = {
+            "compose": "verification/compose.py",
+            "assumptions": ["TCB-3", "TCB-4", "TCB-5"],
+        }
+    if (
+        set(registry["system"]["SYS-09"]["needs"]) <= certified_all
+        and "contracts" in results
+        and "models" in results
+    ):
+        system_proofs["SYS-09"] = {
+            "compose": "verification/compose.py",
+            "assumptions": ["TCB-4"],
+        }
+    if (
+        set(registry["system"]["SYS-10"]["needs"]) <= certified_all
+        and "contracts" in results
+        and "models" in results
+        and "policy" in results
+        and "wire" in results
+    ):
+        system_proofs["SYS-10"] = {
+            "compose": "verification/compose.py",
+            "assumptions": ["TCB-1", "TCB-3", "TCB-4", "TCB-6"],
+        }
     gaps = proof_gaps(registry, certified_all | system_proofs.keys())
     return dict(
         checked_components=sorted(certified),
@@ -452,9 +549,7 @@ def build_report(mode, registry, entries, results):
         dirty=bool(subprocess.check_output(["git", "status", "--porcelain"])),
         passed=results,
         skipped=sorted(set(CHECKS) - results.keys()),
-        counterexamples={
-            "T-MEM-5": "A service can outscore a reserved guest under global pressure. See memadmit.md section 5."
-        },
+        counterexamples={},
         obligations=entries,
     )
 

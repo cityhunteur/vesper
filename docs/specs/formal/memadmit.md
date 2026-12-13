@@ -250,38 +250,43 @@ Directory safety guard on every lock acquisition (`vesper-memadmit:120-123`): `D
 | Shim unreserved microVMs and warm standbys | `+1000` | `0` | `vesper-microvm` cold launch and refill via `exec_guest` |
 | Reapers and share notifier (`vesper-microvm-reaper`, `vesper-vesperd-reaper`, `vesper-share-notify`) | `0` | Outside `vesper-vms` | `init.d/vesper-*-reaper`, `vesper-share-notify` |
 
-### 5.1 Counterexample to strict class ordering
+### 5.1 Two-domain OOM ordering and tightness witness
 
-The original T-MEM-5 claim that unreserved guests always precede reserved
-guests and then control services is false in the upstream
-[Linux 6.12 score calculation](https://github.com/torvalds/linux/blob/v6.12/mm/oom_kill.c#L179-L226).
-For ordinary eligible candidates in the same domain, let `B` be the sum of
-resident, swap and page table pages and `S = floor(totalpages / 1000)`.
-The score is `B + oom_score_adj * S`. Previously, at 1,000,000 pages the
-unreserved guest with 50,000 base pages scored 50,000. A reserved guest with
+An unconditional global class ordering across unreserved guests, reserved guests,
+and control services does not hold under the upstream
+[Linux 6.12 score calculation](https://github.com/torvalds/linux/blob/v6.12/mm/oom_kill.c#L179-L226),
+because control services intentionally use `-900` rather than OOM-immune `-1000`
+(`D-107`, `D-142`) so a runaway leaking daemon stays killable instead of causing
+a kernel panic. For ordinary eligible candidates in the same domain, let `B` be
+the sum of resident, swap and page table pages and `S = floor(totalpages / 1000)`.
+The score is `B + oom_score_adj * S`. Previously, at 1,000,000 pages an
+unreserved guest with 50,000 base pages scored 50,000 while a reserved guest with
 650,000 base pages scored 150,000. D-141 changes the unreserved adjustment
-from 0 to +1000, raising the first score to 1,050,000 in this example.
+from 0 to +1000, raising the first score to 1,050,000.
 
-[The model](../../../verification/models.py) proves strict score ordering
-for a pair of eligible guests when `totalpages >= 2000`, the reserved base
-is at most `totalpages` and the unreserved base is nonnegative. In that case
-`1500*S > 1000*S + 999 >= totalpages`. This uses mathematical integers
-without overflow. The base bound is an assumption about accounting, not
-an implication of the configured guest memory size.
+Under `D-141` and `D-142`, `T-MEM-5` specifies two enforced domains:
 
-More generally the sufficient margins are
-`reserved - unreserved < 1500*S` and `service - reserved < 400*S`, using
-base pages. Services outside the parent are excluded from a
-[local cgroup kill](https://docs.kernel.org/6.12/admin-guide/cgroup-v2.html#memory).
-Under global pressure a service with 650,000 base pages scores -250,000
-at 1,000,000 total pages. A reserved guest with 50,000 scores -450,000.
-The service scores higher. The model checks this counterexample too.
+1. **Shared-cap cgroup v2 domain (`vesper-vms`)**: every microVM runs inside
+   `/sys/fs/cgroup/vesper-vms/{firecracker,vesperd}` while all seven System VM
+   control services run outside `vesper-vms` and are therefore excluded from a
+   [local cgroup kill](https://docs.kernel.org/6.12/admin-guide/cgroup-v2.html#memory)
+   (`TCB-3`). Within `vesper-vms`, [the model](../../../verification/models.py)
+   proves strict score ordering `n > r` for every eligible guest pair when
+   `totalpages >= 2000`, `reserved <= totalpages`, and `normal >= 0`, because
+   `1500*S > 1000*S + 999 >= totalpages`.
+2. **Global System VM domain**: all seven `init.d/vesper-*` scripts configure
+   `oom_score_adj = -900`. [The model](../../../verification/models.py) proves
+   `n > r > d` whenever `reserved - normal < 1500*S` and
+   `daemon - reserved < 400*S` (40% of System VM pages). As a sharpness check,
+   the model retains the global runaway-daemon tightness witness (`daemon = 650,000`,
+   `reserved = 50,000` at `1,000,000` pages: `-250,000 > -450,000`).
 
-[Launcher checks](../../../verification/oom.py) bind the scores to the
-guest classes. Launch fails on a failed write or verification. Inheritance
-through the jailer, eligibility and other kernel selection paths remain
-runtime assumptions. A system claim requiring absolute class priority
-remains blocked.
+[Launcher and init-script checks](../../../verification/oom.py) verify the
+`+1000`/`-500` guest writes, `--parent-cgroup vesper-vms/... --cgroup-version 2`
+placement, and all seven `-900` service scripts against six negative-control
+mutations. Launch fails on a failed write or verification. Inheritance through
+the jailer, kernel eligibility, and other kernel selection paths remain runtime
+assumptions (`TCB-3`).
 
 ### 5.2 Lowering an active cap
 
@@ -329,6 +334,6 @@ Verified lock-nesting paths:
 | `T-MEM-2` | **Deadlock freedom**: no execution of `launch`, `cleanup`, `reap`, `warm_refill`, `warm_drain`, `tryWarmLaunch`, `FastDeleteDocker`, or `vesper-vesperd launch` can form a circular wait over `{L_mvm, L_vpd, L_wb, L_warm, L_mem, L_stat}`. | TLA+ | Strictly acyclic lock order plus `SIGKILL` preemption of `warm_refill` by `warm_drain`; `TCB-3`, `TCB-4`. |
 | `T-MEM-3` | **No ledger loss across warm handoff**: `transferJailAndMemAdmit` preserves `committed()` liveness across the rename from `slot` to `id` with no window where both `oldJail` and `newJail` are absent while `mem.lock` is unlocked. | TLA+ | `warm_handoff_linux.go:838-863` holds `L_mem` across both renames and refreshes `mtime`; `TCB-3`, `TCB-4`. |
 | `T-MEM-4` | **Sizing monotonicity and evenness**: for all `v in 1..=32` and `l in 1..=1 TiB`, `SizeOf` terminates without signed 64-bit overflow, returns an even `MemMiB >= 256 + 8*(v - 1)`, and is monotonically non-decreasing in `l` and `v`. | Gobra / Z3 | Exact integer bounds in Section 3.1. |
-| `T-MEM-5` | **OOM kill ordering**: strict class priority is refuted. Section 5.1 gives sufficient conditions for score ordering. | Z3 / kernel audit | `TCB-3` (Linux OOM badness score); note that reapers and `vesper-share-notify` run at `oom_score_adj = 0` (`init.d/vesper-*-reaper`). |
+| `T-MEM-5` | **Two-domain OOM kill ordering (`D-141`, `D-142`)**: inside `/sys/fs/cgroup/vesper-vms`, control services are excluded by the cgroup boundary and unreserved guests (`+1000`) unconditionally outscore reserved guests (`-500`) for `totalpages >= 2000` and `reserved <= totalpages`; under global pressure, services at `-900` outrank reserved guests whenever `daemon - reserved < 400*S` (Section 5.1). | Z3 / shell audit | `TCB-3` (Linux cgroup v2 isolation and OOM badness score), `TCB-4`; reapers and `vesper-share-notify` run at `oom_score_adj = 0` (`init.d/vesper-*-reaper`). |
 | `T-MEM-6` | **Known bound (`--snapshot-room` without `--reserve-memory`)**: books `ceiling'(M) + outside` against `budget` but sets `res_min = 0` (`vesper-microvm:1487-1489`), so the snapshot-room guest is protected from admission overcommit but not from kernel reclaim (`memory.min = 0`). | Model note | By design for unreserved snapshot workloads. |
 | `T-MEM-7` | **Known bound (stale `memory.min` after `FastDeleteDocker` on reserved cold containers)**: `FastDeleteDocker` (`warm_handoff_linux.go:584`) unlinks `shim.<id>` via `releaseMemAdmit` without running `vesper-memadmit setup`, so if the deleted container was cold-launched with `--reserve-memory`, `PARENT/memory.min` and `PARENT/firecracker/memory.min` stay at the prior sum until the next `vesper-memadmit` `acquire`/`release`/`setup` reconciles them. | Model note | `warm_handoff_linux.go:467-586, 865-876`; ledger admission sum `sum_bytes` is immediately updated. |

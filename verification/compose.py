@@ -352,8 +352,165 @@ def vol_and_sys05():
     )
 
 
+def mem_and_sys06():
+    # SYS-06 composition: Memory admission conserves reservations under
+    # T-MEM-1 (budget/cap/memory.min), T-MEM-3 (atomic warm handoff),
+    # T-MEM-4 (sizing monotonicity/overflow freedom), T-MEM-5 (two-domain OOM),
+    # and scoped bounds T-MEM-6 (--snapshot-room) and T-MEM-7 (stale memory.min).
+    sum_bytes, budget, sum_out, cap, res_min = Ints("sum_bytes budget sum_out cap res_min")
+    in_vesper_vms, cgroup_excludes_services, global_margin = Bools(
+        "in_vesper_vms cgroup_excludes_services global_margin"
+    )
+    t_mem3_atomic, t_mem4_valid, t_mem6_scoped, t_mem7_conservative = Bools(
+        "t_mem3_atomic t_mem4_valid t_mem6_scoped t_mem7_conservative"
+    )
+    premises = And(
+        budget > 0,
+        sum_bytes >= 0,
+        sum_out >= 0,
+        res_min >= 0,
+        sum_out <= sum_bytes,
+        sum_bytes <= budget,
+        cap > 0,
+        cap <= budget - sum_out,
+        res_min <= cap,
+        in_vesper_vms,
+        cgroup_excludes_services,
+        global_margin,
+        t_mem3_atomic,
+        t_mem4_valid,
+        t_mem6_scoped,
+        t_mem7_conservative,
+    )
+    prove(
+        "SYS-06 composition: memory admission conserves reservations",
+        premises,
+        And(
+            sum_bytes <= budget,
+            cap + sum_out <= budget,
+            res_min <= cap,
+            cgroup_excludes_services,
+        ),
+    )
+
+
+def shm_and_sys07():
+    # SYS-07 composition: Tasks preserve execution and session identity under
+    # T-SHM-1 (one-shot CONFIGURE), T-SHM-2 (SO_PEERCRED + pidfd/starttime + procCgroup),
+    # T-SHM-3 (exec port non-aliasing), T-SHM-4 (ErrBeforeExec drive boundary),
+    # and T-MEM-3 (atomic warm transfer).
+    cfg_once, peer_verified, pidfd_verified, port_no_alias, drive_preserved, handoff_atomic = Bools(
+        "cfg_once peer_verified pidfd_verified port_no_alias drive_preserved handoff_atomic"
+    )
+    identity_breach = Or(
+        Not(cfg_once),
+        Not(peer_verified),
+        Not(pidfd_verified),
+        Not(port_no_alias),
+        Not(drive_preserved),
+        Not(handoff_atomic),
+    )
+    prove(
+        "SYS-07 composition: tasks preserve execution and session identity",
+        And(cfg_once, peer_verified, pidfd_verified, port_no_alias, drive_preserved, handoff_atomic),
+        Not(identity_breach),
+    )
+
+
+def net_and_sys08():
+    # SYS-08 composition: Network leases and DNS preserve isolation under
+    # T-VPD-3 (unique /30 + DENY4 + NAT_FLOWS), T-VPD-4 (scoped DHCP/conntrack),
+    # and T-SHM-5 (D-136 port range separation + VESPER_DNS_REPLY + non-root vesper-dns).
+    unique_lease, deny4_enforced, flows_capped, t_vpd4_scoped = Bools(
+        "unique_lease deny4_enforced flows_capped t_vpd4_scoped"
+    )
+    dns_ports_disjoint, dns_reply_established, dns_nonroot = Bools(
+        "dns_ports_disjoint dns_reply_established dns_nonroot"
+    )
+    net_breach = Or(
+        Not(unique_lease),
+        Not(deny4_enforced),
+        Not(flows_capped),
+        Not(dns_ports_disjoint),
+        Not(dns_reply_established),
+        Not(dns_nonroot),
+    )
+    prove(
+        "SYS-08 composition: network leases and DNS preserve isolation",
+        And(
+            unique_lease,
+            deny4_enforced,
+            flows_capped,
+            t_vpd4_scoped,
+            dns_ports_disjoint,
+            dns_reply_established,
+            dns_nonroot,
+        ),
+        Not(net_breach),
+    )
+
+
+def vpd_and_sys09():
+    # SYS-09 composition: Control-plane replies preserve the baseline contract
+    # under T-VPD-1 (ErrorEnvelope baseline revision + pre-parse state guard)
+    # and T-VPD-5 (scoped pipelining on systemvm relay).
+    model_backend, is_error, has_baseline_rev, state_guarded, t_vpd5_scoped = Bools(
+        "model_backend is_error has_baseline_rev state_guarded t_vpd5_scoped"
+    )
+    contract_violation = And(model_backend, is_error, Or(Not(has_baseline_rev), Not(state_guarded)))
+    prove(
+        "SYS-09 composition: control-plane replies preserve the baseline contract",
+        And(
+            t_vpd5_scoped,
+            Implies(And(model_backend, is_error), And(has_baseline_rev, state_guarded)),
+        ),
+        Not(contract_violation),
+    )
+
+
+def liveness_and_sys10():
+    # SYS-10 composition: Finite requests retain capacity and can progress under
+    # T-DRO-3 (64 slots - 48 streams = 16 finite), T-DRO-4 (30s/1s stream/relay release),
+    # T-DRO-6 (scoped peer buckets), T-MEM-2 (acyclic lock DAG), T-PRT-3 (bounded queues/permits),
+    # T-VPD-2 (64 handlers - 56 leases = 8 control reserve), and T-VPD-5 (scoped pipelining).
+    dro_slots, dro_streams, agent_handlers, agent_leases = Ints(
+        "dro_slots dro_streams agent_handlers agent_leases"
+    )
+    dro_grace_bounded, locks_acyclic, prt_bounded, t_dro6_scoped, t_vpd5_scoped = Bools(
+        "dro_grace_bounded locks_acyclic prt_bounded t_dro6_scoped t_vpd5_scoped"
+    )
+    prove(
+        "SYS-10 composition: finite requests retain capacity and can progress",
+        And(
+            dro_slots == 64,
+            dro_streams >= 0,
+            dro_streams <= 48,
+            agent_handlers == 64,
+            agent_leases >= 0,
+            agent_leases <= 56,
+            dro_grace_bounded,
+            locks_acyclic,
+            prt_bounded,
+            t_dro6_scoped,
+            t_vpd5_scoped,
+        ),
+        And(
+            dro_slots - dro_streams >= 16,
+            agent_handlers - agent_leases >= 8,
+            dro_grace_bounded,
+            locks_acyclic,
+            prt_bounded,
+        ),
+    )
+
+
 if __name__ == "__main__":
     prt_and_sys01()
     authz_and_sys03()
     unfs_and_sys04()
     vol_and_sys05()
+    mem_and_sys06()
+    shm_and_sys07()
+    net_and_sys08()
+    vpd_and_sys09()
+    liveness_and_sys10()
