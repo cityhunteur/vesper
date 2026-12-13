@@ -51,6 +51,36 @@ DISPOSITIONS = {
         "scoped",
         "Dockerd >=1 MiB/non-JSON body omission fails closed on empty body; implicit restart policies are covered by enforcing volume disjointness at create across all stored containers.",
     ),
+    "T-UNFS-4": (
+        "docs/specs/formal/unfs-shares.md",
+        ["func AppendSeen(list *os.File, id ProtectID) error"],
+        "scoped",
+        "Excluded macOS host-replacement window (TD-074): between macOS atomic rename-over of an RO file inside an RW bind and the 1 s FileCheck + AppendSeen, the new inode is unknown to unfsd.",
+    ),
+    "T-UNFS-5": (
+        "docs/specs/formal/unfs-shares.md",
+        ["func (w *fileWatch) checkChains()"],
+        "scoped",
+        "Excluded macOS host-replacement window (TD-080): between macOS replacing or removing an anchor-chain directory and the next 1 s checkChains(), the new entry is not yet in prot_anch.",
+    ),
+    "T-UNFS-6": (
+        "docs/specs/formal/unfs-shares.md",
+        ["func (w *fileWatch) checkOne("],
+        "scoped",
+        "Excluded macOS host-replacement window (TD-081): between macOS replacing an RO directory inside an RW bind and checkChains() appending its s line, a task could write or hard-link out of the new directory.",
+    ),
+    "T-VOL-5": (
+        "docs/specs/formal/volumes.md",
+        ['if [ "$(stat -c %h "$vol")" != 2 ]; then'],
+        "scoped",
+        "Simultaneous mount contention can cause symmetric livelock (all racers observe st_nlink >= 3 and abort); single-writer safety holds unconditionally and callers retry.",
+    ),
+    "T-VOL-6": (
+        "docs/specs/formal/volumes.md",
+        ['if [ "$(stat -c %h "$vol")" != 2 ]; then'],
+        "scoped",
+        "Read-only named volume mounts claim the same st_nlink == 2 link as read-write mounts, preventing concurrent multi-reader mounts while preserving single-attachment safety.",
+    ),
 }
 
 

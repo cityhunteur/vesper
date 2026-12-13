@@ -79,6 +79,38 @@ INPUTS = {
         "shim/internal/authz/defaultruntime.go",
         "shim/internal/authz/store.go",
     ),
+    "T-UNFS-1": (
+        6,
+        "shim/internal/unfs/seccomp_linux.go",
+    ),
+    "T-UNFS-3": (
+        8,
+        "shim/internal/unfs/protect.go",
+        "shim/internal/unfs/reattach_linux.go",
+        "shim/internal/unfs/anchor_linux.go",
+    ),
+    "T-VOL-2": (
+        8,
+        "shim/internal/volumes/volumes.go",
+        "shim/internal/volumes/volumes_linux.go",
+        "shim/internal/backend/docker_linux.go",
+        "shim/internal/authz/server.go",
+    ),
+    "T-VOL-3": (
+        6,
+        "shim/cmd/vesper-console/volumes_linux.go",
+        "shim/internal/volumes/volumes.go",
+    ),
+    "T-VOL-4": (
+        6,
+        "shim/cmd/vesper-console/volumes_linux.go",
+        "shim/cmd/vesper-console/serve_linux.go",
+    ),
+    "T-SHM-4": (
+        6,
+        "shim/internal/backend/session.go",
+        "shim/internal/task/service.go",
+    ),
 }
 
 
@@ -121,6 +153,12 @@ def replay(key, output):
         "T-PRT-3": ["TCB-1", "TCB-3", "TCB-4"],
         "T-AZ-2": ["TCB-3", "TCB-4", "TCB-6"],
         "T-AZ-3": ["TCB-3", "TCB-4", "TCB-6"],
+        "T-UNFS-1": ["TCB-1", "TCB-3", "TCB-4", "TCB-5", "TCB-6"],
+        "T-UNFS-3": ["TCB-3", "TCB-4"],
+        "T-VOL-2": ["TCB-3", "TCB-4"],
+        "T-VOL-3": ["TCB-5", "TCB-7"],
+        "T-VOL-4": ["TCB-7"],
+        "T-SHM-4": ["TCB-4", "TCB-7"],
     }[key]
     return {"inputs_sha256": line.split()[-1], "assumptions": assumptions}
 

@@ -12,7 +12,9 @@ import tomllib
 from bounds import check_all as check_bounds
 from callers import replay
 from rust_checks import replay as replay_rust
+from shell_checks import replay as replay_shell
 from standby import check_dispatch
+from unfs import replay_c as replay_unfs_c
 
 OUT = Path("target/verification")
 CHECKS = (
@@ -121,6 +123,13 @@ def validate_log(check, output):
             "proved (model) T-AZ-3 start vesper preserves disjointness",
             "proved (model) T-AZ-3 start other preserves disjointness",
             "proved (model) SYS-03 composition: Docker policy preserves runtime isolation",
+            "proved (model) T-UNFS-2 broken list refuses every mutating RPC",
+            "proved (model) T-UNFS-1 conditional read-only non-mutation",
+            "proved (model) SYS-04 composition: shared files respect read-only policy",
+            "proved (model) T-VOL-3 guest rejects bad magic, wrong label, or dirty read-only volume",
+            "proved (model) T-VOL-2 generation mismatch preserves image and blocks silent reseed",
+            "proved (model) T-VOL-4 clean EXIT implies all flushes succeeded",
+            "proved (model) SYS-05 composition: volume ownership and data survive task transitions",
         ),
         "standby": (
             "proved (model) T-SHM-1 arm before listen",
@@ -269,6 +278,16 @@ def log_record(check, log, registry):
     if check == "wire":
         record["prt2_go"] = replay("T-PRT-2", output)
         record["prt2_rust"] = replay_rust("T-PRT-2", output)
+    if check == "contracts":
+        record["unfs1_c"] = replay_unfs_c("T-UNFS-1", output)
+        record["unfs1_go"] = replay("T-UNFS-1", output)
+        record["unfs2_c"] = replay_unfs_c("T-UNFS-2", output)
+        record["unfs3"] = replay("T-UNFS-3", output)
+        record["vol1"] = replay_shell("T-VOL-1", output)
+        record["vol2"] = replay("T-VOL-2", output)
+        record["vol3"] = replay("T-VOL-3", output)
+        record["vol4"] = replay("T-VOL-4", output)
+        record["shm4"] = replay("T-SHM-4", output)
     if check == "sizing":
         record["caller"] = replay("T-MEM-4", output)
     if check == "standby":
@@ -347,6 +366,21 @@ def build_report(mode, registry, entries, results):
             "rust": results["models"]["prt3_rust"],
             "assumptions": ["TCB-1", "TCB-3", "TCB-4"],
         }
+    if "contracts" in results and "models" in results:
+        targets["T-UNFS-1"] = {
+            "c": results["contracts"]["unfs1_c"],
+            "go": results["contracts"]["unfs1_go"],
+            "assumptions": ["TCB-1", "TCB-3", "TCB-4", "TCB-5", "TCB-6"],
+        }
+        targets["T-UNFS-2"] = results["contracts"]["unfs2_c"]
+        if "tla" in results:
+            targets["T-UNFS-3"] = results["contracts"]["unfs3"]
+            targets["T-VOL-1"] = results["contracts"]["vol1"]
+            targets["T-VOL-4"] = results["contracts"]["vol4"]
+            targets["T-SHM-4"] = results["contracts"]["shm4"]
+        if "linux" in results:
+            targets["T-VOL-2"] = results["contracts"]["vol2"]
+            targets["T-VOL-3"] = results["contracts"]["vol3"]
     bound_dispositions = results["models"]["bounds"] if "models" in results else {}
     certified_all = certified | targets.keys() | bound_dispositions.keys()
     system_proofs = {}
@@ -373,6 +407,27 @@ def build_report(mode, registry, entries, results):
         system_proofs["SYS-03"] = {
             "compose": "verification/compose.py",
             "assumptions": ["TCB-3", "TCB-4", "TCB-6"],
+        }
+    if (
+        set(registry["system"]["SYS-04"]["needs"]) <= certified_all
+        and "contracts" in results
+        and "models" in results
+        and "tla" in results
+    ):
+        system_proofs["SYS-04"] = {
+            "compose": "verification/compose.py",
+            "assumptions": ["TCB-1", "TCB-3", "TCB-4", "TCB-5", "TCB-6"],
+        }
+    if (
+        set(registry["system"]["SYS-05"]["needs"]) <= certified_all
+        and "contracts" in results
+        and "models" in results
+        and "tla" in results
+        and "linux" in results
+    ):
+        system_proofs["SYS-05"] = {
+            "compose": "verification/compose.py",
+            "assumptions": ["TCB-3", "TCB-4", "TCB-5", "TCB-7"],
         }
     gaps = proof_gaps(registry, certified_all | system_proofs.keys())
     return dict(

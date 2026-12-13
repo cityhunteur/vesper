@@ -181,6 +181,19 @@ proved (model) T-MEM-5 former guest reversal corrected
             with self.subTest(go=key), self.assertRaisesRegex(ValueError, key):
                 replay(key, "stale output")
 
+    def test_unfs_and_vol_receipts_fail_closed(self):
+        from shell_checks import replay as replay_shell
+        from unfs import replay_c as replay_unfs_c
+
+        for key in ("T-UNFS-1", "T-UNFS-2"):
+            with self.subTest(c=key), self.assertRaisesRegex(ValueError, key):
+                replay_unfs_c(key, "stale output")
+        with self.assertRaisesRegex(ValueError, "T-VOL-1"):
+            replay_shell("T-VOL-1", "stale output")
+        for key in ("T-UNFS-1", "T-UNFS-3", "T-VOL-2", "T-VOL-3", "T-VOL-4", "T-SHM-4"):
+            with self.subTest(go=key), self.assertRaisesRegex(ValueError, key):
+                replay(key, "stale output")
+
     def test_standby_needs_source_bindings(self):
         with self.assertRaisesRegex(ValueError, "stale"):
             check_dispatch("T-SHM-1 dispatch checked, four mutations rejected")

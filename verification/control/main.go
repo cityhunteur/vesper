@@ -140,6 +140,18 @@ func main() {
 		az2()
 	case "T-AZ-3":
 		az3()
+	case "T-UNFS-1":
+		unfs1()
+	case "T-UNFS-3":
+		unfs3()
+	case "T-VOL-2":
+		vol2()
+	case "T-VOL-3":
+		vol3()
+	case "T-VOL-4":
+		vol4()
+	case "T-SHM-4":
+		shm4()
 	default:
 		panic("unknown proof")
 	}
