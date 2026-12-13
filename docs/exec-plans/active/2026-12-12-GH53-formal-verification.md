@@ -28,6 +28,9 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 17:35Z) Verify T-DRO-1 from the read-only matcher through fresh request construction and redirect refusal. Check all dynamic segment positions and reject eight handler mutations.
 - [x] (2026-12-12 17:41Z) Connect T-AZ-1 to AuthZReq, including the 4 MiB boundary, first-match callback and default denial. Replay twelve mutations and run the envelope tests on arm64 Linux. SYS-02 still needs a composition theorem across socket routing, the handler and dockerd effects.
 - [x] (2026-12-12 17:45Z) Check listener permit conservation for T-DRO-3. Model pending accepts and in-progress releases, test concurrent repeated closes on all 64 slots, and reject eleven source mutations.
+- [x] (2026-12-12 17:51Z) Exercise both Docker socket binds in remapped containers, reproduce the global OOM score reversal and audit the native evidence for `77d3804`.
+- [ ] Prove SYS-02 across socket routing, forwarding, authorization and Docker effects. All four prerequisite targets have evidence.
+- [ ] Resolve the T-MEM-5 counterexample before relying on global victim priority in SYS-06.
 - [ ] Close remaining implementation gaps and compose system-level theorems.
 
 ## Surprises & Discoveries
@@ -78,6 +81,49 @@ Require an independent implementation check before crediting a model as code.
 
 ## Outcomes & Retrospective
 
+### Verification checkpoint for 2026-12-13
+
+[PR #344](https://github.com/cityhunteur/vesper/pull/344) remains open.
+At `77d3804e38eda2cf73eae15146906f0a1ebfe72f`, all nine local groups,
+ten PR checks and eleven [native verification groups](https://github.com/cityhunteur/vesper/actions/runs/49005695572)
+passed. The evidence audit passed again on December 13. The strict gate
+exited with code 1. **24 of 31 implementation targets, 16 bounds and all
+ten system proofs remain open.** The [issue record](https://github.com/cityhunteur/vesper/issues/53#issuecomment-7656855901)
+links the changes to their checks.
+
+The native report accepts seven targets under the [documented assumptions](../../contribute/formal-verification.md#reading-the-evidence).
+These include the translation of restricted Go control flow into proof models.
+
+| Targets | Checked property |
+|---|---|
+| T-AZ-1 | Default denial from the 4 MiB envelope limit through ordered route dispatch and reply |
+| T-DRO-1, T-DRO-2 | Read-only request construction and refusal of protocol switches |
+| T-DRO-3, T-DRO-5 | Connection and stream limits, and worker identity before serving |
+| T-MEM-4 | OCI sizing through CPU parsing and memory arithmetic |
+| T-SHM-1 | One-shot warm configuration and publication of readiness |
+
+Anneal verified the Rust UDP header admission predicate and rejected a
+deliberately weakened variant. T-PRT-2 still needs the asynchronous I/O
+and cross-language correspondence proof.
+
+**Resume with SYS-02.** The report lists only the composition proof itself
+as missing for this goal. Trace both container socket rewrites and the
+microVM relay to the checked handler, then show that forwarded requests
+preserve Docker state across retries and failures. Two remapped
+`vesper-runc` containers on Docker 28.3.3 exercised both bind paths.
+All 48 reads across 11 routes succeeded. Both volume deletes returned 403
+and subsequent reads found the volume intact. The microVM relay, full
+Docker and Compose matrix and council review remain open.
+
+**Keep SYS-06 open.** On Linux 6.12.115-0-virt a large synthetic service
+at adjustment −900 scored 438, above a smaller reserved process at −500
+scoring 371. The probe read `/proc` scores without forcing an OOM kill.
+The [conditional score proof](../../specs/formal/memadmit.md#51-counterexample-to-strict-class-ordering)
+cannot establish unconditional victim priority. That requires a different
+enforcement mechanism or an explicit change to the requirement.
+
+### Earlier results
+
 The gate maps all 47 catalogue entries. TLC reached 496 lifecycle, seven
 ownership and 45 session states. Each of four guard changes caused its
 expected invariant violation. The Rust and Go codec tests cover all legal
@@ -107,14 +153,15 @@ Connect each result to its source and run checks in CI. For each remaining
 obligation, prove the implementation refines its model or document the gap.
 Review the known bounds before composing isolation, availability and API claims.
 
-The ten system goals and dependencies are in verification/obligations.toml.
-Close the proof gaps in the following order.
+The ten system goals and dependencies are in [the registry](../../../verification/obligations.toml).
+Start with SYS-02 as described in the checkpoint. The remaining work spans
+five areas.
 
 1. Complete codec copying and async error handling, loopback planning and
    bounded relay queues. Check adapter calls against their contracts.
 2. Connect the arithmetic and policy models to Go, shell and syscall traces.
-   Cover URI parsing, body predicates, upgrade handling, worker identity,
-   client disconnects, cgroup failure paths, OOM ordering and lock coverage.
+   Cover route-specific body predicates, client disconnects, cgroup failure
+   paths, OOM ordering and lock coverage.
 3. Check the volume parser, cross-recreation identity, UNFS stores and
    mutating RPCs. Model the excluded macOS rename windows separately.
 4. Verify model error precedence, lease allocation, process identity,
@@ -144,7 +191,23 @@ Preserve previous receipts in the issue bundle before rerunning.
 
 ## Artifacts and Notes
 
-Keep the CI report and proof receipts with the commit that generated them.
+The December 12 bundle is local to `.symphony/runs/GH-53-callers/current/`.
+Use `77d3804/native/report.json`, `77d3804/audit.log` and `77d3804/strict.log`
+for the proof inventory and gate results. The console logs in
+`guest.vzl32K`, `engine.hyylE6` and `guest.pJ3vbd` cover worker restart,
+container socket routing and global scores respectively. Exclude the
+automatically collected logs from unrelated VM and proxy runs.
+
+Replay the downloaded `formal-verification` artifact in a clean checkout
+of the exact revision that produced it. Use the [verification guide](../../contribute/formal-verification.md)
+for prerequisites. A new revision requires fresh evidence.
+
+```sh
+evidence=$(mktemp -d)
+gh run download 49005695572 -n formal-verification -D "$evidence"
+python3 -B verification/complete.py --audit-only "$evidence"
+python3 -B verification/complete.py "$evidence"
+```
 
 ## Interfaces and Dependencies
 
