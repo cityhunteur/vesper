@@ -130,6 +130,16 @@ func main() {
 		worker()
 	case "T-MEM-4":
 		sizing()
+	case "SYS-02":
+		sys02()
+	case "T-PRT-2":
+		prt2()
+	case "T-PRT-3":
+		prt3()
+	case "T-AZ-2":
+		az2()
+	case "T-AZ-3":
+		az3()
 	default:
 		panic("unknown proof")
 	}

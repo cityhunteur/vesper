@@ -9,7 +9,9 @@ import subprocess
 import sys
 import tomllib
 
+from bounds import check_all as check_bounds
 from callers import replay
+from rust_checks import replay as replay_rust
 from standby import check_dispatch
 
 OUT = Path("target/verification")
@@ -110,6 +112,15 @@ def validate_log(check, output):
                     "finite reserve",
                 )
             ),
+            "proved (model) T-PRT-2 cross-language header and validity agreement",
+            "proved (model) T-PRT-2 async error terminates without desynchronisation",
+            "proved (model) SYS-01 composition: only loopback clients reach published services",
+            "proved (model) T-AZ-2 vesper create rejects every prohibited host escape",
+            "proved (model) T-AZ-3 create vesper preserves disjointness",
+            "proved (model) T-AZ-3 create other preserves disjointness",
+            "proved (model) T-AZ-3 start vesper preserves disjointness",
+            "proved (model) T-AZ-3 start other preserves disjointness",
+            "proved (model) SYS-03 composition: Docker policy preserves runtime isolation",
         ),
         "standby": (
             "proved (model) T-SHM-1 arm before listen",
@@ -150,6 +161,7 @@ def validate_log(check, output):
             "--- PASS: TestAStreamEndsWhenItsClientIsGone",
             "--- PASS: TestOwnedFollowsTheGeneration",
             "--- PASS: TestPreservedForAndSweepRemoved",
+            "--- PASS: TestRelayToDockerROPreservesState",
         ),
         "linux": (
             "ledger cap guard exercised without root",
@@ -179,6 +191,7 @@ def validate_log(check, output):
             "proved (model) T-AZ-1 first matching check cannot be bypassed",
             "proved (model) T-DRO-1 allowed methods",
             "proved (model) T-DRO-1 route segments preserve URL boundaries",
+            "proved (model) SYS-02 composition: read-only Docker clients cannot mutate state",
         ),
         "sizing": (
             "Go sizing verified",
@@ -241,11 +254,21 @@ def log_record(check, log, registry):
     record = dict(log=log.name, sha256=hashlib.sha256(log.read_bytes()).hexdigest())
     if check == "policy":
         record["authorization"] = replay("T-AZ-1", output)
+        record["az2"] = replay("T-AZ-2", output)
+        record["az3"] = replay("T-AZ-3", output)
         record["forwarding"] = replay("T-DRO-1", output)
         record["protocol"] = check_protocol(output)
         record["worker"] = replay("T-DRO-5", output)
+        record["sys02"] = replay("SYS-02", output)
     if check == "models":
         record["capacity"] = replay("T-DRO-3", output)
+        record["prt1_rust"] = replay_rust("T-PRT-1", output)
+        record["prt3_go"] = replay("T-PRT-3", output)
+        record["prt3_rust"] = replay_rust("T-PRT-3", output)
+        record["bounds"] = check_bounds()
+    if check == "wire":
+        record["prt2_go"] = replay("T-PRT-2", output)
+        record["prt2_rust"] = replay_rust("T-PRT-2", output)
     if check == "sizing":
         record["caller"] = replay("T-MEM-4", output)
     if check == "standby":
@@ -294,16 +317,69 @@ def build_report(mode, registry, entries, results):
         targets["T-AZ-1"] = results["policy"]["authorization"]
         targets["T-DRO-1"] = results["policy"]["forwarding"]
         targets["T-DRO-2"] = results["policy"]["protocol"]
+        if "models" in results:
+            targets["T-AZ-2"] = results["policy"]["az2"]
+        if "models" in results and "tla" in results:
+            targets["T-AZ-3"] = results["policy"]["az3"]
     if "T-DRO-1" in targets and "models" in results:
         targets["T-DRO-3"] = results["models"]["capacity"]
     if "policy" in results and "linux" in results:
         targets["T-DRO-5"] = results["policy"]["worker"]
     if "standby" in results and "linux" in results:
         targets["T-SHM-1"] = results["standby"]["dispatch"]
-    gaps = proof_gaps(registry, certified | targets.keys())
+    if "kani" in results and "models" in results and "wire" in results:
+        targets["T-PRT-1"] = results["models"]["prt1_rust"]
+    if (
+        "anneal" in results
+        and "codec" in results
+        and "kani" in results
+        and "wire" in results
+        and "models" in results
+    ):
+        targets["T-PRT-2"] = {
+            "go": results["wire"]["prt2_go"],
+            "rust": results["wire"]["prt2_rust"],
+            "assumptions": ["TCB-1", "TCB-3", "TCB-4"],
+        }
+    if "models" in results and "wire" in results:
+        targets["T-PRT-3"] = {
+            "go": results["models"]["prt3_go"],
+            "rust": results["models"]["prt3_rust"],
+            "assumptions": ["TCB-1", "TCB-3", "TCB-4"],
+        }
+    bound_dispositions = results["models"]["bounds"] if "models" in results else {}
+    certified_all = certified | targets.keys() | bound_dispositions.keys()
+    system_proofs = {}
+    if (
+        set(registry["system"]["SYS-01"]["needs"]) <= certified_all
+        and "models" in results
+    ):
+        system_proofs["SYS-01"] = {
+            "compose": "verification/compose.py",
+            "assumptions": ["TCB-1", "TCB-2", "TCB-3", "TCB-4"],
+        }
+    if (
+        set(registry["system"]["SYS-02"]["needs"]) <= certified_all
+        and "policy" in results
+        and "contracts" in results
+    ):
+        system_proofs["SYS-02"] = results["policy"]["sys02"]
+    if (
+        set(registry["system"]["SYS-03"]["needs"]) <= certified_all
+        and "policy" in results
+        and "models" in results
+        and "tla" in results
+    ):
+        system_proofs["SYS-03"] = {
+            "compose": "verification/compose.py",
+            "assumptions": ["TCB-3", "TCB-4", "TCB-6"],
+        }
+    gaps = proof_gaps(registry, certified_all | system_proofs.keys())
     return dict(
         checked_components=sorted(certified),
         checked_targets=targets,
+        bound_dispositions=bound_dispositions,
+        checked_system=system_proofs,
         outstanding=gaps,
         mode=mode,
         revision=subprocess.check_output(

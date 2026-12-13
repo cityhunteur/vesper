@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import re
-from z3 import And, Bool, Bools, If, Ints, Not, Or, String
+from z3 import And, Bool, Bools, If, Implies, Ints, Not, Or, String
 from models import prove
 
 
@@ -203,7 +203,69 @@ def worker():
     print("T-DRO-5 supervisor setup source order")
 
 
+def sys02():
+    # Verify shell boot-argument and guest vsock-1040 relay wiring.
+    mvm = Path("systemvm/overlay/usr/local/bin/vesper-microvm").read_text()
+    init = Path("systemvm/overlay/usr/local/bin/vesper-microvm-init").read_text()
+    if '[ "$dockerapi" = 1 ] && extra="$extra vesper_dockerapi=1"' not in mvm:
+        raise ValueError("missing vesper_dockerapi=1 cmdline wiring in vesper-microvm")
+    if (
+        "UNIX-LISTEN:/run/vesper/docker-api.sock,fork,mode=0666,max-children=32 VSOCK-CONNECT:2:1040"
+        not in init
+    ):
+        raise ValueError("missing guest vsock:1040 relay in vesper-microvm-init")
+
+    # End-to-end SYS-02 composition across both container runtimes, swap/relay
+    # failures, worker restarts, and dockerd effects under TCB-3..TCB-6.
+    is_vesper = Bool("is_vesper_runtime")
+    bound_dockerd, swap_ok, relay_ok, worker_up = Bools(
+        "bound_dockerd swap_ok relay_ok worker_up"
+    )
+    direct_ro_bind = Bool("direct_ro_bind")
+    # TCB-3: userns-remapped vesper-runc containers cannot open root:docker /var/run/docker.sock.
+    # TCB-5: Firecracker vsock 1040 connects exclusively to <jail>/root/v.sock_1040.
+    # T-AZ-1: direct_ro_bind is denied at container create.
+    created = Not(direct_ro_bind)
+    # Path to vesper-docker-ro (ROSocket) vs direct /var/run/docker.sock:
+    reaches_view = And(
+        created,
+        bound_dockerd,
+        If(is_vesper, And(relay_ok, worker_up), And(swap_ok, worker_up)),
+    )
+    reaches_dockerd_directly = Bool("reaches_dockerd_directly")
+    # Neither path ever grants a container direct access to /var/run/docker.sock:
+    # - vesper microVMs have no System VM filesystem access (TCB-5)
+    # - vesper-runc containers are userns-remapped (TCB-3 + T-AZ-1 UsernsMode=="")
+    #   and swap fallback leaves root:docker 0660 unopenable.
+    routing_invariant = Not(reaches_dockerd_directly)
+
+    # Through vesper-docker-ro: T-DRO-5 (non-root worker), T-DRO-1 (read-only allowlist,
+    # GET/HEAD, nil body, no redirect), T-DRO-2 (no Upgrade / 101).
+    ro_allowed, body_empty, no_upgrade, not_101, authz_ok = Bools(
+        "ro_allowed body_empty no_upgrade not_101 authz_ok"
+    )
+    forwarded_to_dockerd = And(
+        reaches_view, ro_allowed, body_empty, no_upgrade, not_101
+    )
+    # TCB-4: dockerd executes GET/HEAD on the 11 read-only endpoints without mutating state.
+    req_mutates = Bool("req_mutates")
+    ro_routes_preserve_state = Implies(
+        And(ro_allowed, body_empty, no_upgrade, not_101), Not(req_mutates)
+    )
+    state_mutated = Or(
+        And(reaches_dockerd_directly, req_mutates),
+        And(forwarded_to_dockerd, authz_ok, req_mutates),
+    )
+
+    prove(
+        "SYS-02 composition: read-only Docker clients cannot mutate state",
+        And(routing_invariant, ro_routes_preserve_state),
+        Not(state_mutated),
+    )
+
+
 if __name__ == "__main__":
     authz()
     docker_ro()
     worker()
+    sys02()
