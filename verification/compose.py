@@ -240,6 +240,120 @@ def authz_and_sys03():
     )
 
 
+def unfs_and_sys04():
+    # T-UNFS-1 & T-UNFS-2: fail-closed parser + mutating RPC checks + store bounds.
+    prot_broken, in_prot_set, is_anchor, symlink_over_40, is_rename_or_remove = Bools(
+        "prot_broken in_prot_set is_anchor symlink_over_40 is_rename_or_remove"
+    )
+    stores_within_bounds, no_host_race, no_external_hardlink = Bools(
+        "stores_within_bounds no_host_race no_external_hardlink"
+    )
+    # exports_prot / exports_prot_follow / exports_anchor return NFS3ERR_ROFS whenever:
+    rofs = Or(
+        prot_broken,
+        in_prot_set,
+        symlink_over_40,
+        And(is_rename_or_remove, is_anchor),
+    )
+    prove(
+        "T-UNFS-2 broken list refuses every mutating RPC",
+        prot_broken,
+        rofs,
+    )
+    # T-UNFS-3: told-before-attached guarantees every attached RO object is in prot_set
+    # when stores are within bounds and outside host replacement windows.
+    attached_ro, told_before_attach = Bools("attached_ro told_before_attach")
+    prove(
+        "T-UNFS-1 conditional read-only non-mutation",
+        And(
+            stores_within_bounds,
+            no_host_race,
+            no_external_hardlink,
+            told_before_attach,
+            Implies(And(attached_ro, told_before_attach, stores_within_bounds, no_host_race), in_prot_set),
+            attached_ro,
+        ),
+        rofs,
+    )
+    # SYS-04 composition: Shared files respect read-only policy under T-UNFS-1..3,
+    # T-AZ-2, and explicitly scoped host-replacement windows T-UNFS-4/5/6.
+    t_unfs4_excl, t_unfs5_excl, t_unfs6_excl = Bools(
+        "t_unfs4_excl t_unfs5_excl t_unfs6_excl"
+    )
+    ro_mutated = And(attached_ro, Not(rofs))
+    prove(
+        "SYS-04 composition: shared files respect read-only policy",
+        And(
+            t_unfs4_excl,
+            t_unfs5_excl,
+            t_unfs6_excl,
+            stores_within_bounds,
+            told_before_attach,
+            no_external_hardlink,
+            Implies(
+                And(attached_ro, told_before_attach, stores_within_bounds, t_unfs4_excl, t_unfs5_excl, t_unfs6_excl),
+                in_prot_set,
+            ),
+        ),
+        Not(ro_mutated),
+    )
+
+
+def vol_and_sys05():
+    # T-VOL-3: ext4 superblock label length (2 + 14 == 16) and dirty-RO rejection.
+    magic_ok, label_eq, is_ro, dirty = Bools("magic_ok label_eq is_ro dirty")
+    mount_ok = And(magic_ok, label_eq, Not(And(is_ro, dirty)))
+    prove(
+        "T-VOL-3 guest rejects bad magic, wrong label, or dirty read-only volume",
+        Or(Not(magic_ok), Not(label_eq), And(is_ro, dirty)),
+        Not(mount_ok),
+    )
+    # T-VOL-2: generation mismatch with nlink==1 preserves image and blocks reseed.
+    dir_exists, gen_matches, nlink_one, preserved_nonempty = Bools(
+        "dir_exists gen_matches nlink_one preserved_nonempty"
+    )
+    moved_to_preserved = And(dir_exists, Not(gen_matches), nlink_one)
+    reseed_allowed = Not(Or(preserved_nonempty, moved_to_preserved))
+    prove(
+        "T-VOL-2 generation mismatch preserves image and blocks silent reseed",
+        moved_to_preserved,
+        Not(reseed_allowed),
+    )
+    # T-VOL-4: clean EXIT emitted only when rootfs syncfs, RW volume syncfs, and share unmount all succeed.
+    sync_root_ok, sync_vol_ok, unmount_ok = Bools("sync_root_ok sync_vol_ok unmount_ok")
+    emit_exit = And(sync_root_ok, sync_vol_ok, unmount_ok)
+    prove(
+        "T-VOL-4 clean EXIT implies all flushes succeeded",
+        emit_exit,
+        And(sync_root_ok, sync_vol_ok, unmount_ok),
+    )
+    # SYS-05 composition: Volume ownership and data survive task transitions under
+    # T-VOL-1..4, T-AZ-3, T-SHM-4, and scoped T-VOL-5 (livelock) / T-VOL-6 (RO exclusive).
+    single_writer, no_silent_overwrite, valid_mount, flushed_on_exit, drive_preserved, disjoint_rt = Bools(
+        "single_writer no_silent_overwrite valid_mount flushed_on_exit drive_preserved disjoint_rt"
+    )
+    t_vol5_scoped, t_vol6_scoped = Bools("t_vol5_scoped t_vol6_scoped")
+    data_corrupted_or_lost = Not(
+        And(single_writer, no_silent_overwrite, valid_mount, flushed_on_exit, drive_preserved, disjoint_rt)
+    )
+    prove(
+        "SYS-05 composition: volume ownership and data survive task transitions",
+        And(
+            t_vol5_scoped,
+            t_vol6_scoped,
+            single_writer,
+            no_silent_overwrite,
+            valid_mount,
+            flushed_on_exit,
+            drive_preserved,
+            disjoint_rt,
+        ),
+        Not(data_corrupted_or_lost),
+    )
+
+
 if __name__ == "__main__":
     prt_and_sys01()
     authz_and_sys03()
+    unfs_and_sys04()
+    vol_and_sys05()

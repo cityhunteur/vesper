@@ -44,6 +44,13 @@ verify-models:
 
 verify-contracts:
 	python3 -B verification/unfs.py
+	python3 -B verification/callers.py T-UNFS-1
+	python3 -B verification/callers.py T-UNFS-3
+	python3 -B verification/callers.py T-VOL-2
+	python3 -B verification/callers.py T-VOL-3
+	python3 -B verification/callers.py T-VOL-4
+	python3 -B verification/callers.py T-SHM-4
+	python3 -B verification/shell_checks.py T-VOL-1
 	$(CARGO) test --test api_contract
 	cd shim && go test -count=1 -v ./internal/volumes ./internal/authz ./internal/dockerro ./internal/dockersock/relay ./internal/runcwrap
 
