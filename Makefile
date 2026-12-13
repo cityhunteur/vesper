@@ -34,13 +34,18 @@ verification-report:
 
 verify-models:
 	python3 -B verification/callers.py T-DRO-3
+	python3 -B verification/callers.py T-PRT-3
+	python3 -B verification/rust_checks.py T-PRT-1
+	python3 -B verification/rust_checks.py T-PRT-3
+	python3 -B verification/bounds.py
 	python3 -B -m unittest discover -s verification
 	python3 -B verification/models.py
+	python3 -B verification/compose.py
 
 verify-contracts:
 	python3 -B verification/unfs.py
 	$(CARGO) test --test api_contract
-	cd shim && go test -count=1 -v ./internal/volumes ./internal/authz ./internal/dockerro
+	cd shim && go test -count=1 -v ./internal/volumes ./internal/authz ./internal/dockerro ./internal/dockersock/relay ./internal/runcwrap
 
 verify-linux:
 	$(CARGO) test --test bounds_helpers the_ledger_refuses_to_shrink_below_current_usage -- --exact --show-output
@@ -60,8 +65,11 @@ verify-standby:
 
 verify-policy:
 	python3 -B verification/callers.py T-AZ-1
+	python3 -B verification/callers.py T-AZ-2
+	python3 -B verification/callers.py T-AZ-3
 	python3 -B verification/callers.py T-DRO-1
 	python3 -B verification/callers.py T-DRO-5
+	python3 -B verification/callers.py SYS-02
 	python3 -B verification/gobra.py worker
 	cd shim && go run ../verification/upgrade.go
 	python3 -B verification/gobra.py policy
@@ -91,6 +99,8 @@ verify-kani:
 
 verify-wire:
 	mkdir -p target/verification
+	python3 -B verification/callers.py T-PRT-2
+	python3 -B verification/rust_checks.py T-PRT-2
 	rustc --edition 2024 -O verification/udp/wire.rs -o target/verification/wire
 	cd shim && VESPER_WIRE_DRIVER="$(CURDIR)/target/verification/wire" go test -v -count=1 -tags formal ./internal/udpframe
 	cd shim && go test -count=1 ./cmd/vesper-udp-relay

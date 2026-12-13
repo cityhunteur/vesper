@@ -161,6 +161,26 @@ proved (model) T-MEM-5 former guest reversal corrected
         self.assertIn("T-DRO-1", gaps["system"]["SYS-02"])
         self.assertIn("SYS-02", gaps["system"]["SYS-02"])
 
+    def test_sys02_requires_composition_receipt(self):
+        with self.assertRaisesRegex(ValueError, "SYS-02"):
+            replay("SYS-02", "proved (model) T-DRO-1 allowed methods")
+        gaps = proof_gaps(self.registry, {"T-DRO-1", "T-DRO-2", "T-DRO-5", "T-AZ-1"})
+        self.assertEqual(gaps["system"]["SYS-02"], ["SYS-02"])
+        gaps_done = proof_gaps(
+            self.registry, {"T-DRO-1", "T-DRO-2", "T-DRO-5", "T-AZ-1", "SYS-02"}
+        )
+        self.assertNotIn("SYS-02", gaps_done["system"])
+
+    def test_prt_and_authz_receipts_fail_closed(self):
+        from rust_checks import replay as replay_rust
+
+        for key in ("T-PRT-1", "T-PRT-2", "T-PRT-3"):
+            with self.subTest(rust=key), self.assertRaisesRegex(ValueError, key):
+                replay_rust(key, "stale output")
+        for key in ("T-PRT-2", "T-PRT-3", "T-AZ-2", "T-AZ-3"):
+            with self.subTest(go=key), self.assertRaisesRegex(ValueError, key):
+                replay(key, "stale output")
+
     def test_standby_needs_source_bindings(self):
         with self.assertRaisesRegex(ValueError, "stale"):
             check_dispatch("T-SHM-1 dispatch checked, four mutations rejected")

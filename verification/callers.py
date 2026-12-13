@@ -44,6 +44,41 @@ INPUTS = {
         "shim/internal/bundle/memory.go",
         "verification/memory.gobra",
     ),
+    "SYS-02": (
+        10,
+        "shim/internal/dockersock/dockersock.go",
+        "shim/internal/runcwrap/dockersock.go",
+        "shim/cmd/vesper-runc/main.go",
+        "shim/internal/bundle/docker.go",
+        "shim/internal/backend/docker_linux.go",
+        "shim/internal/dockersock/relay/relay.go",
+        "shim/internal/dockersock/relay/give_linux.go",
+        "shim/internal/task/service.go",
+        "shim/internal/authz/policy.go",
+        "systemvm/overlay/usr/local/bin/vesper-microvm",
+        "systemvm/overlay/usr/local/bin/vesper-microvm-init",
+        "verification/policy.py",
+    ),
+    "T-PRT-2": (
+        6,
+        "shim/internal/udpframe/udpframe.go",
+        "shim/cmd/vesper-udp-relay/main.go",
+    ),
+    "T-PRT-3": (
+        4,
+        "shim/cmd/vesper-udp-relay/main.go",
+    ),
+    "T-AZ-2": (
+        12,
+        "shim/internal/authz/policy.go",
+        "shim/cmd/vesper-authz/source_linux.go",
+    ),
+    "T-AZ-3": (
+        10,
+        "shim/internal/authz/policy.go",
+        "shim/internal/authz/defaultruntime.go",
+        "shim/internal/authz/store.go",
+    ),
 }
 
 
@@ -81,6 +116,11 @@ def replay(key, output):
         "T-DRO-3": ["TCB-4", "TCB-6"],
         "T-DRO-5": ["TCB-3", "TCB-4", "TCB-6"],
         "T-MEM-4": ["TCB-4"],
+        "SYS-02": ["TCB-3", "TCB-4", "TCB-5", "TCB-6"],
+        "T-PRT-2": ["TCB-1", "TCB-3", "TCB-4"],
+        "T-PRT-3": ["TCB-1", "TCB-3", "TCB-4"],
+        "T-AZ-2": ["TCB-3", "TCB-4", "TCB-6"],
+        "T-AZ-3": ["TCB-3", "TCB-4", "TCB-6"],
     }[key]
     return {"inputs_sha256": line.split()[-1], "assumptions": assumptions}
 
