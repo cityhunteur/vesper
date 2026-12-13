@@ -47,3 +47,19 @@ func TestBadFramesAreErrors(t *testing.T) {
 		}
 	}
 }
+
+type shortWriter struct{}
+
+func (shortWriter) Write(b []byte) (int, error) { return len(b) - 1, nil }
+
+func TestShortWriteAndTruncation(t *testing.T) {
+	if err := Write(shortWriter{}, Data, 7, []byte("abc")); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("short frame write: %v", err)
+	}
+	raw := []byte{0, 1, 2, 3, 4, 0, 3, 'a', 'b', 'c'}
+	for i := range raw {
+		if _, _, _, err := Read(bytes.NewReader(raw[:i])); err == nil {
+			t.Fatalf("accepted %d of %d bytes", i, len(raw))
+		}
+	}
+}

@@ -28,6 +28,19 @@ Relied-on axioms: `TCB-3` (System VM Linux kernel), `TCB-4` (`dockerd` invokes `
 
 Envelope guard (`server.go:16, 44-56`): reads at most `maxMessage + 1` bytes to detect overflow. Any plugin envelope exceeding `maxMessage = 4194304` bytes or failing JSON decode returns `{"Allow": false}` (fail closed).
 
+The [T-AZ-1 checker](../../../verification/control/authz.go) matches the Go
+syntax trees for the bounded read, decode, decision and reply against two
+reviewable rules. It checks all Linux package files for other uses of the
+route table. [The policy model](../../../verification/policy.py) compares
+the ordered entries with this specification. Z3 checks the read and error
+branches for every nonnegative input length, and dispatch for arbitrary
+matcher and callback results, including overlapping matches. The translation
+from each restricted Go rule to the model is trusted. The theorem assumes
+Go's standard library semantics for HTTP, JSON, paths, regexps and encoding,
+a faithful dockerd envelope, normal return of callbacks and logging, and
+successful delivery of the reply. It establishes default denial under
+TCB-4 and TCB-6. Callback correctness and side effects have separate targets.
+
 Version prefix regex (`policy.go:99`): `VER_PFX = ^/v[0-9]+(\.[0-9]+)*(/|$)`.
 
 `Decide(req)` (`policy.go:102-129`):
@@ -186,7 +199,7 @@ Evaluated in order; the first failing condition denies the request:
 
 | ID | Statement | Proof engine | Preconditions / bounds |
 |---|---|---|---|
-| `T-AZ-1` | **Default-deny soundness**: any request whose canonicalised `(method, path)` is not matched by entries 1..32, whose URI has a scheme, host or uncleaned path, or whose plugin envelope is invalid JSON or exceeds 4 MiB, yields `Allow = false`. | Lean 4 / Verus | `TCB-4` (`dockerd` forwards verbatim request URI and method). |
+| `T-AZ-1` | **Default-deny soundness**: any request whose canonicalised `(method, path)` is not matched by entries 1..32, whose URI has a scheme, host or uncleaned path, or whose plugin envelope is invalid JSON or exceeds 4 MiB, yields `Allow = false`. | Go control flow and Z3 | `TCB-4` (`dockerd` forwards verbatim request URI and method), `TCB-6` and §2. |
 | `T-AZ-2` | **No host-bind or raw-volume escape for `vesper` containers**: no `checkCreate` with effective runtime `"vesper"` permits a bind mount outside `{OnShare, IsDockerd}`, a `volumes/_data` host bind (`TD-108`), a direct bind of `docker-ro.sock` (`BUG-04`), privileged mode, host devices, `network=host`, or `container:` namespace sharing. | Lean 4 | Combined steps 5, 6, and 9 of Section 4.1. |
 | `T-AZ-3` | **Runtime-class volume disjointness (sequential)**: under sequential API execution, no named volume is simultaneously owned by a `vesper` container and mounted by a `vesper-runc` or `runc` container. | TLA+ | Sequential `create`/`start`; see TOCTOU bound 2 below for concurrent starts. |
 | `T-AZ-4` | **Known TOCTOU 1 (rename race on unresolved `checkStart`)**: if a container is renamed and started before `config.v2.json` flushes, `resolveContainer` returns `!found`. `checkStart` fails closed if any non-vesper container holds an owned volume, but falls through to allow if none does (relying on `dockerd` 404 or assuming no concurrent namespace-join rename). | Model note | `policy.go:480-493`. |

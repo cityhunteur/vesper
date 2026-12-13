@@ -22,6 +22,10 @@ test:
 verify:
 	python3 -B verification/run.py all
 
+.PHONY: verify-complete
+verify-complete: verify
+	python3 -B verification/complete.py
+
 verify-local:
 	python3 -B verification/run.py local
 
@@ -29,6 +33,7 @@ verification-report:
 	python3 -B verification/run.py inventory
 
 verify-models:
+	python3 -B verification/callers.py T-DRO-3
 	python3 -B -m unittest discover -s verification
 	python3 -B verification/models.py
 
@@ -38,12 +43,28 @@ verify-contracts:
 	cd shim && go test -count=1 -v ./internal/volumes ./internal/authz ./internal/dockerro
 
 verify-linux:
-	cd shim && go test -count=1 -v ./internal/warmpool ./internal/backend ./cmd/vesper-console -run '^Test(VerifyPeerIdentity|Ext4Label|CheckVolumesRefusesABadConfig|CheckPreservedVolumeRefusesStaleReseed)$$'
+	$(CARGO) test --test bounds_helpers the_ledger_refuses_to_shrink_below_current_usage -- --exact --show-output
+	cd shim && go test -count=1 -v ./internal/warmpool ./internal/backend ./cmd/vesper-console ./cmd/vesper-docker-ro -run '^Test(WorkerCredentials|WorkerRejectsUnprepared|WarmClaimBeforeDispatch|UnconfiguredWarmControl|VerifyPeerIdentity|Ext4Label|CheckVolumesRefusesABadConfig|CheckPreservedVolumeRefusesStaleReseed)$$'
 
 verify-sizing:
-	cd shim && go test -v -tags formal -count=1 ./internal/bundle -run '^TestReservedSizingIntervals$$'
+	python3 -B verification/callers.py T-MEM-4
+	python3 -B verification/gobra.py sizing
+	cd shim && go test -v -tags formal -count=1 ./internal/bundle -run '^Test(ReservedSizingIntervals|SizingInputBounds)$$'
+
+.PHONY: verify-standby
+verify-standby:
+	cd shim && go run ../verification/standby/main.go
+	python3 -B verification/gobra.py standby
+	python3 -B verification/standby.py
+	cd shim && go test -race -count=1 -v ./cmd/vesper-console -run '^TestConfigureFinality$$'
 
 verify-policy:
+	python3 -B verification/callers.py T-AZ-1
+	python3 -B verification/callers.py T-DRO-1
+	python3 -B verification/callers.py T-DRO-5
+	python3 -B verification/gobra.py worker
+	cd shim && go run ../verification/upgrade.go
+	python3 -B verification/gobra.py policy
 	python3 -B verification/policy.py
 
 verify-tla: target/formal-tools/tla2tools.jar
@@ -56,8 +77,12 @@ target/formal-tools/tla2tools.jar:
 	curl --fail --silent --show-error --location --retry 3 https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$@.tmp"
 	mv "$@.tmp" "$@"
 
-.PHONY: verify-udp verify-anneal verify-kani verify-wire
-verify-udp: verify-anneal verify-kani verify-wire
+.PHONY: verify-udp verify-anneal verify-kani verify-wire verify-codec
+verify-udp: verify-anneal verify-kani verify-wire verify-codec
+
+verify-codec:
+	python3 -B verification/verus.py
+	python3 -B verification/gobra.py codec
 
 verify-kani:
 	mkdir -p target/verification

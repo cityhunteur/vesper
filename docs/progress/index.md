@@ -1,10 +1,18 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-11-06
+last_reviewed: 2026-12-13
 ---
 
 # Progress
+
+## Work in progress
+
+The [GH-53 verification checkpoint](../exec-plans/active/2026-12-12-GH53-formal-verification.md#verification-checkpoint-for-2026-12-13)
+records the audited revision, open proofs, Linux OOM counterexample and
+next steps for Docker read-only verification.
+
+## Accepted milestones
 
 | Document | Covers |
 |---|---|

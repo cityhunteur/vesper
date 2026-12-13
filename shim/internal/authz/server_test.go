@@ -131,3 +131,41 @@ func TestAuthZResSweepsRemovedVolumes(t *testing.T) {
 		t.Fatalf("204 DELETE did not clear explicit preserved image: %v", err)
 	}
 }
+
+func TestAuthorizationBoundary(t *testing.T) {
+	srv := httptest.NewServer(Handler(func(string, ...any) {}))
+	defer srv.Close()
+	msg := func(method, uri string) string {
+		b, err := json.Marshal(message{RequestMethod: method, RequestUri: uri})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	ping := msg("GET", "/v1.51/_ping")
+	full := ping + strings.Repeat(" ", maxMessage-len(ping))
+	for _, tc := range []struct {
+		name, raw string
+		want      bool
+	}{
+		{"at limit", full, true},
+		{"over limit", full + " ", false},
+		{"trailing JSON", ping + "{}", false},
+		{"type mismatch", `{"RequestMethod":"GET","RequestUri":"/_ping","RequestBody":42}`, false},
+		{"unclean decoded path", msg("GET", "/v1.51/%2e/_ping"), false},
+		{"scheme", msg("GET", "http://docker/_ping"), false},
+		{"bare version", msg("GET", "/v1.51"), false},
+		{"invalid URI", msg("GET", "/%"), false},
+		{"incomplete token", msg("GE", "/_ping"), false},
+		{"unlisted", msg("GET", "/_ping/extra"), false},
+		{"versioned query", msg("HEAD", "/v1.51/_ping?x=/../"), true},
+		{"callback refusal", msg("POST", "/containers/create"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := post(t, srv, "/AuthZPlugin.AuthZReq", tc.raw)
+			if a.Allow != tc.want || (!tc.want && a.Msg == "") {
+				t.Fatalf("unexpected decision %+v", a)
+			}
+		})
+	}
+}

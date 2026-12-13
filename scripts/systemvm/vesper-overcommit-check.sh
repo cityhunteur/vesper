@@ -3,7 +3,7 @@
 #   fill_to_admission    idle `vesper` containers (no -m) start until admission refuses one (a refusal must be seen
 #                        within OVERCOMMIT_MAX); at least OVERCOMMIT_MIN must fit and all must run at once (the G2
 #                        gate is 10 on the default System VM)
-#   daemons_protected    dockerd and containerd run with oom_score_adj -900, Firecracker with 0
+#   daemons_protected    dockerd and containerd run with oom_score_adj -900, unreserved Firecracker with +1000
 #   pressure_kills_only_guests
 #                        every guest fills OVERCOMMIT_FILL_MB (60) of its /dev/shm at once; the parent cgroup's OOM count rises;
 #                        the kernel kills guests only (every exit is 137, each with its own VESPER-MICROVM-OOM line
@@ -64,7 +64,7 @@ esac
 # --- daemons_protected ------------------------------------------------------------------------------------------
 dd_pid="$(pid_of dockerd)"; cd_pid="$(pid_of containerd)"
 a_dd="$(adj_of dockerd)"; a_cd="$(adj_of containerd)"; a_fc="$(adj_of firecracker)"
-if [ "${a_dd}" = "-900 " ] && [ "${a_cd}" = "-900 " ] && [ "${a_fc}" = "0 " ]; then
+if [ "${a_dd}" = "-900 " ] && [ "${a_cd}" = "-900 " ] && [ "${a_fc}" = "1000 " ]; then
   record daemons_protected true "dockerd ${a_dd}(pid ${dd_pid}); containerd ${a_cd}(pid ${cd_pid}); firecracker ${a_fc}"
 else
   record daemons_protected false "dockerd '${a_dd}'; containerd '${a_cd}'; firecracker '${a_fc}'"

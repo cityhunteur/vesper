@@ -25,6 +25,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: python3 -m pip install z3-solver==4.15.4.0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.0"
@@ -36,12 +40,16 @@ jobs:
         run: |
           cargo install --locked kani-verifier@0.68.0
           cargo kani setup
+      - name: Install the separate Verus toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
       - run: make verify
+      - run: python3 -B verification/complete.py --audit-only
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: formal-verification
           path: |
             target/verification/*.json
+            target/verification/codec*.rs
             target/verification/*.log
           if-no-files-found: error

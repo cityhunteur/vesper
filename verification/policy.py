@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import re
-from z3 import And, Bool, If, Not, Or, String
+from z3 import And, Bool, Bools, If, Ints, Not, Or, String
 from models import prove
 
 
@@ -60,8 +60,19 @@ def authz():
     # Each path match and route-specific decision is an independent
     # Boolean. This over-approximates possible URI and body combinations.
     method = String("method")
-    canonical = Bool("canonical")
-    envelope = Bool("valid_envelope")
+    # Execute the checked handler's bounded read and error assignments.
+    # Model short reads on error independently of the envelope length.
+    limit = 4 << 20
+    size, partial = Ints("size partial")
+    read_ok, decoded = Bools("read_ok decoded")
+    count = If(read_ok, If(size > limit + 1, limit + 1, size), partial)
+    failed = If(And(read_ok, count > limit), True, Not(read_ok))
+    failed = If(Not(failed), Not(decoded), failed)
+    envelope = Not(failed)
+    parsed, host, scheme, absolute, clean = Bools("parsed host scheme absolute clean")
+    version, root = Bools("version root_after_strip")
+    malformed = Or(Not(parsed), host, scheme, Not(absolute))
+    canonical = If(malformed, False, If(Not(clean), False, Not(And(version, root))))
     allowed = False
     matched = []
     denied = []
@@ -75,15 +86,49 @@ def authz():
         allowed = If(matched[i], ok, allowed)
     decision = And(envelope, canonical, allowed)
     prove(
+        "T-AZ-1 envelope exact bound",
+        size >= 0,
+        envelope == And(read_ok, decoded, size <= 4194304),
+    )
+    prove(
         "T-AZ-1 default deny",
-        Or(Not(envelope), Not(canonical), Not(Or(*matched))),
+        And(
+            size >= 0,
+            Or(
+                Not(read_ok),
+                Not(decoded),
+                size > 4194304,
+                Not(parsed),
+                host,
+                scheme,
+                Not(absolute),
+                Not(clean),
+                And(version, root),
+                Not(Or(*matched)),
+            ),
+        ),
         Not(decision),
     )
     prove(
         "T-AZ-1 first matching check cannot be bypassed",
-        And(envelope, canonical, Or(*denied)),
+        And(size >= 0, envelope, canonical, Or(*denied)),
         Not(decision),
     )
+
+
+def safe_route(pattern):
+    # Literal segments and the single NAME nonterminal are the entire
+    # grammar. Reject regexp metacharacters and URL delimiters in literals.
+    segments = pattern.split("/")
+    if (
+        segments[0]
+        or len(segments) < 2
+        or not all(
+            seg == "<NAME>" or re.fullmatch(r"[a-zA-Z0-9_-]+", seg)
+            for seg in segments[1:]
+        )
+    ):
+        raise ValueError(f"nonliteral or ambiguous route: {pattern}")
 
 
 def docker_ro():
@@ -92,6 +137,7 @@ def docker_ro():
     method = String("method")
     routes = []
     for i, (methods, pattern, _) in enumerate(table("docker-ro", 11)):
+        safe_route(pattern)
         prefix = methods[0] if len(methods) == 1 else "(?:" + "|".join(methods) + ")"
         pattern = pattern.replace("<NAME>", "` + name + `")
         expected.append(f"`{prefix} {pattern}`,".replace(" + ``,", ","))
@@ -107,6 +153,25 @@ def docker_ro():
     if "const name = `[a-zA-Z0-9][a-zA-Z0-9_.-]*`" not in source:
         raise ValueError("name grammar changed")
     prove("T-DRO-1 allowed methods", Or(*routes), Or(method == "GET", method == "HEAD"))
+    # With the checked literal routes, these are the only two unbounded
+    # substitutions. Every expansion is nonempty, contains no URL delimiter
+    # and cannot form a dot segment. Slash positions therefore stay fixed.
+    # Reason about an arbitrary position rather than enumerating lengths.
+    # NAME starts with an alphanumeric. A version starts with v, with
+    # digits and a dot in its tail. The union below overapproximates both.
+    size, pos, byte = Ints("segment_size index byte")
+    alnum = Or(
+        And(48 <= byte, byte <= 57),
+        And(65 <= byte, byte <= 90),
+        And(97 <= byte, byte <= 122),
+    )
+    tail = Or(alnum, byte == ord("_"), byte == ord("-"), byte == ord("."))
+    unreserved = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    prove(
+        "T-DRO-1 route segments preserve URL boundaries",
+        And(size > 0, 0 <= pos, pos < size, If(pos == 0, alnum, tail)),
+        And(Or(*[byte == ord(c) for c in unreserved]), Or(pos > 0, byte != ord("."))),
+    )
 
 
 def worker():
@@ -115,8 +180,8 @@ def worker():
     base = Path("shim/cmd/vesper-docker-ro")
     src = (base / "main.go").read_text()
     for token in (
-        "const uid = 10040",
         "if st.Gid == 0 {",
+        "self, err := os.Executable()",
         "if os.Getuid() == 0 {",
         "syscall.Setgroups([]int{int(st.Gid)})",
         "syscall.Setgid(uid)",
@@ -124,7 +189,7 @@ def worker():
         "if syscall.Setuid(0) == nil {",
         "cmd := exec.Command(self)",
         "func worker(upstream string) {",
-        "notDumpable()",
+        "if err := prepareWorker(upstream); err != nil {",
         "net.FileListener(",
     ):
         _, found, src = src.partition(token)
@@ -135,7 +200,7 @@ def worker():
         not in (base / "dump_linux.go").read_text()
     ):
         raise ValueError("review worker dumpability")
-    print("T-DRO-5 worker setup source order")
+    print("T-DRO-5 supervisor setup source order")
 
 
 if __name__ == "__main__":

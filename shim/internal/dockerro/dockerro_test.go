@@ -496,3 +496,88 @@ func TestRefuseUpstreamProtocolSwitch(t *testing.T) {
 		t.Fatalf("upstream protocol switch: %s / %s", status, rest)
 	}
 }
+
+func TestAdmissionPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		method    string
+		listed    bool
+		length    int64
+		transfers int
+		upgrade   string
+		want      int
+	}{
+		{"POST", true, 0, 0, "", refuseRoute},
+		{"GET", false, 1, 1, "websocket", refuseRoute},
+		{"GET", true, -1, 0, "", refuseBody},
+		{"GET", true, 0, 1, "websocket", refuseBody},
+		{"HEAD", true, 0, 0, "websocket", refuseUpgrade},
+		{"HEAD", true, 0, 0, "", forward},
+		{"GET", true, 0, 0, "", forward},
+	} {
+		if got := admission(tc.method, tc.listed, tc.length, tc.transfers, tc.upgrade); got != tc.want {
+			t.Errorf("admission(%+v) = %d", tc, got)
+		}
+	}
+}
+
+// Return a real connection or a terminal error without involving the
+// scheduler in admission order. Each successful call gets a fresh pipe.
+type pipeListener struct {
+	net.Listener
+	stop bool
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	if l.stop {
+		return nil, net.ErrClosed
+	}
+	c, other := net.Pipe()
+	_ = other.Close()
+	return c, nil
+}
+
+func TestSlotConservation(t *testing.T) {
+	raw := &pipeListener{}
+	key := ""
+	l := &limited{Listener: raw, peer: func(net.Conn) string { return key },
+		slots: make(chan struct{}, MaxConnections), held: map[string]int{},
+		rejecting: make(chan struct{}, MaxPerClient)}
+	var active []net.Conn
+	for i := 0; i < MaxConnections; i++ {
+		if i < MaxConnections-1 {
+			key = fmt.Sprint(i / MaxPerClient)
+		} else {
+			key = ""
+		}
+		c, err := l.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		active = append(active, c)
+	}
+	if len(l.slots) != 64 || l.held["0"] != 16 || len(l.held) != 4 || l.held[""] != 0 {
+		t.Fatalf("invalid counts after fill: slots=%d held=%v", len(l.slots), l.held)
+	}
+	// Duplicate concurrent closes must not free a different peer's place.
+	done := make(chan struct{}, 2*len(active))
+	for _, c := range active {
+		for range 2 {
+			go func() { _ = c.Close(); done <- struct{}{} }()
+		}
+	}
+	timeout := time.After(5 * time.Second)
+	for range cap(done) {
+		select {
+		case <-done:
+		case <-timeout:
+			t.Fatal("connection release blocked")
+		}
+	}
+	if len(l.held) != 0 || len(l.slots) != 0 {
+		t.Fatalf("leaked slots=%d held=%v", len(l.slots), l.held)
+	}
+	raw.stop = true
+	if c, err := l.Accept(); err != net.ErrClosed || c != nil || len(l.slots) != 0 {
+		t.Fatalf("failed accept left %d slots, connection %v, error %v", len(l.slots), c, err)
+	}
+}

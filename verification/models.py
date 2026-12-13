@@ -8,6 +8,7 @@ from graphlib import TopologicalSorter
 from pathlib import Path
 import re
 
+from oom import adjustments
 from z3 import (
     And,
     Array,
@@ -15,6 +16,7 @@ from z3 import (
     Bool,
     If,
     Implies,
+    Int,
     Ints,
     IntSort,
     Not,
@@ -122,7 +124,28 @@ def ledger():
         And(valid(*new), booking, o >= 0, s >= 0, v >= 0, o + s + v <= c),
         valid(c, o, s, v),
     )
+    # A refused reduction keeps the old cap. This is an observation made
+    # under the ledger lock. Workloads can still allocate after the read.
+    used = Int("used")
     cap = align(budget - o)
+    proposed = align(budget - o - outside)
+    result = If(And(proposed < cap, used > proposed), cap, proposed)
+    prove(
+        "T-MEM-1 preserve observed headroom on acquire",
+        And(
+            valid(c, o, s, v),
+            booking,
+            c + book <= budget,
+            used >= 0,
+            used <= cap,
+            proposed > 0,
+        ),
+        And(
+            used <= result,
+            result <= cap,
+            Implies(used + outside + 65535 <= cap, result == proposed),
+        ),
+    )
     top = If(align(s) + align(v) > cap, cap, align(s) + align(v))
     prove(
         "T-MEM-1 successful setup",
@@ -166,58 +189,63 @@ def wire():
 
 
 def capacity():
-    # One acquisition/release step with counts for a distinguished peer.
-    # A finite peer can consume a slot but never decrements the stream count.
-    total, streams, held, rejecting = Ints("total streams held rejecting")
-    peer = Bool("peer")
-    stream = Bool("stream")
+    # Project onto a universally chosen nonempty key. A slot belongs
+    # to the listener (p), an admitted connection (a), or a once-only
+    # release between unlocking the map and receiving the token (c).
+    # Stream and rejection releases may race with connection teardown.
+    p, a, c, h, s, r = state = Ints("pending active closing held streams rejecting")
+    peer = Bool("same_key")
 
-    def inv(t, s, h, r):
+    def inv(p, a, c, h, s, r):
         return And(
-            0 <= s,
-            s <= 48,
-            s <= t,
-            t <= 64,
+            0 <= p,
+            p <= 1,
+            0 <= c,
+            0 <= a,
+            p + a + c <= 64,
             0 <= h,
             h <= 16,
-            h <= t,
-            r >= 0,
+            h <= a,
+            0 <= s,
+            s <= 48,
+            0 <= r,
             r <= 16,
-            Implies(t == s, 64 - t >= 16),
         )
 
-    before = inv(total, streams, held, rejecting)
-    prove(
-        "T-DRO-3 accept",
-        And(before, total < 64, Implies(peer, held < 16)),
-        inv(total + 1, streams, held + If(peer, 1, 0), rejecting),
-    )
-    prove(
-        "T-DRO-3 start stream",
-        And(before, streams < total, streams < 48),
-        inv(total, streams + 1, held, rejecting),
-    )
-    prove(
-        "T-DRO-3 release stream",
-        And(before, streams > 0),
-        inv(total, streams - 1, held, rejecting),
-    )
-    prove(
-        "T-DRO-3 close once",
-        And(
-            before,
-            total > 0,
-            If(peer, held > 0, held < total),
-            If(stream, streams > 0, streams < total),
+    before = inv(*state)
+    prove("T-DRO-3 initial", True, inv(0, 0, 0, 0, 0, 0))
+    # net/http serializes calls to Accept. The pending slot stays
+    # available to the next eligible peer on every rejection.
+    steps = {
+        "reserve": (And(p == 0, a + c < 64), (1, a, c, h, s, r)),
+        "accept error": (p == 1, (0, a, c, h, s, r)),
+        "admit": (
+            And(p == 1, Implies(peer, h < 16)),
+            (0, a + 1, c, h + If(peer, 1, 0), s, r),
         ),
-        inv(total - 1, streams - If(stream, 1, 0), held - If(peer, 1, 0), rejecting),
+        "reject": (And(p == 1, r < 16), (p, a, c, h, s, r + 1)),
+        "reject full": (And(p == 1, r == 16), state),
+        "finish rejection": (r > 0, (p, a, c, h, s, r - 1)),
+        "start stream": (s < 48, (p, a, c, h, s + 1, r)),
+        "finish stream": (s > 0, (p, a, c, h, s - 1, r)),
+        # Only the first Close can enter free. If another key (or an
+        # unkeyed connection) leaves, it was not among h connections.
+        "close once": (
+            If(peer, h > 0, a > h),
+            (p, a - 1, c + 1, h - If(peer, 1, 0), s, r),
+        ),
+        "return slot": (c > 0, (p, a, c - 1, h, s, r)),
+    }
+    for name, (enabled, after) in steps.items():
+        prove(f"T-DRO-3 {name}", And(before, enabled), inv(*after))
+    # In the stream-only state each active connection owns one stream.
+    # Include the pending listener token in capacity for finite callers.
+    free = 64 - (p + a + c)
+    prove(
+        "T-DRO-3 finite reserve",
+        And(before, a == s, c == 0, s == 48),
+        And(free >= 0, free + p >= 16),
     )
-    for delta in (-1, 1):
-        prove(
-            f"T-DRO-3 reject pool {delta:+d}",
-            And(before, rejecting > 0 if delta < 0 else rejecting < 16),
-            inv(total, streams, held, rejecting + delta),
-        )
 
 
 def locks():
@@ -298,31 +326,39 @@ def oom():
     # in the same scoring domain, with no machine integer overflow.
     total, normal, reserved, daemon = Ints("pages normal reserved daemon")
     scale = total / 1000
-    domain = And(
-        total >= 1000,
-        normal > 0,
-        reserved > 0,
-        daemon > 0,
-        normal + reserved + daemon <= total,
-    )
-    r = reserved - 500 * scale
+    unreserved_adj, reserved_adj = adjustments()
+    n = normal + unreserved_adj * scale
+    r = reserved + reserved_adj * scale
     d = daemon - 900 * scale
+    pair = And(total >= 2000, normal >= 0, reserved >= 0)
+    prove(
+        "T-MEM-5 shared-cap guest scores",
+        And(pair, reserved <= total),
+        n > r,
+    )
+    domain = And(pair, daemon >= 0)
     prove(
         "T-MEM-5 sufficient base-score margins",
-        And(domain, reserved - normal < 500 * scale, daemon - reserved < 400 * scale),
-        And(normal > r, r > d),
+        And(domain, reserved - normal < 1500 * scale, daemon - reserved < 400 * scale),
+        And(n > r, r > d),
     )
-    # Refute a strict class guarantee with a fixed, feasible witness.
     prove(
-        "T-MEM-5 counterexample to unconditional priority",
+        "T-MEM-5 former guest reversal corrected",
+        And(pair, total == 1000000, normal == 50000, reserved == 650000),
+        And(r == 150000, r > normal, n > r),
+    )
+    # Control services are outside the shared cap. A global score ordering
+    # still fails for an eligible service with a large enough base.
+    prove(
+        "T-MEM-5 global service counterexample",
         And(
             domain,
             total == 1000000,
-            normal == 50000,
-            reserved == 650000,
-            daemon == 20000,
+            normal == 20000,
+            reserved == 50000,
+            daemon == 650000,
         ),
-        And(r == 150000, r > normal),
+        And(normal + reserved + daemon <= total, d > r),
     )
 
 

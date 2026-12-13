@@ -135,14 +135,16 @@ var passed = []string{"Content-Type", "Api-Version", "Docker-Experimental", "Ost
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.once.Do(h.init)
 	p := r.URL.EscapedPath()
-	switch {
-	case !Allowed(r.Method, p):
+	switch admission(r.Method, Allowed(r.Method, p), r.ContentLength, len(r.TransferEncoding), r.Header.Get("Upgrade")) {
+	case forward:
+		// Continue with the stream limit and construct a fresh request below.
+	default:
 		refuse(w, http.StatusForbidden, "vesper: "+r.Method+" "+p+" is refused: a container that binds Docker's socket gets a read-only view of the API (ADR 0010, D-127)")
 		return
-	case r.ContentLength != 0 || len(r.TransferEncoding) > 0:
+	case refuseBody:
 		refuse(w, http.StatusBadRequest, "vesper: a request with a body is refused on the read-only view of Docker's API (ADR 0010, D-127)")
 		return
-	case r.Header.Get("Upgrade") != "":
+	case refuseUpgrade:
 		refuse(w, http.StatusForbidden, "vesper: a connection upgrade is refused on the read-only view of Docker's API (ADR 0010, D-127)")
 		return
 	}

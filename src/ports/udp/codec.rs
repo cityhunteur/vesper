@@ -4,18 +4,27 @@ use super::header;
 pub const HEADER_LEN: usize = 7;
 
 pub(super) fn pack(kind: u8, flow: u32, len: u16) -> [u8; HEADER_LEN] {
-    let [a, b, c, d] = flow.to_be_bytes();
-    let [hi, lo] = len.to_be_bytes();
-    [kind, a, b, c, d, hi, lo]
+    // Explicit big-endian fields let the verifier check both directions
+    // without assuming contracts for the standard endian helpers.
+    [
+        kind,
+        (flow >> 24) as u8,
+        (flow >> 16) as u8,
+        (flow >> 8) as u8,
+        flow as u8,
+        (len >> 8) as u8,
+        len as u8,
+    ]
 }
 
 pub(super) fn unpack(head: [u8; HEADER_LEN]) -> Result<(u8, u32, u16), (u8, u16)> {
     let [kind, a, b, c, d, hi, lo] = head;
-    let len = u16::from_be_bytes([hi, lo]);
+    let len = ((hi as u16) << 8) | lo as u16;
     if !header::valid_header(kind, len) {
         return Err((kind, len));
     }
-    Ok((kind, u32::from_be_bytes([a, b, c, d]), len))
+    let flow = ((a as u32) << 24) | ((b as u32) << 16) | ((c as u32) << 8) | d as u32;
+    Ok((kind, flow, len))
 }
 
 /// Encode one frame. Callers supply DATA up to MAX_PAYLOAD or an empty CLOSE.

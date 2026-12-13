@@ -1190,11 +1190,25 @@ warm_reap() {
     done
   )
 }
+# Run as a background child. Set the jailer's score without changing the
+# supervisor or log reader. Keep the same PID through setsid (D-141).
+exec_guest() {
+  case "$1" in
+    0) guest_adj=1000 ;;
+    1) guest_adj=-500 ;;
+    *) echo "ERR invalid memory class"; return 1 ;;
+  esac
+  shift
+  echo "$guest_adj" > /proc/self/oom_score_adj &&
+    IFS= read -r actual < /proc/self/oom_score_adj &&
+    [ "$actual" = "$guest_adj" ] || { echo "ERR guest OOM adjustment"; return 1; }
+  exec setsid "$@"
+}
+
 # Boot 1 fresh standby microVM if warm-pool is enabled and fewer than WARM_TARGET slots are ready.
 warm_refill() { # [async=0|1]
   wr_async=${1:-0}
-  # Standby refills can be spawned from the shim, which inherits containerd's OOM protection (-899);
-  # every microVM must stay at default score 0 so guests are chosen ahead of System VM daemons (D-107).
+  # Drop inherited protection for refill helpers. exec_guest sets the guest score.
   echo 0 > /proc/self/oom_score_adj 2>/dev/null
   warm_enabled || return 0
   mkdir -p "$STATE" "$WARM_DIR" && chmod 0700 "$WARM_DIR" || return 1
@@ -1277,7 +1291,7 @@ warm_refill() { # [async=0|1]
   # Close build lock fd 4 in long-lived background children (REL-03).
   /usr/local/bin/vesper-boundlog "$wb_lf" "$LOG_MAX" < "$wb_pipe" > /dev/null 2>&1 4>&- &
   wb_t0=$(now_ms)
-  setsid "$FC_DIR/jailer" --id "$wb_slot" --exec-file "$FC_DIR/firecracker" --uid "$JUID" --gid "$JGID" --netns "$wb_ns" \
+  exec_guest 0 "$FC_DIR/jailer" --id "$wb_slot" --exec-file "$FC_DIR/firecracker" --uid "$JUID" --gid "$JGID" --netns "$wb_ns" \
     --chroot-base-dir "$DISK_JAIL" --parent-cgroup "$FC_PARENT" --cgroup-version 2 --cgroup pids.max=256 --cgroup "memory.max=$wb_ceil" \
     -- --config-file /vm.json --api-sock /run/firecracker.socket \
     > "$wb_pipe" 2>&1 < /dev/null 4>&- &
@@ -1361,9 +1375,7 @@ warm_pool_cmd() { # on|off|status|refill|refill-async|drop-slot
 launch() {
   id=$1; shift
   launch_at=$(now_ms)   # TD-099: prep_ms on the LAUNCHED line is the time before the jailer starts
-  # The shim inherits containerd's OOM protection, and the jailer and Firecracker would inherit it from here: a guest
-  # must stay the kernel's choice when the guests reach their shared cap, so this launch and all it starts go back
-  # to the default score (D-107).
+  # Reset launch helpers separately from the guest.
   echo 0 > /proc/self/oom_score_adj 2>/dev/null
   mode=""; rootfs=""; cmd64=""; vsock=0; runc_smoke=0; guestexec=0; sharenet=0; probe=""; dockerapi=0
   volumes=""; nvol=0
@@ -1485,7 +1497,7 @@ launch() {
   # The whole ceiling for a task that asked for memory or a snapshot's room; otherwise the idle allowance (D-107).
   if [ "$reserve" = 1 ] || [ "$snaproom" = 1 ]; then book=$ceiling; else book=$(idle_of "$mem"); fi
   # TD-117: reserved-memory microVMs (--reserve-memory) get hierarchical cgroup v2 memory.min protection and
-  # oom_score_adj -500 so unreserved overcommitted guests cannot reclaim or OOM-kill them at the shared cap.
+  # oom_score_adj -500 to lower their score at the shared cap.
   if [ "$reserve" = 1 ]; then res_min=$ceiling; else res_min=0; fi
   # The tmpfs copies and the share server use memory outside the capped parent: they are booked, and the parent's
   # cap goes down by them while this microVM lives (council D-108 review).
@@ -1618,20 +1630,16 @@ launch() {
   : > "$lf"
   # Not on our stdout or stderr: the caller (the agent) reads them to EOF, and the bounder outlives this script.
   /usr/local/bin/vesper-boundlog "$lf" "$LOG_MAX" < "$pipe" > /dev/null 2>&1 &
-  # Reserved microVMs (--reserve-memory, TD-117) run with oom_score_adj -500 (strictly between unreserved 0 and
-  # System VM daemons -900, and still killable if they exceed their own memory.max ceiling).
-  [ "$reserve" = 1 ] && echo -500 > /proc/self/oom_score_adj 2>/dev/null
   memmin_opt=""; [ "$res_min" -gt 0 ] && memmin_opt="memory.min=$res_min"
   start=$(now_ms)
   # shellcheck disable=SC2086
-  setsid "$FC_DIR/jailer" --id "$id" --exec-file "$FC_DIR/firecracker" --uid "$JUID" --gid "$JGID" $nsarg \
+  exec_guest "$reserve" "$FC_DIR/jailer" --id "$id" --exec-file "$FC_DIR/firecracker" --uid "$JUID" --gid "$JGID" $nsarg \
     --chroot-base-dir "$jb" --parent-cgroup "$FC_PARENT" --cgroup-version 2 --cgroup pids.max=256 --cgroup "memory.max=$ceiling" \
     ${memmin_opt:+--cgroup "$memmin_opt"} \
     ${cpumax:+--cgroup "cpu.max=$cpumax"} \
     -- --config-file /vm.json --api-sock /run/firecracker.socket \
     > "$pipe" 2>&1 < /dev/null &
   JAILER_PID=$!
-  [ "$reserve" = 1 ] && echo 0 > /proc/self/oom_score_adj 2>/dev/null
   # With a share network the guest must also report its interface up (it prints that after the marker).
   # A Docker task with a data link must report every link set up: VESPER-NET-READY comes after the last of them.
   ready() { grep -q "$MARKER" "$lf" && { [ "$sharenet" = 0 ] || grep -q "VESPER-SHARE-NET-OK" "$lf"; } && { [ "$netwait" = 0 ] || grep -q "VESPER-NET-READY" "$lf"; }; }

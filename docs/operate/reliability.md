@@ -136,14 +136,17 @@ What a launch books depends on whether its task asked for memory (bounded overco
 - A task without one books an idle allowance `idle_of(mem) = 128 + (mem - 256) / 64` MiB (`128 MiB` for a 256 MiB
   guest; `131 MiB` for a 494 MiB guest). Ten such tasks fit the default 2 GiB System VM (`TD-100`).
 
-A guest without a limit can still grow to its ceiling. When the guests together reach the cap, the kernel kills one
-inside the parent (its task exits 137) and nothing outside it. Core System VM daemons (`dockerd`, `containerd`,
+A guest without a limit can still grow to its ceiling. A launch that would lower the shared cap below observed
+guest usage is refused before the cap changes. Usage can still rise after the check. At the shared cap the kernel
+can kill multiple guests in succession inside the parent (their tasks exit 137). Core System VM daemons (`dockerd`, `containerd`,
 `vesper-agent`, `vesper-authz`, `vesper-dns`, `vesper-docker-ro`, `vesper-docker-relay`, and `vesper-port-relay`) run
 with `oom_score_adj` `-900`, set where OpenRC starts their `supervise-daemon`, so a respawn keeps it, and
 `vesper-services` also sets it on the running daemons and their supervisors and says so on the console when that fails;
 reserved microVMs (`--reserve-memory`) and `vesperd` microVMs run at `oom_score_adj` `-500` with hierarchical
-`memory.min` protection (`D-135`), while unreserved microVMs reset their `oom_score_adj` to `0` before the jailer so
-the kernel kills unreserved guests first. Measured 2026-11-24 (`make vesper-overcommit-check`): 10 idle containers ran at once and the 11th was refused; each
+`memory.min` protection (`D-135`). Unreserved and warm microVMs run at `+1000` (`D-141`). Both launchers check
+the adjustment before starting the jailer. This favours killing an unreserved guest at the shared cap.
+The [score model](../specs/formal/memadmit.md#51-counterexample-to-strict-class-ordering) explains when
+this ordering holds. Both classes can still die at their own limits. Measured 2026-11-24 (`make vesper-overcommit-check`): 10 idle containers ran at once and the 11th was refused; each
 guest then wrote 60 MB into its `/dev/shm` at once; the parent reached its cap, the kernel killed 3 guests (each
 with its own line naming the shared cap), the other 7 ran on holding their 60 MB, dockerd and containerd kept their
 pids, and the bookings were released. Memory outside the parent (runc containers above all) is bounded only by the reserve; there the daemons'
