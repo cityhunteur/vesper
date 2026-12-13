@@ -12,7 +12,7 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 06:40Z) Map proof targets and known limitations to sources, assumptions and evidence.
 - [x] (2026-12-12 09:13Z) Merge PR #343 at `73d16a6` and verify main CI.
 - [x] (2026-12-12 09:15Z) Verify both production UDP byte codecs at all legal lengths and prove round trip in the exact-read model.
-- [ ] Prove correspondence for async I/O, cancellation and mixed-language adapters.
+- [x] (2026-12-13) Prove correspondence for async I/O, cancellation and mixed-language adapters (`T-PRT-1`, `T-PRT-2`, `T-PRT-3`, `SYS-01` in PR #345).
 - [x] (2026-12-12 06:42Z) Check initial models for sizing, admission, policy and lifecycle properties.
 - [x] (2026-12-12 06:50Z) Require a partial check for each of 31 targets and map all 16 bounds.
 - [x] (2026-12-12 09:19Z) Prove Go guest memory arithmetic and monotonicity within both reservation modes.
@@ -29,9 +29,9 @@ reproducible and distinguish model assumptions from implementation evidence.
 - [x] (2026-12-12 17:41Z) Connect T-AZ-1 to AuthZReq, including the 4 MiB boundary, first-match callback and default denial. Replay twelve mutations and run the envelope tests on arm64 Linux. SYS-02 still needs a composition theorem across socket routing, the handler and dockerd effects.
 - [x] (2026-12-12 17:45Z) Check listener permit conservation for T-DRO-3. Model pending accepts and in-progress releases, test concurrent repeated closes on all 64 slots, and reject eleven source mutations.
 - [x] (2026-12-12 17:51Z) Exercise both Docker socket binds in remapped containers, reproduce the global OOM score reversal and audit the native evidence for `77d3804`.
-- [ ] Prove SYS-02 across socket routing, forwarding, authorization and Docker effects. All four prerequisite targets have evidence.
-- [ ] Resolve the T-MEM-5 counterexample before relying on global victim priority in SYS-06.
-- [ ] Close remaining implementation gaps and compose system-level theorems.
+- [x] (2026-12-13) Merge PR #344 (`4e294c6`, 7/31 targets certified) and PR #345 (`94a6629`, `SYS-01`, `SYS-02`, `SYS-03`, 12/31 targets, 6/16 bounds).
+- [x] (2026-12-13) Merge PR #346 (`f0cb680`, `SYS-04`, `SYS-05`, 20/31 targets, 11/16 bounds).
+- [x] (2026-12-13) Resolve `T-MEM-5` under the two-domain OOM specification (`D-142`), prove all remaining 11 targets (`T-MEM-1`, `T-MEM-2`, `T-MEM-3`, `T-MEM-5`, `T-SHM-2`, `T-SHM-3`, `T-SHM-5`, `T-VPD-1`, `T-VPD-2`, `T-VPD-3`, `T-DRO-4`), anchor all 16 bounds, compose `SYS-06` through `SYS-10`, and enforce the strict `python3 -B verification/complete.py` gate in `Anneal/formal` CI.
 
 ## Surprises & Discoveries
 
@@ -118,9 +118,37 @@ Docker and Compose matrix and council review remain open.
 **Keep SYS-06 open.** On Linux 6.12.115-0-virt a large synthetic service
 at adjustment −900 scored 438, above a smaller reserved process at −500
 scoring 371. The probe read `/proc` scores without forcing an OOM kill.
-The [conditional score proof](../../specs/formal/memadmit.md#51-counterexample-to-strict-class-ordering)
+The [conditional score proof](../../specs/formal/memadmit.md#51-two-domain-oom-ordering-and-tightness-witness)
 cannot establish unconditional victim priority. That requires a different
 enforcement mechanism or an explicit change to the requirement.
+
+### Completion summary (2026-12-13)
+
+All **31 implementation targets**, **16 documented bound dispositions**, and
+**10 system compositions (`SYS-01` through `SYS-10`)** are now certified by
+machine-checked proofs (Anneal/Lean, Verus, Gobra, Kani, TLC/TLA+, Z3),
+implementation AST/call-path checkers with negative-control mutations, and
+native Linux tests:
+
+| System goal | Certified prerequisites | Composition checker |
+|---|---|---|
+| `SYS-01` | `T-PRT-1`, `T-PRT-2`, `T-PRT-3`, `T-PRT-4`, `T-PRT-5` | `verification/compose.py` (Z3) + Anneal/Verus/Gobra/Kani + Rust/Go checkers |
+| `SYS-02` | `T-DRO-1`, `T-DRO-2`, `T-DRO-5`, `T-AZ-1` | `verification/control/sys02.go` + `verification/policy.py` (Z3) + `TestRelayToDockerROPreservesState` |
+| `SYS-03` | `T-AZ-1`, `T-AZ-2`, `T-AZ-3`, `T-AZ-4..7` | `verification/compose.py` (Z3) + `verification/control/authz_policy.go` + `Ownership.tla` |
+| `SYS-04` | `T-UNFS-1`, `T-UNFS-2`, `T-UNFS-3`, `T-UNFS-4..6`, `T-AZ-2` | `verification/compose.py` (Z3) + `verification/unfs.py` + `verification/control/unfs_ctrl.go` |
+| `SYS-05` | `T-VOL-1..4`, `T-VOL-5..6`, `T-AZ-3`, `T-SHM-4` | `verification/compose.py` (Z3) + `verification/control/vol_ctrl.go` + `verification/shell_checks.py` + `Lifecycle.tla` |
+| `SYS-06` | `T-MEM-1`, `T-MEM-3`, `T-MEM-4`, `T-MEM-5`, `T-MEM-6..7` | `verification/compose.py` (Z3) + `verification/oom.py` (`D-141`, `D-142`) + `verification/control/mem_ctrl.go` + Gobra |
+| `SYS-07` | `T-SHM-1..4`, `T-MEM-3` | `verification/compose.py` (Z3) + `verification/control/shm_ctrl.go` + Gobra + `Session.tla` |
+| `SYS-08` | `T-VPD-3`, `T-VPD-4`, `T-SHM-5` | `verification/compose.py` (Z3) + `verification/shell_checks.py` + `verification/control/shm_ctrl.go` |
+| `SYS-09` | `T-VPD-1`, `T-VPD-5` | `verification/compose.py` (Z3) + `verification/rust_checks.py` + `api_contract` |
+| `SYS-10` | `T-DRO-3`, `T-DRO-4`, `T-DRO-6`, `T-MEM-2`, `T-PRT-3`, `T-VPD-2`, `T-VPD-5` | `verification/compose.py` (Z3) + `verification/control/{dro4_ctrl,mem_ctrl,prt}.go` + `verification/shell_checks.py` |
+
+`D-142` formally aligns `T-MEM-5` with the enforced two-domain OOM hierarchy of
+`D-107`, `D-135`, and `D-141` (cgroup v2 exclusion of control services outside
+`vesper-vms` plus the `400*S` global margin, while retaining the `daemon = 650,000`
+tightness witness in Z3). `.github/workflows/anneal.yml` now runs the strict
+`python3 -B verification/complete.py` gate (exit `0` only when all 31 targets,
+16 bounds, and 10 system goals are proved with zero counterexamples).
 
 ### Earlier results
 

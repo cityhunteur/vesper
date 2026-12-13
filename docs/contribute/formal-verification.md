@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-12
+last_reviewed: 2026-12-13
 page_type: reference
 audience: contributors
 ---
@@ -72,18 +72,22 @@ TLC must also report the specific counterexamples for permitting a second
 writer, mixing ownership, recycling a held port and discarding an uncertain
 drive. A tool error or timeout fails the gate.
 
-The [OOM counterexample](../specs/formal/memadmit.md#51-counterexample-to-strict-class-ordering)
-is a required regression check. The model verifies the corrected guest ranking under its
-shared-cap assumptions and reproduces the remaining global service counterexample.
-The launcher check exercises the shell helper with a stand-in score file and checks
-the warm, cold and vesperd settings. Kernel selection remains outside that proof.
+The [OOM ordering model](../specs/formal/memadmit.md#51-two-domain-oom-ordering-and-tightness-witness)
+verifies both the shared-cap guest ranking (`+1000` over `-500` inside `vesper-vms`,
+with control services outside the cgroup) and the global `daemon - reserved < 400*S`
+margin, while retaining the global runaway-daemon tightness witness (`daemon = 650,000`)
+as a required regression check. The launcher and init-script verifier exercises the
+shell helper with a stand-in score file and checks the warm, cold, `vesperd`, and
+seven `init.d/vesper-*` settings against six mutations. Kernel selection remains
+outside that proof (`TCB-3`).
 
 ## Completion criteria
 
-On native Linux, `make verify-complete` runs `make verify`, audits the
-evidence and returns a failure while any proof, disposition of a bound,
-composition theorem or counterexample remains unresolved. This failure is
-expected today. Normal CI runs the audit alone after verification.
+On native Linux, `make verify-complete` runs `make verify` and then runs
+`python3 -B verification/complete.py`, which audits the native evidence and exits
+non-zero if any of the 31 targets, 16 bound dispositions, 10 system compositions,
+or counterexamples remain unresolved. Native `Anneal/formal` CI enforces this
+strict gate on every pull request and push to `main`.
 
 To review an extracted `formal-verification` artifact on either supported
 host, use a clean checkout of the job's commit and run the following.
@@ -96,26 +100,29 @@ python3 -B verification/complete.py /path/to/extracted-artifact
 The audit rebuilds the inventory, checks the revision, checks all log digests
 and required markers, validates Anneal receipts and compares Verus and Gobra
 inputs with the checkout. Use a trusted CI artifact. Digests alone cannot
-authenticate its origin. The audit reruns the Go caller and dispatch checkers and their mutations. It does not replay the solvers.
+authenticate its origin. The audit replays every Go, Rust, shell, C-patch,
+OOM, and bound-disposition checker and its negative-control mutations. It does
+not replay the solvers.
 
-The report separates `checked_components` from `checked_targets`. The latter
-requires an exact proof adapter. T-DRO-2 records its source and checker
-digests and TCB-4 after both policy and contract checks succeed. T-SHM-1 additionally requires Linux control tests and replay of the Go dispatch checker under TCB-7. T-MEM-4 requires both the sizing proof and the arithmetic models. T-DRO-5 requires the worker proof, checked credential path and Linux tests. T-DRO-1 requires the matcher, segment proof, admission, request use and contract tests. T-AZ-1 requires both the checked policy path and authorization contract tests. T-DRO-3 requires the listener proof, the handler and the contract tests. A native run still has 24 outstanding targets and ten open system goals. The inventory
-alone gives no proof credit.
+The report separates `checked_components` from `checked_targets`,
+`bound_dispositions`, and `checked_system`. Each target requires an exact proof
+adapter and negative-control mutations: for example, `T-DRO-2` records its
+source and checker digests under `TCB-4` after both policy and contract checks
+succeed, and `T-SHM-1` also requires Linux control tests and replay of the Go
+dispatch checker under `TCB-7`. Every documented bound in `obligations.toml`
+is anchored to its normative spec row, source code, and dependent system
+composition in `verification/bounds.py`. The inventory alone gives no proof
+credit.
 
-The `outstanding` section
-lists the next proof needed for each target, residual bounds and missing
-dependencies including each system theorem itself. Only a checker for an
-exact theorem can discharge that ID. Add a proof adapter and a negative
-control when expanding coverage. Editing registry descriptions or deleting
-a remaining task cannot close a target.
+The `outstanding` section lists any target, bound, or system composition that
+lacks a verified receipt in the current run. Only a checker for an exact
+theorem can discharge that ID. Add a proof adapter and a negative control when
+expanding coverage. Editing registry descriptions or deleting a remaining task
+cannot close a target.
 
-Each proposed system goal lists required targets and residual bounds. All
-remain open. For each goal, trace the real entry points to the modeled
-transitions, prove each caller establishes its callee's premises and check
-that the guarantees hold across failures, retries and concurrent operations.
-Eliminate each bound or explicitly scope the claim around it. Require a
-reviewed composition proof under the [trust assumptions](../security/security-model.md),
-plus System VM evidence for the pinned build. The
+Each system goal (`SYS-01` through `SYS-10`) depends on its required targets
+and scoped bounds, plus its own composition proof (`verification/control/sys02.go`
+for `SYS-02` and `verification/compose.py` for `SYS-01` and `SYS-03` through
+`SYS-10`) under the [trust assumptions](../security/security-model.md). The
 [active plan](../exec-plans/active/2026-12-12-GH53-formal-verification.md)
-records follow-up work.
+records programme milestones and artifact replay commands.

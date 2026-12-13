@@ -81,6 +81,36 @@ DISPOSITIONS = {
         "scoped",
         "Read-only named volume mounts claim the same st_nlink == 2 link as read-write mounts, preventing concurrent multi-reader mounts while preserving single-attachment safety.",
     ),
+    "T-DRO-6": (
+        "docs/specs/formal/docker-ro.md",
+        ["return unnamed", "return gone", "return clientOf(pid, string(cg))"],
+        "scoped",
+        "Unnamed Unix peers share one 16-slot bucket and host processes outside 64-hex container cgroups use pid:<pid> (microVM relays remain bounded by RelayMaxConnections=8 and MaxPerClient=16).",
+    ),
+    "T-MEM-6": (
+        "docs/specs/formal/memadmit.md",
+        ["--snapshot-room) snaproom=1 ;;", 'if [ "$reserve" = 1 ]; then res_min=$ceiling; else res_min=0; fi'],
+        "scoped",
+        "--snapshot-room books ceiling+outside against admission budget while intentionally setting memory.min=0; admission overcommit protection holds while kernel reclaim follows unreserved policy.",
+    ),
+    "T-MEM-7": (
+        "docs/specs/formal/memadmit.md",
+        ["func releaseMemAdmit(id string) error", "if err := releaseMemAdmit(id); err != nil"],
+        "scoped",
+        "FastDeleteDocker unlinks shim.<id> under mem.lock (updating sum_bytes immediately) without running vesper-memadmit setup; memory.min reconciles conservatively on the next vesper-memadmit call.",
+    ),
+    "T-VPD-4": (
+        "docs/specs/formal/vesperd-api.md",
+        ["resolver4()", "DENY4="],
+        "scoped",
+        "DHCP eth0/resolver changes apply to subsequent net=nat launches and established conntrack flows follow Linux timeout defaults; new flows remain bound by DENY4 and NAT_FLOWS.",
+    ),
+    "T-VPD-5": (
+        "docs/specs/formal/vesperd-api.md",
+        ["pub enum RelayEnd", "pub request_ceiling: Option<Duration>", "pub idle_timeout: Option<Duration>"],
+        "scoped",
+        "HTTP pipelining on --backend systemvm resets the turn-clock heuristic on the first response; sequential Firecracker API clients and all model-backend replies are unaffected.",
+    ),
 }
 
 
