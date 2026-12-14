@@ -50,6 +50,27 @@ CHECKS = {
         "return m",
         "m%2 == 0 might not hold",
     ),
+    "authz": (
+        "internal/authz/decision.go",
+        None,
+        "return !owned && !vesperStored",
+        "return !owned",
+        "Assertion ok ==",
+    ),
+    "ext4": (
+        "cmd/vesper-console/ext4_check.go",
+        None,
+        "if readOnly && dirty {",
+        "if false {",
+        "Assertion ok ==",
+    ),
+    "ports_policy": (
+        "internal/task/ports_policy.go",
+        None,
+        "if guestKnows && !releaseOK {",
+        "if false {",
+        "Assertion ok ==",
+    ),
 }
 OUT = Path("target/verification")
 

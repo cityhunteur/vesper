@@ -71,14 +71,15 @@ func ext4Label(path string) (label string, needsRecovery bool, err error) {
 	if _, err := f.ReadAt(sb, 1024); err != nil {
 		return "", false, fmt.Errorf("read the superblock: %w", err)
 	}
-	if sb[0x38] != 0x53 || sb[0x39] != 0xEF {
+	magicOK, dirty := ext4SuperblockCheck(sb[0x38], sb[0x39], sb[0x60])
+	if !magicOK {
 		return "", false, fmt.Errorf("no ext4 file system")
 	}
 	name := sb[0x78 : 0x78+16]
 	if i := bytes.IndexByte(name, 0); i >= 0 {
 		name = name[:i]
 	}
-	return string(name), sb[0x60]&0x4 != 0, nil
+	return string(name), dirty, nil
 }
 
 // volumeSyncFD holds an open directory fd on a mounted read-write named-volume ext4 filesystem (COR-02, REL-03,

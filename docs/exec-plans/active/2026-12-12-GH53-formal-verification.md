@@ -150,6 +150,16 @@ tightness witness in Z3). `.github/workflows/anneal.yml` now runs the strict
 `python3 -B verification/complete.py` gate (exit `0` only when all 31 targets,
 16 bounds, and 10 system goals are proved with zero counterexamples).
 
+### Phase 2 semantic hardening (2026-12-14)
+
+Following the initial completion checkpoint, five hardening deliverables were added:
+
+1. **Stabilised native CI (`verification/gobra.py`, PR #348 `fb50c41`)**: switched Gobra to `-XX:ActiveProcessorCount=2`, `--parseAndTypeCheckMode SEQUENTIAL`, `--assertTimeout 30000`, `--packageTimeout 120s`, deterministic `smt.random_seed=0` Z3 wrapper, and full process-group teardown (`0` orphan `z3` processes). Verified green post-merge on `main` (run `49344703100`).
+2. **Non-circular system compositions (`verification/compose.py`, `verification/policy.py`, PR #348)**: rewrote all ten `SYS-01`..`SYS-10` compositions over concrete typed domains (bitvectors, arrays, byte ledgers, lock ranks) under `prove_composition`, mechanically rejecting tautologies and checking individual necessity for every load-bearing component.
+3. **Production semantic verifiers**: added Kani symbolic proofs for `src/api/guards.rs` (`verification/api_guards.rs`), CBMC bounded model checking + 2 refuted semantic mutants on the patched `unfs3` C code (`verification/unfs_cbmc.py`), three new Gobra deductive Go proofs (`shim/internal/authz/decision.go`, `shim/cmd/vesper-console/ext4_check.go`, `shim/internal/task/ports_policy.go`), and hermetic `/bin/sh` execution of `vesper-memadmit`, `vesper-agent`, `vesper-vesperd`, and `vesper-microvm` (`verification/shell_semantic.py`).
+4. **Independent semantic mutation testing (`verification/mutate.py`, `make verify-mutations`)**: injects 25 semantic faults across all eight subsystems into isolated shadow workspaces and verifies a 100% (25/25) kill rate against Kani, CBMC, Gobra, compiled Rust/Go tests, and hermetic shell executions. Caught and fixed a real test blind spot in `shim/internal/dockersock/relay/relay_test.go` (`M-DRO-03` default `upstreamCloseGrace`).
+5. **Accepted assumptions register (`verification/assumptions.toml`, [assumptions.md](../../specs/formal/assumptions.md))**: machine-checked register of `TCB-1`..`TCB-8`, all 5 conditional guarantees, and all 16 accepted residual bounds, cross-checked on every run of `verification/run.py`.
+
 ### Earlier results
 
 The gate maps all 47 catalogue entries. TLC reached 496 lifecycle, seven

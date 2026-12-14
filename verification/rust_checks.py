@@ -154,14 +154,15 @@ def _valid_prt3(sources):
 
 def _valid_vpd1(sources):
     api = sources["src/api.rs"]
-    if "const BODY_LIMIT: usize = 2 * 1024 * 1024;" not in api:
+    guards = sources["src/api/guards.rs"]
+    if "pub const BODY_LIMIT: usize = 2 * 1024 * 1024;" not in guards:
         return False
     ha = _extract_fn(api, "async fn handle_all(")
     if not all(
         tok in ha
         for tok in (
             "error_response(\n            &state.firecracker_revision,",
-            "if declared.is_some_and(|n| n > BODY_LIMIT as u64)",
+            "if !body_within_limit(declared)",
             "axum::body::to_bytes(body, BODY_LIMIT).await",
             'StatusCode::PAYLOAD_TOO_LARGE,\n            "PayloadTooLarge",',
             "tokio::task::spawn_blocking(move || dispatch(task_state, task_method, uri, body))",
@@ -182,12 +183,10 @@ def _valid_vpd1(sources):
     if not (0 < not_found < act < pvm < drv < net < pmem < guard < inv < root_get):
         return False
     vsg = _extract_fn(api, "fn validate_state_guard(")
-    return all(
-        tok in vsg
-        for tok in (
-            "RouteSemantics::PreBoot if vm_state != VmState::PreBoot =>",
-            "RouteSemantics::PostBoot if vm_state == VmState::PreBoot =>",
-        )
+    return (
+        "state_guard_rejection(preboot_only, postboot_only, vm_state == VmState::PreBoot)" in vsg
+        and "Some(GuardRejection::PreBootRequired) =>" in vsg
+        and "Some(GuardRejection::PostBootRequired) =>" in vsg
     )
 
 
@@ -229,16 +228,16 @@ CHECKS = {
         ],
     ),
     "T-VPD-1": (
-        ["src/api.rs"],
+        ["src/api.rs", "src/api/guards.rs"],
         _valid_vpd1,
         [
-            ("src/api.rs", "const BODY_LIMIT: usize = 2 * 1024 * 1024;", "const BODY_LIMIT: usize = 1024;"),
-            ("src/api.rs", "if declared.is_some_and(|n| n > BODY_LIMIT as u64)", "if false"),
+            ("src/api/guards.rs", "pub const BODY_LIMIT: usize = 2 * 1024 * 1024;", "pub const BODY_LIMIT: usize = 1024;"),
+            ("src/api.rs", "if !body_within_limit(declared)", "if false"),
             ("src/api.rs", "axum::body::to_bytes(body, BODY_LIMIT).await", "axum::body::to_bytes(body, usize::MAX).await"),
             ("src/api.rs", '"InternalError",', '"PlainError",'),
             ("src/api.rs", "if let Some(message) = validate_state_guard(&state, route_match.template)", "if let Some(message) = Option::<String>::None"),
-            ("src/api.rs", "RouteSemantics::PreBoot if vm_state != VmState::PreBoot =>", "RouteSemantics::PreBoot if false =>"),
-            ("src/api.rs", "RouteSemantics::PostBoot if vm_state == VmState::PreBoot =>", "RouteSemantics::PostBoot if false =>"),
+            ("src/api.rs", "Some(GuardRejection::PreBootRequired) =>", "None =>"),
+            ("src/api.rs", "Some(GuardRejection::PostBootRequired) =>", "None =>"),
         ],
     ),
 }

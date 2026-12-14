@@ -8,7 +8,7 @@ last_reviewed: 2026-12-11
 
 This directory holds self-contained, proof-ready normative specifications for Vesper's security-critical and concurrency-critical subsystems. Every constant, regex, BNF grammar, arithmetic formula, state transition, and known bound is extracted directly from the implementation on `main` (verified 2026-12-11) so that a verification engineer can encode each subsystem in TLA+, Lean 4, Kani, or Verus without guessing undocumented behaviour.
 
-All specifications rely on the shared trusted computing base axioms (`TCB-1` through `TCB-8`) and adversary classes (`ADV-1` through `ADV-5`) defined in [security-model.md](../../security/security-model.md#tcb-axioms-and-adversary-classes).
+All specifications rely on the shared trusted computing base axioms (`TCB-1` through `TCB-8`) and adversary classes (`ADV-1` through `ADV-5`) defined in [security-model.md](../../security/security-model.md#tcb-axioms-and-adversary-classes). All accepted assumptions, conditional guarantees, and residual bounds are indexed in [assumptions.md](assumptions.md) and machine-checked via [assumptions.toml](../../../verification/assumptions.toml).
 
 ## Verification status
 

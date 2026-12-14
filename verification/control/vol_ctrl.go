@@ -125,14 +125,15 @@ func vol3() {
 		if _, err := f.ReadAt(sb, 1024); err != nil {
 			return "", false, fmt.Errorf("read the superblock: %w", err)
 		}
-		if sb[0x38] != 0x53 || sb[0x39] != 0xEF {
+		magicOK, dirty := ext4SuperblockCheck(sb[0x38], sb[0x39], sb[0x60])
+		if !magicOK {
 			return "", false, fmt.Errorf("no ext4 file system")
 		}
 		name := sb[0x78 : 0x78+16]
 		if i := bytes.IndexByte(name, 0); i >= 0 {
 			name = name[:i]
 		}
-		return string(name), sb[0x60]&0x4 != 0, nil
+		return string(name), dirty, nil
 	}`
 
 	const labelRule = `package volumes
@@ -145,8 +146,8 @@ func vol3() {
 		[]string{guest, vols},
 		[]string{guestRule, labelRule},
 		[]mutation{
-			{guest, `sb[0x38] != 0x53 || sb[0x39] != 0xEF`, `false`},
-			{guest, `sb[0x60]&0x4 != 0`, `false`},
+			{guest, `if !magicOK`, `if false`},
+			{guest, `return string(name), dirty, nil`, `return string(name), false, nil`},
 			{guest, `if label != v.Label`, `if false`},
 			{guest, `if v.ReadOnly && dirty`, `if false`},
 			{guest, `!volumeDevice.MatchString(v.Device) || v.Label == ""`, `false`},
@@ -279,9 +280,9 @@ func shm4() {
 			{sess, `return nil, fmt.Errorf("send config: %w", err)`, `return nil, fmt.Errorf("%w: send config: %w", ErrBeforeExec, err)`},
 			{sess, "if !strings.HasPrefix(line, \"STARTED \") {\n\t\treturn nil, fmt.Errorf(\"guest start p%d: %s\", port, line)", "if !strings.HasPrefix(line, \"STARTED \") {\n\t\treturn nil, fmt.Errorf(\"%w: guest start p%d: %s\", ErrBeforeExec, port, line)"},
 			{sess, `strings.HasPrefix(line, "ERROR ") || strings.HasPrefix(line, "FAIL ")`, `true`},
-			{task, `if errors.Is(err, backend.ErrBeforeExec) {`, `if true {`},
+			{task, `if shouldDiscardFreshDrive(t.Docker, t.builtDrive, t.Image != "", errors.Is(err, backend.ErrBeforeExec)) {`, `if true {`},
 			{task, "} else {\n\t\t\t\tt.builtDrive = false", "} else {\n\t\t\t\t_ = t.builtDrive"},
-			{task, "if errors.Is(err, backend.ErrBeforeExec) {\n\t\t\t\tdiscardUnusedDrive(t)", "if errors.Is(err, backend.ErrBeforeExec) {\n\t\t\t\t_ = t"},
+			{task, "if shouldDiscardFreshDrive(t.Docker, t.builtDrive, t.Image != \"\", errors.Is(err, backend.ErrBeforeExec)) {\n\t\t\t\tdiscardUnusedDrive(t)", "if shouldDiscardFreshDrive(t.Docker, t.builtDrive, t.Image != \"\", errors.Is(err, backend.ErrBeforeExec)) {\n\t\t\t\t_ = t"},
 		},
 		func(f *ast.File) bool {
 			switch f.Name.Name {
@@ -311,7 +312,7 @@ func shm4() {
 						continue
 					}
 					body := canonical(fn)
-					return strings.Contains(body, "if errors.Is(err, backend.ErrBeforeExec) {\n\t\t\t\tdiscardUnusedDrive(t)\n\t\t\t} else {\n\t\t\t\tt.builtDrive = false\n\t\t\t}")
+					return strings.Contains(body, "if shouldDiscardFreshDrive(t.Docker, t.builtDrive, t.Image != \"\", errors.Is(err, backend.ErrBeforeExec)) {\n\t\t\t\tdiscardUnusedDrive(t)\n\t\t\t} else {\n\t\t\t\tt.builtDrive = false\n\t\t\t}")
 				}
 				return false
 			}
