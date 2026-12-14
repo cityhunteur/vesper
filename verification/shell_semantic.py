@@ -172,7 +172,9 @@ def verify_agent_hermetic():
                 + f"\nhandlers() {{ {handler_expr}; }}\n"
                 + test_loop
             )
-            r = _run_sh(["/bin/sh", "-c", script], input_text=cmds)
+            # Alpine /bin/sh is BusyBox ash (supports `read -t`), whereas Debian/Ubuntu
+            # /bin/sh is dash (no `read -t`); run under bash for portable `read -t`.
+            r = _run_sh(["bash", "-c", script], input_text=cmds)
             if r.returncode != 0:
                 raise ValueError(f"T-VPD-2 session rc={r.returncode} err={r.stderr!r}")
             return r.stdout.splitlines()
