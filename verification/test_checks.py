@@ -289,3 +289,15 @@ proved (model) T-MEM-5 former guest reversal corrected
         for condition in [False, True]:
             with self.assertRaises(ValueError):
                 prove("control", BoolVal(condition), BoolVal(False))
+
+    def test_composition_rejects_tautology_and_circular_premise(self):
+        from z3 import Bool
+        from compose import prove_composition
+
+        p, q = Bool("p"), Bool("q")
+        # Tautological goal (holds from domain alone) must be rejected.
+        with self.assertRaisesRegex(ValueError, "tautological"):
+            prove_composition("taut", [p], [("c1", q)], p)
+        # Redundant / circular premise must be rejected.
+        with self.assertRaisesRegex(ValueError, "redundant or circular"):
+            prove_composition("dup", [], [("c1", p), ("c2", p)], p)

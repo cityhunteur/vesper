@@ -2,9 +2,12 @@
 
 import argparse
 import hashlib
-import re
+import os
 from pathlib import Path
+import re
 import shutil
+import signal
+import stat
 import subprocess
 import tempfile
 
@@ -51,48 +54,99 @@ CHECKS = {
 OUT = Path("target/verification")
 
 
-def check(jar, paths, violation=None):
+def _deterministic_z3(tmp_dir):
     z3 = shutil.which("z3")
     if not z3:
         raise SystemExit("Activate the z3-solver environment first")
+    wrapper = Path(tmp_dir) / "z3-deterministic"
+    wrapper.write_text(f'#!/bin/sh\nexec "{z3}" smt.random_seed=0 "$@"\n')
+    wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+    return str(wrapper)
+
+
+def _run_once(command, timeout=150):
+    proc = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, _ = proc.communicate(timeout=timeout)
+        return proc.returncode, stdout
+    except subprocess.TimeoutExpired as error:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            tail, _ = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            tail = ""
+        partial = error.stdout or ""
+        if isinstance(partial, bytes):
+            partial = partial.decode(errors="replace")
+        error.output = partial + (tail or "")
+        raise
+    finally:
+        # Reap any lingering child (e.g. z3) in the session process group.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def check(jar, paths, violation=None, tmp_dir=None):
+    z3_exe = _deterministic_z3(tmp_dir or paths[0].parent)
     command = [
         "java",
-        # Limit JVM parallelism to reduce timing variance on the
-        # quantified UDP payload proof. Keep the full solver checks.
-        "-XX:ActiveProcessorCount=1",
+        # Two JVM cores prevent Akka/Silicon I/O thread starvation on Java 25
+        # while sequential parsing/typechecking and a fixed Z3 seed keep runs
+        # deterministic without weakening any proof obligation.
+        "-XX:ActiveProcessorCount=2",
         "-Xss32m",
         "-Xmx3g",
         "-jar",
-        jar,
+        str(jar),
         "--overflow",
+        "--parseAndTypeCheckMode",
+        "SEQUENTIAL",
+        "--assertTimeout",
+        "30000",
+        "--packageTimeout",
+        "120s",
         "--z3Exe",
-        z3,
+        z3_exe,
         "-i",
-        *paths,
+        *map(str, paths),
     ]
-    try:
-        result = subprocess.run(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=150,
-        )
-    except subprocess.TimeoutExpired as error:
-        print((error.stdout or b"").decode(errors="replace"), flush=True)
-        raise
-    log = result.stdout
+    last_timeout = None
+    for attempt in (1, 2):
+        try:
+            returncode, log = _run_once(command, timeout=150)
+            break
+        except subprocess.TimeoutExpired as error:
+            last_timeout = error
+            print(error.output or "", flush=True)
+            if attempt == 1:
+                print(
+                    "Gobra timed out (transient JVM/Silicon stall); retrying once with clean process group",
+                    flush=True,
+                )
+    else:
+        raise last_timeout
     print(log, flush=True)
     if violation:
         ok = (
-            result.returncode == 1
+            returncode == 1
             and "Gobra found 1 error." in log
             and "Postcondition might not hold" in log
             and violation in log
         )
     else:
         ok = (
-            result.returncode == 0
+            returncode == 0
             and "Gobra found 0 errors." in log
             and "Verifying package" in log
         )
@@ -125,10 +179,10 @@ def run(name):
         source = file.read_text()
         if source.count(before) != 1:
             raise ValueError(f"review the {name} negative control")
-        check(jar, paths)
+        check(jar, paths, tmp_dir=tmp)
         print(f"Go {name} verified")
         file.write_text(source.replace(before, after))
-        check(jar, paths, violation)
+        check(jar, paths, violation, tmp_dir=tmp)
         print(f"Go {name} mutant rejected")
 
 
