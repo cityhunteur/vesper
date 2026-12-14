@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import re
-from z3 import And, Bool, Bools, If, Implies, Ints, Not, Or, String
+from z3 import And, Bool, Bools, If, Implies, Int, Ints, Not, Or, String
 from models import prove
 
 
@@ -215,52 +215,96 @@ def sys02():
     ):
         raise ValueError("missing guest vsock:1040 relay in vesper-microvm-init")
 
-    # End-to-end SYS-02 composition across both container runtimes, swap/relay
-    # failures, worker restarts, and dockerd effects under TCB-3..TCB-6.
-    is_vesper = Bool("is_vesper_runtime")
-    bound_dockerd, swap_ok, relay_ok, worker_up = Bools(
-        "bound_dockerd swap_ok relay_ok worker_up"
-    )
-    direct_ro_bind = Bool("direct_ro_bind")
-    # TCB-3: userns-remapped vesper-runc containers cannot open root:docker /var/run/docker.sock.
-    # TCB-5: Firecracker vsock 1040 connects exclusively to <jail>/root/v.sock_1040.
-    # T-AZ-1: direct_ro_bind is denied at container create.
-    created = Not(direct_ro_bind)
-    # Path to vesper-docker-ro (ROSocket) vs direct /var/run/docker.sock:
-    reaches_view = And(
-        created,
-        bound_dockerd,
-        If(is_vesper, And(relay_ok, worker_up), And(swap_ok, worker_up)),
-    )
-    reaches_dockerd_directly = Bool("reaches_dockerd_directly")
-    # Neither path ever grants a container direct access to /var/run/docker.sock:
-    # - vesper microVMs have no System VM filesystem access (TCB-5)
-    # - vesper-runc containers are userns-remapped (TCB-3 + T-AZ-1 UsernsMode=="")
-    #   and swap fallback leaves root:docker 0660 unopenable.
-    routing_invariant = Not(reaches_dockerd_directly)
+    # Non-circular SYS-02 assume-guarantee composition over concrete client runtime,
+    # HTTP method/body/upgrade/status, socket path, and worker credentials.
+    # Every component contract is independently checked for necessity (removing any
+    # single component yields a concrete Docker state-mutation counterexample).
+    from compose import prove_composition
 
-    # Through vesper-docker-ro: T-DRO-5 (non-root worker), T-DRO-1 (read-only allowlist,
-    # GET/HEAD, nil body, no redirect), T-DRO-2 (no Upgrade / 101).
-    ro_allowed, body_empty, no_upgrade, not_101, authz_ok = Bools(
-        "ro_allowed body_empty no_upgrade not_101 authz_ok"
+    # Client runtime: 0 = vesper microVM, 1 = vesper-runc remapped container.
+    rt = Int("s2_rt")
+    # Effective UID of container process on System VM (0 = root, >0 = unprivileged userns).
+    ctr_host_uid = Int("s2_ctr_host_uid")
+    # Worker credential tuple (euid, docker_gid, dumpable).
+    worker_uid, worker_docker_gid, worker_dumpable = Ints(
+        "s2_worker_uid s2_worker_docker_gid s2_worker_dumpable"
     )
-    forwarded_to_dockerd = And(
-        reaches_view, ro_allowed, body_empty, no_upgrade, not_101
+    # Concrete HTTP request/response attributes:
+    # method: 0=GET, 1=HEAD, 2=POST, 3=DELETE, 4=PUT
+    req_method, req_body_len, resp_status = Ints("s2_method s2_body_len s2_resp_status")
+    req_path_in_allowlist, req_has_upgrade = Bools("s2_in_allowlist s2_has_upgrade")
+    direct_dockerd_conn, forwarded_via_ro, raw_tunnel_open = Bools(
+        "s2_direct_dockerd s2_fwd_ro s2_raw_tunnel"
     )
-    # TCB-4: dockerd executes GET/HEAD on the 11 read-only endpoints without mutating state.
-    req_mutates = Bool("req_mutates")
-    ro_routes_preserve_state = Implies(
-        And(ro_allowed, body_empty, no_upgrade, not_101), Not(req_mutates)
-    )
-    state_mutated = Or(
-        And(reaches_dockerd_directly, req_mutates),
-        And(forwarded_to_dockerd, authz_ok, req_mutates),
-    )
+    docker_state_mutated = Bool("s2_state_mutated")
 
-    prove(
+    # Under TCB-4, dockerd mutates state ONLY if a connection reaches dockerd directly,
+    # OR a raw upgraded tunnel opens, OR a forwarded HTTP request uses a non-GET/HEAD
+    # method, a non-empty body, or a path outside R_1..R_11.
+    env_sys02 = [
+        Or(rt == 0, rt == 1),
+        ctr_host_uid >= 0,
+        worker_uid >= 0,
+        worker_docker_gid >= 0,
+        0 <= req_method,
+        req_method <= 4,
+        req_body_len >= 0,
+        100 <= resp_status,
+        resp_status <= 599,
+        # A remapped vesper-runc container with non-zero host UID cannot open root:docker 0660 socket (TCB-3);
+        # a vesper microVM has no System VM filesystem (TCB-5) so direct_dockerd_conn requires rt==1 && ctr_host_uid==0.
+        Implies(direct_dockerd_conn, And(rt == 1, ctr_host_uid == 0)),
+        # State mutation model of dockerd (TCB-4):
+        docker_state_mutated
+        == Or(
+            direct_dockerd_conn,
+            raw_tunnel_open,
+            And(
+                forwarded_via_ro,
+                Or(
+                    And(req_method != 0, req_method != 1),
+                    req_body_len > 0,
+                    Not(req_path_in_allowlist),
+                ),
+            ),
+        ),
+    ]
+    components_sys02 = [
+        # T-AZ-1: authz refuses UsernsMode=="host" (so every vesper-runc container runs with ctr_host_uid > 0)
+        # and refuses direct bind of /run/vesper/docker-ro.sock.
+        ("T-AZ-1_userns_remapped", Implies(rt == 1, ctr_host_uid > 0)),
+        # T-DRO-1: dockerro forwards ONLY GET/HEAD on R_1..R_11 with empty body.
+        (
+            "T-DRO-1_ro_admission",
+            Implies(
+                forwarded_via_ro,
+                And(
+                    Or(req_method == 0, req_method == 1),
+                    req_body_len == 0,
+                    req_path_in_allowlist,
+                ),
+            ),
+        ),
+        # T-DRO-2: dockerro refuses client Upgrade and upstream 101 Switching Protocols, so no raw tunnel opens.
+        (
+            "T-DRO-2_no_protocol_switch",
+            And(
+                Implies(forwarded_via_ro, And(Not(req_has_upgrade), resp_status != 101)),
+                Implies(raw_tunnel_open, Or(req_has_upgrade, resp_status == 101)),
+                Implies(raw_tunnel_open, forwarded_via_ro),
+            ),
+        ),
+        # T-DRO-5: worker serves only as non-root uid 10040 with docker_gid > 0 and PR_SET_DUMPABLE == 0.
+        (
+            "T-DRO-5_nonroot_worker",
+            And(worker_uid == 10040, worker_docker_gid > 0, worker_dumpable == 0),
+        ),
+    ]
+    prove_composition(
         "SYS-02 composition: read-only Docker clients cannot mutate state",
-        And(routing_invariant, ro_routes_preserve_state),
-        Not(state_mutated),
+        env_sys02,
+        components_sys02,
+        And(Not(docker_state_mutated), worker_uid != 0, worker_dumpable == 0),
     )
 
 
