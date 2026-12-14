@@ -9,6 +9,7 @@ INPUTS = {
     "T-AZ-1": (
         12,
         "shim/internal/authz/policy.go",
+        "shim/internal/authz/decision.go",
         "shim/internal/authz/server.go",
         "shim/internal/authz/defaultruntime.go",
         "shim/internal/authz/honesty.go",
@@ -99,6 +100,7 @@ INPUTS = {
     "T-VOL-3": (
         6,
         "shim/cmd/vesper-console/volumes_linux.go",
+        "shim/cmd/vesper-console/ext4_check.go",
         "shim/internal/volumes/volumes.go",
     ),
     "T-VOL-4": (
@@ -110,6 +112,7 @@ INPUTS = {
         6,
         "shim/internal/backend/session.go",
         "shim/internal/task/service.go",
+        "shim/internal/task/ports_policy.go",
     ),
     "T-MEM-2": (
         4,
@@ -129,6 +132,7 @@ INPUTS = {
     "T-SHM-3": (
         7,
         "shim/internal/task/service.go",
+        "shim/internal/task/ports_policy.go",
         "shim/cmd/vesper-console/serve_linux.go",
     ),
     "T-SHM-5": (

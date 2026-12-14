@@ -14,8 +14,10 @@ from callers import replay
 from oom import replay as replay_oom
 from rust_checks import replay as replay_rust
 from shell_checks import replay as replay_shell
+from shell_semantic import replay as replay_shell_semantic
 from standby import check_dispatch
 from unfs import replay_c as replay_unfs_c
+from unfs_cbmc import replay as replay_unfs_cbmc
 
 OUT = Path("target/verification")
 CHECKS = (
@@ -145,6 +147,10 @@ def validate_log(check, output):
             "verified non-circular (4 load-bearing components) SYS-09 composition: control-plane replies preserve the baseline contract",
             "proved (model) SYS-10 composition: finite requests retain capacity and can progress",
             "verified non-circular (5 load-bearing components) SYS-10 composition: finite requests retain capacity and can progress",
+            "T-MEM-1 hermetic vesper-memadmit execution verified (8 scenarios)",
+            "T-VPD-2 hermetic vesper-agent execution verified (6 scenarios)",
+            "T-VPD-3 hermetic vesper-vesperd execution verified (tap, /30 pool, 15 DENY4)",
+            "T-VOL-1 hermetic hard-link exclusivity verified (acquire, busy reject, release, re-acquire)",
         ),
         "standby": (
             "proved (model) T-SHM-1 arm before listen",
@@ -166,6 +172,13 @@ def validate_log(check, output):
         "contracts": (
             "T-UNFS-1 protected IDs and anchor eviction examples passed",
             "T-UNFS-2 patched prot_pair and prot_read examples passed",
+            "T-UNFS-1 T-UNFS-2 CBMC symbolic verification passed",
+            "T-UNFS-1 CBMC active-eviction mutant rejected",
+            "T-UNFS-2 CBMC parser mutant rejected",
+            "Go ext4 verified",
+            "Go ext4 mutant rejected",
+            "Go ports_policy verified",
+            "Go ports_policy mutant rejected",
             "test all_pinned_routes_are_reachable ... ok",
             "test documented_preboot_only_routes_reject_after_start ... ok",
             "test documented_postboot_only_routes_reject_before_start ... ok",
@@ -204,13 +217,19 @@ def validate_log(check, output):
             "Checking harness short_payloads",
             "Checking harness binding_addresses",
             "Checking harness peer_addresses",
+            "Checking harness body_limit_exact_boundary",
+            "Checking harness state_guard_complete_matrix",
+            "Checking harness memory_hotplug_bounds_sound_through_64gib",
             "2 successfully verified harnesses, 0 failures, 2 total",
+            "4 successfully verified harnesses, 0 failures, 4 total",
         ),
         "policy": (
             "Go policy verified",
             "Go policy mutant rejected",
             "Go worker verified",
             "Go worker mutant rejected",
+            "Go authz verified",
+            "Go authz mutant rejected",
             "proved (model) T-AZ-1 envelope exact bound",
             "proved (model) T-AZ-1 default deny",
             "proved (model) T-AZ-1 first matching check cannot be bypassed",
@@ -299,6 +318,7 @@ def log_record(check, log, registry):
         record["shm5_go"] = replay("T-SHM-5", output)
         record["vpd2"] = replay_shell("T-VPD-2", output)
         record["vpd3"] = replay_shell("T-VPD-3", output)
+        record["shell_semantic"] = replay_shell_semantic(output)
         record["bounds"] = check_bounds()
     if check == "wire":
         record["prt2_go"] = replay("T-PRT-2", output)
@@ -307,6 +327,7 @@ def log_record(check, log, registry):
         record["unfs1_c"] = replay_unfs_c("T-UNFS-1", output)
         record["unfs1_go"] = replay("T-UNFS-1", output)
         record["unfs2_c"] = replay_unfs_c("T-UNFS-2", output)
+        record["unfs_cbmc"] = replay_unfs_cbmc(output)
         record["unfs3"] = replay("T-UNFS-3", output)
         record["vol1"] = replay_shell("T-VOL-1", output)
         record["vol2"] = replay("T-VOL-2", output)
@@ -340,6 +361,34 @@ def proof_gaps(registry, certified):
         if missing:
             goals[key] = missing
     return dict(targets=targets, bounds=bounds, system=goals)
+
+
+def validate_assumptions_register(registry, targets, system_proofs):
+    reg_path = Path("verification/assumptions.toml")
+    doc_path = Path("docs/specs/formal/assumptions.md")
+    data = tomllib.loads(reg_path.read_text())
+    doc_text = doc_path.read_text()
+    tcb_ids = set(data["tcb"].keys())
+    if tcb_ids != {f"TCB-{i}" for i in range(1, 9)}:
+        raise ValueError("assumptions.toml missing TCB-1..TCB-8 entries")
+    if set(data["accepted_bounds"].keys()) != set(registry["bounds"].keys()):
+        raise ValueError("assumptions.toml accepted_bounds differs from obligations.toml bounds")
+    for aid in sorted(tcb_ids | set(data["conditional_guarantees"]) | set(data["accepted_bounds"])):
+        if f"`{aid}`" not in doc_text:
+            raise ValueError(f"assumptions.md missing documentation for {aid}")
+    for section in (targets, system_proofs):
+        for key, item in section.items():
+            for a in item.get("assumptions", ()):
+                if a not in tcb_ids:
+                    raise ValueError(f"{key}: undeclared assumption {a}")
+    return {
+        "register": str(reg_path),
+        "register_sha256": hashlib.sha256(reg_path.read_bytes()).hexdigest(),
+        "doc": str(doc_path),
+        "doc_sha256": hashlib.sha256(doc_path.read_bytes()).hexdigest(),
+        "conditional_guarantees": sorted(data["conditional_guarantees"].keys()),
+        "accepted_bounds": sorted(data["accepted_bounds"].keys()),
+    }
 
 
 def build_report(mode, registry, entries, results):
@@ -401,10 +450,15 @@ def build_report(mode, registry, entries, results):
     if "contracts" in results and "models" in results:
         targets["T-UNFS-1"] = {
             "c": results["contracts"]["unfs1_c"],
+            "cbmc": results["contracts"]["unfs_cbmc"],
             "go": results["contracts"]["unfs1_go"],
             "assumptions": ["TCB-1", "TCB-3", "TCB-4", "TCB-5", "TCB-6"],
         }
-        targets["T-UNFS-2"] = results["contracts"]["unfs2_c"]
+        targets["T-UNFS-2"] = {
+            "c": results["contracts"]["unfs2_c"],
+            "cbmc": results["contracts"]["unfs_cbmc"],
+            "assumptions": ["TCB-3", "TCB-6"],
+        }
         if "tla" in results:
             targets["T-UNFS-3"] = results["contracts"]["unfs3"]
             targets["T-VOL-1"] = results["contracts"]["vol1"]
@@ -436,7 +490,8 @@ def build_report(mode, registry, entries, results):
         targets["T-SHM-2"] = results["linux"]["shm2"]
     if "contracts" in results:
         targets["T-DRO-4"] = results["contracts"]["dro4"]
-        targets["T-VPD-1"] = results["contracts"]["vpd1"]
+        if "kani" in results:
+            targets["T-VPD-1"] = results["contracts"]["vpd1"]
     bound_dispositions = results["models"]["bounds"] if "models" in results else {}
     certified_all = certified | targets.keys() | bound_dispositions.keys()
     system_proofs = {}
@@ -537,11 +592,13 @@ def build_report(mode, registry, entries, results):
             "assumptions": ["TCB-1", "TCB-3", "TCB-4", "TCB-6"],
         }
     gaps = proof_gaps(registry, certified_all | system_proofs.keys())
+    assumptions_register = validate_assumptions_register(registry, targets, system_proofs)
     return dict(
         checked_components=sorted(certified),
         checked_targets=targets,
         bound_dispositions=bound_dispositions,
         checked_system=system_proofs,
+        assumptions_register=assumptions_register,
         outstanding=gaps,
         mode=mode,
         revision=subprocess.check_output(

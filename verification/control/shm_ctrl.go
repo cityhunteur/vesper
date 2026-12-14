@@ -133,6 +133,7 @@ func shm3() {
 		if t.Port == 0 {
 			return
 		}
+		releaseOK := false
 		if t.guestKnows {
 			if s.backend == nil {
 				return
@@ -141,6 +142,10 @@ func shm3() {
 				log.G(ctx).WithError(err).WithField("port", t.Port).Warn("exec session not released; its port is not reused")
 				return
 			}
+			releaseOK = true
+		}
+		if !canRecycleExecPort(t.Port, t.guestKnows, releaseOK) {
+			return
 		}
 		s.mu.Lock()
 		s.freePorts = append(s.freePorts, t.Port)
@@ -200,9 +205,9 @@ func shm3() {
 		[]string{taskRule, serveRule},
 		[]mutation{
 			{task, `nextPort: 1032`, `nextPort: 1028`},
-			{task, `else if s.nextPort > 65528`, `else if false`},
-			{task, `port, s.nextPort = s.nextPort, s.nextPort+4`, `port, s.nextPort = s.nextPort, s.nextPort+1`},
-			{task, `if t.guestKnows {`, `if false {`},
+			{task, `if !ok {`, `if false {`},
+			{task, `s.nextPort = newNext`, `_ = newNext`},
+			{task, `if !canRecycleExecPort(t.Port, t.guestKnows, releaseOK) {`, `if false {`},
 			{serve, "if port == 1028 {\n\t\twriteFail(conn, \"release\", \"workload-session\")", "if false {\n\t\twriteFail(conn, \"release\", \"workload-session\")"},
 			{serve, `if !fileExists(filepath.Join(dir, "status"))`, `if false`},
 			{serve, `if err := os.RemoveAll(dir); err != nil`, `if err := os.RemoveAll(dir); false`},
@@ -222,8 +227,9 @@ func shm3() {
 				case "NewService":
 					sawNew = strings.Contains(body, "nextPort: 1032")
 				case "Exec":
-					sawExec = strings.Contains(body, "if n := len(s.freePorts); n > 0 {\n\t\tport, s.freePorts = s.freePorts[n-1], s.freePorts[:n-1]\n\t} else if s.nextPort > 65528 {") &&
-						strings.Contains(body, "port, s.nextPort = s.nextPort, s.nextPort+4")
+					sawExec = strings.Contains(body, "port, newNext, fromFree, ok := nextExecPortStep(n > 0, topFree, s.nextPort)") &&
+						strings.Contains(body, "if !ok {") &&
+						strings.Contains(body, "s.nextPort = newNext")
 				}
 			}
 			return sawNew && sawExec

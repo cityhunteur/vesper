@@ -14,6 +14,7 @@ mod actions;
 mod balloon;
 mod boot_source;
 mod errors;
+mod guards;
 mod logger_metrics;
 mod machine_config;
 mod mmds;
@@ -27,6 +28,11 @@ use self::balloon::*;
 use self::boot_source::handle_put_boot_source;
 pub use self::errors::ErrorEnvelope;
 use self::errors::*;
+use self::guards::{
+    BODY_LIMIT, DEFAULT_MEMORY_HOTPLUG_BLOCK_SIZE_MIB, DEFAULT_MEMORY_HOTPLUG_SLOT_SIZE_MIB,
+    GuardRejection, HotplugConfigError, body_within_limit, check_memory_hotplug_bounds,
+    state_guard_rejection,
+};
 use self::logger_metrics::{handle_put_cpu_config, handle_put_logger, handle_put_metrics};
 use self::machine_config::{
     handle_patch_machine_config, handle_put_machine_config, machine_config_response,
@@ -43,8 +49,6 @@ use crate::api_matrix::{
 const DEFAULT_APP_NAME: &str = "Firecracker";
 const DEFAULT_INSTANCE_ID: &str = "anonymous-instance";
 const DEFAULT_MEM_SIZE_MIB: usize = 128;
-const DEFAULT_MEMORY_HOTPLUG_BLOCK_SIZE_MIB: usize = 2;
-const DEFAULT_MEMORY_HOTPLUG_SLOT_SIZE_MIB: usize = 128;
 const MAX_SUPPORTED_VCPUS: u8 = 32;
 const NETWORK_MTU_MIN: u16 = 68;
 #[derive(Debug, Clone)]
@@ -877,9 +881,6 @@ impl RouteTemplate {
     }
 }
 
-/// The largest request body, as axum's default limit was (TD-019).
-const BODY_LIMIT: usize = 2 * 1024 * 1024;
-
 /// The router's one handler. It reads the body itself, so a body over the limit or one that cannot be read gets an
 /// error envelope rather than axum's plain response (TD-019). The dispatch runs on tokio's blocking pool: handlers
 /// open caller-given host files, and a path that blocks (a FIFO, a stalled mount) must not stall other connections
@@ -907,7 +908,7 @@ async fn handle_all(
         .get(axum::http::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok());
-    if declared.is_some_and(|n| n > BODY_LIMIT as u64) {
+    if !body_within_limit(declared) {
         return envelope(
             StatusCode::PAYLOAD_TOO_LARGE,
             "PayloadTooLarge",
@@ -1944,44 +1945,52 @@ fn validate_state_guard(state: &Arc<AppState>, route: &RouteTemplate) -> Option<
         .read()
         .expect("vm state lock poisoned while reading");
 
-    match semantics {
-        RouteSemantics::Any | RouteSemantics::PreBootRuntime => None,
-        RouteSemantics::PreBoot if vm_state != VmState::PreBoot => {
+    let (preboot_only, postboot_only) = match semantics {
+        RouteSemantics::PreBoot => (true, false),
+        RouteSemantics::PostBoot => (false, true),
+        RouteSemantics::Any | RouteSemantics::PreBootRuntime => (false, false),
+    };
+    match state_guard_rejection(preboot_only, postboot_only, vm_state == VmState::PreBoot) {
+        Some(GuardRejection::PreBootRequired) => {
             Some(ACTION_NOT_SUPPORTED_POSTBOOT_MESSAGE.to_string())
         }
-        RouteSemantics::PostBoot if vm_state == VmState::PreBoot => {
+        Some(GuardRejection::PostBootRequired) => {
             Some(ACTION_NOT_SUPPORTED_PREBOOT_MESSAGE.to_string())
         }
-        _ => None,
+        None => None,
     }
 }
 
 /// Firecracker's `MemoryHotplugConfig::validate` (`vmm_config/memory_hotplug.rs` at the pinned revision): the same
 /// order and the same `displaydoc` texts, behind `VmmActionError::MemoryHotplugConfig`.
 fn validate_memory_hotplug_config(config: &MemoryHotplugConfig) -> Result<(), String> {
-    let why = if config.block_size_mib < DEFAULT_MEMORY_HOTPLUG_BLOCK_SIZE_MIB {
-        format!("Block size must not be lower than {DEFAULT_MEMORY_HOTPLUG_BLOCK_SIZE_MIB} MiB")
-    } else if !config.block_size_mib.is_power_of_two() {
-        "Block size must be a power of 2".to_string()
-    } else if config.slot_size_mib < DEFAULT_MEMORY_HOTPLUG_SLOT_SIZE_MIB {
-        format!("Slot size must not be lower than {DEFAULT_MEMORY_HOTPLUG_SLOT_SIZE_MIB} MiB")
-    } else if !config.slot_size_mib.is_multiple_of(config.block_size_mib) {
-        format!(
+    let why = match check_memory_hotplug_bounds(
+        config.block_size_mib,
+        config.slot_size_mib,
+        config.total_size_mib,
+    ) {
+        Ok(()) => return Ok(()),
+        Err(HotplugConfigError::BlockTooSmall) => {
+            format!("Block size must not be lower than {DEFAULT_MEMORY_HOTPLUG_BLOCK_SIZE_MIB} MiB")
+        }
+        Err(HotplugConfigError::BlockNotPowerOfTwo) => {
+            "Block size must be a power of 2".to_string()
+        }
+        Err(HotplugConfigError::SlotTooSmall) => {
+            format!("Slot size must not be lower than {DEFAULT_MEMORY_HOTPLUG_SLOT_SIZE_MIB} MiB")
+        }
+        Err(HotplugConfigError::SlotNotMultipleOfBlock) => format!(
             "Slot size must be a multiple of block size ({} MiB)",
             config.block_size_mib
-        )
-    } else if config.total_size_mib < config.slot_size_mib {
-        format!(
+        ),
+        Err(HotplugConfigError::TotalTooSmall) => format!(
             "Total size must not be lower than slot size ({} MiB)",
             config.slot_size_mib
-        )
-    } else if !config.total_size_mib.is_multiple_of(config.slot_size_mib) {
-        format!(
+        ),
+        Err(HotplugConfigError::TotalNotMultipleOfSlot) => format!(
             "Total size must be a multiple of slot size ({} MiB)",
             config.slot_size_mib
-        )
-    } else {
-        return Ok(());
+        ),
     };
     Err(format!("Memory hotplug config error: {why}"))
 }

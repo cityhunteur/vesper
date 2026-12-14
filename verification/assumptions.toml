@@ -1,0 +1,39 @@
+# Machine-checked register of all trust assumptions, conditional guarantees,
+# and explicitly accepted residual bounds across Vesper's formal verification.
+# Every assumption referenced in verification/run.py must be declared here and
+# documented in docs/specs/formal/assumptions.md.
+
+[tcb]
+TCB-1 = { source = "docs/security/security-model.md", summary = "macOS host kernel, Virtualization.framework, APFS, and loopback stack." }
+TCB-2 = { source = "docs/security/security-model.md", summary = "Signed vesper host binaries (vesper-vmlauncher, vesper-proxy, vesperd)." }
+TCB-3 = { source = "docs/security/security-model.md", summary = "System VM Linux 6.12 kernel (KVM, cgroup v2, namespaces, netfilter, tc, seccomp, flock, openat2, SO_PEERCRED, pidfd, OOM badness)." }
+TCB-4 = { source = "docs/security/security-model.md", summary = "Pinned System VM userspace, Go/Rust stdlib, dockerd, containerd, runc, socat, iptables, and OpenRC." }
+TCB-5 = { source = "docs/security/security-model.md", summary = "Firecracker v1.16.0 VMM and jailer isolation boundary (vsock CID routing, virtio-blk/net, chroot uid 10000/20000)." }
+TCB-6 = { source = "docs/security/security-model.md", summary = "Verified reproducible System VM rootfs image and pinned unfs3/Go/Rust binaries." }
+TCB-7 = { source = "docs/security/security-model.md", summary = "Guest Linux kernel and pre-workload vesper-console/initrd on /run tmpfs." }
+TCB-8 = { source = "docs/security/security-model.md", summary = "macOS virtio-fs host directory share transport." }
+
+[conditional_guarantees]
+CG-MEM-5 = { target = "T-MEM-5", decision = "D-141, D-142", condition = "Inside /sys/fs/cgroup/vesper-vms, services are excluded by TCB-3 and unreserved (+1000) outscores reserved (-500) for totalpages >= 2000 and reserved <= totalpages. Under global OOM, services (-900) outrank reserved guests while daemon - reserved < 400*S; runaway daemons above that margin stay killable rather than panicking the kernel.", status = "accepted" }
+CG-DRO-3 = { target = "T-DRO-3", decision = "D-127", condition = "16 finite slots remain reserved under max /events stream load (48/64); four colluding non-stream clients holding 16 keep-alive connections each can still saturate all 64 slots.", status = "accepted" }
+CG-SHM-1 = { target = "T-SHM-1", decision = "D-139", condition = "One-shot CONFIGURE finality trusts guest tmpfs O_CREAT|O_EXCL and pre-workload vesper-console execution (TCB-7).", status = "accepted" }
+CG-UNFS-1 = { target = "T-UNFS-1", decision = "D-140", condition = "Read-only non-mutation holds within store bounds (PROT_FIXED=256, PROT_SEEN=768, PROT_PATHS=64, PROT_ANCHORS=2048, PROT_LINKS=40), absent external host hardlinks, and outside the 1 s macOS host-replacement windows (T-UNFS-4/5/6).", status = "accepted" }
+CG-MEM-1 = { target = "T-MEM-1", decision = "D-108, D-135", condition = "Budget conservation excludes the test-reserve test hook and assumes concurrent guest memory allocations do not race past memory.current during cap writes (TCB-3).", status = "accepted" }
+
+[accepted_bounds]
+T-PRT-4 = { decision = "D-077", status = "accepted", summary = "UDP session flow IDs stay below 2^32 creations per uninterrupted session; session reset clears Flows and ABA cannot bypass loopback check." }
+T-PRT-5 = { decision = "D-077", status = "accepted", summary = "Indefinite kernel-blocked write without error affects liveness only, not loopback isolation." }
+T-AZ-4 = { decision = "D-120", status = "accepted", summary = "Unresolved rename-in-progress start fails closed when any non-vesper container holds an owned volume." }
+T-AZ-5 = { decision = "D-120", status = "accepted", summary = "Concurrent vesper vs vesper-runc start is outside sequential API linearization; create enforces stored disjointness and microvm launch enforces nlink==2." }
+T-AZ-6 = { decision = "D-120", status = "accepted", summary = "Authz statfs check is advisory; actual confinement is enforced by shim symlink resolution and vesper-unfs openat2(RESOLVE_NO_SYMLINKS|RESOLVE_NO_XDEV)." }
+T-AZ-7 = { decision = "D-120", status = "accepted", summary = "Dockerd >=1 MiB/non-JSON body omission fails closed on empty body; implicit restart policies are covered at create across stored containers." }
+T-UNFS-4 = { decision = "D-140", status = "accepted", summary = "Excluded 1 s macOS host-replacement window for RO file inside RW bind (TD-074)." }
+T-UNFS-5 = { decision = "D-140", status = "accepted", summary = "Excluded 1 s macOS host-replacement window for anchor-chain directory (TD-080)." }
+T-UNFS-6 = { decision = "D-140", status = "accepted", summary = "Excluded 1 s macOS host-replacement window for RO directory inside RW bind (TD-081)." }
+T-VOL-5 = { decision = "D-120", status = "accepted", summary = "Simultaneous mount contention can livelock racers (nlink >= 3 -> abort); single-writer safety holds unconditionally." }
+T-VOL-6 = { decision = "D-120", status = "accepted", summary = "RO named volumes claim the same nlink==2 link as RW volumes, disallowing concurrent multi-reader mounts while preserving safety." }
+T-DRO-6 = { decision = "D-127", status = "accepted", summary = "Unnamed Unix peers share one 16-slot bucket; non-container host processes use pid:<pid> (microVM relays remain capped at 8)." }
+T-MEM-6 = { decision = "D-135", status = "accepted", summary = "--snapshot-room books ceiling+outside against budget with memory.min=0 by design." }
+T-MEM-7 = { decision = "D-135", status = "accepted", summary = "FastDeleteDocker unlinks shim.<id> immediately (updating sum_bytes) and leaves memory.min conservative until the next vesper-memadmit call." }
+T-VPD-4 = { decision = "D-117", status = "accepted", summary = "Upstream DHCP changes apply on next net=nat launch; established conntrack flows follow Linux timeout defaults." }
+T-VPD-5 = { decision = "D-139", status = "accepted", summary = "HTTP pipelining on --backend systemvm resets the turn-clock heuristic on the first response; sequential Firecracker clients and model backend are unaffected." }

@@ -100,6 +100,9 @@ func TestRelay(t *testing.T) {
 
 func TestRelayReclaimsSlotsWhenUpstreamCloses(t *testing.T) {
 	prev := upstreamCloseGrace
+	if prev != time.Second {
+		t.Fatalf("default upstreamCloseGrace = %v, want 1s (T-DRO-4)", prev)
+	}
 	upstreamCloseGrace = 100 * time.Millisecond
 	t.Cleanup(func() { upstreamCloseGrace = prev })
 

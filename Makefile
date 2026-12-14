@@ -45,12 +45,16 @@ verify-models:
 	python3 -B verification/callers.py T-SHM-5
 	python3 -B verification/shell_checks.py T-VPD-2
 	python3 -B verification/shell_checks.py T-VPD-3
+	python3 -B verification/shell_semantic.py
 	python3 -B -m unittest discover -s verification
 	python3 -B verification/models.py
 	python3 -B verification/compose.py
 
 verify-contracts:
 	python3 -B verification/unfs.py
+	python3 -B verification/unfs_cbmc.py
+	python3 -B verification/gobra.py ext4
+	python3 -B verification/gobra.py ports_policy
 	python3 -B verification/callers.py T-UNFS-1
 	python3 -B verification/callers.py T-UNFS-3
 	python3 -B verification/callers.py T-VOL-2
@@ -88,6 +92,7 @@ verify-policy:
 	python3 -B verification/callers.py T-DRO-5
 	python3 -B verification/callers.py SYS-02
 	python3 -B verification/gobra.py worker
+	python3 -B verification/gobra.py authz
 	cd shim && go run ../verification/upgrade.go
 	python3 -B verification/gobra.py policy
 	python3 -B verification/policy.py
@@ -115,6 +120,11 @@ verify-kani:
 	mkdir -p target/verification
 	kani --target-dir target/verification --output-format terse verification/udp/kani.rs
 	kani --target-dir target/verification --output-format terse verification/addresses.rs
+	kani --target-dir target/verification --output-format terse verification/api_guards.rs
+
+verify-mutations:
+	mkdir -p target/verification
+	python3 -B verification/mutate.py
 
 verify-wire:
 	mkdir -p target/verification

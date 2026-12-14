@@ -443,7 +443,7 @@ func (s *Service) Start(ctx context.Context, r *taskAPI.StartRequest) (*taskAPI.
 			// COR-03: only discard a fresh root drive when failure is provably before guest runc execution.
 			// After READY (for example, a lost STARTED acknowledgement), the workload may already have
 			// written to the drive, so preserve it and clear builtDrive.
-			if errors.Is(err, backend.ErrBeforeExec) {
+			if shouldDiscardFreshDrive(t.Docker, t.builtDrive, t.Image != "", errors.Is(err, backend.ErrBeforeExec)) {
 				discardUnusedDrive(t)
 			} else {
 				t.builtDrive = false
@@ -750,6 +750,7 @@ func (s *Service) releasePort(ctx context.Context, id string, t *Task) {
 	if t.Port == 0 {
 		return
 	}
+	releaseOK := false
 	if t.guestKnows {
 		if s.backend == nil {
 			return
@@ -758,6 +759,10 @@ func (s *Service) releasePort(ctx context.Context, id string, t *Task) {
 			log.G(ctx).WithError(err).WithField("port", t.Port).Warn("exec session not released; its port is not reused")
 			return
 		}
+		releaseOK = true
+	}
+	if !canRecycleExecPort(t.Port, t.guestKnows, releaseOK) {
+		return
 	}
 	s.mu.Lock()
 	s.freePorts = append(s.freePorts, t.Port)
@@ -939,13 +944,19 @@ func (s *Service) Exec(ctx context.Context, r *taskAPI.ExecProcessRequest) (*emp
 		return nil, errgrpc.ToGRPCf(errdefs.ErrAlreadyExists, "exec %s exists", r.ExecID)
 	}
 	// A deleted exec's port first (TD-041); then the next unused one. 16,125 execs can be open at once.
-	var port uint32
-	if n := len(s.freePorts); n > 0 {
-		port, s.freePorts = s.freePorts[n-1], s.freePorts[:n-1]
-	} else if s.nextPort > 65528 {
+	n := len(s.freePorts)
+	var topFree uint32
+	if n > 0 {
+		topFree = s.freePorts[n-1]
+	}
+	port, newNext, fromFree, ok := nextExecPortStep(n > 0, topFree, s.nextPort)
+	if !ok {
 		return nil, errgrpc.ToGRPCf(errdefs.ErrResourceExhausted, "guest session ports exhausted: 16,125 execs are open")
+	}
+	if fromFree {
+		s.freePorts = s.freePorts[:n-1]
 	} else {
-		port, s.nextPort = s.nextPort, s.nextPort+4
+		s.nextPort = newNext
 	}
 	t := newTask(r.ExecID, parent.Bundle)
 	t.Config, t.Port = config, port

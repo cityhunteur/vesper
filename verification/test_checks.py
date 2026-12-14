@@ -301,3 +301,22 @@ proved (model) T-MEM-5 former guest reversal corrected
         # Redundant / circular premise must be rejected.
         with self.assertRaisesRegex(ValueError, "redundant or circular"):
             prove_composition("dup", [], [("c1", p), ("c2", p)], p)
+
+    def test_semantic_and_mutation_receipts_fail_closed(self):
+        from mutate import replay as replay_mutate
+        from run import validate_assumptions_register
+        from shell_semantic import replay as replay_shell_sem
+        from unfs_cbmc import replay as replay_cbmc
+
+        with self.assertRaisesRegex(ValueError, "T-UNFS-CBMC"):
+            replay_cbmc("stale output")
+        with self.assertRaisesRegex(ValueError, "SHELL-SEMANTIC"):
+            replay_shell_sem("stale output")
+        with self.assertRaisesRegex(ValueError, "MUTATION-SUITE"):
+            replay_mutate("stale output")
+        reg_meta = validate_assumptions_register(self.registry, {}, {})
+        self.assertEqual(len(reg_meta["accepted_bounds"]), 16)
+        with self.assertRaisesRegex(ValueError, "undeclared assumption"):
+            validate_assumptions_register(
+                self.registry, {"T-VPD-1": {"assumptions": ["TCB-999"]}}, {}
+            )

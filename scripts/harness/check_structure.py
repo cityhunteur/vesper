@@ -32,6 +32,7 @@ RULES: Dict[str, Set[str]] = {
     "src/api/balloon.rs": set(),
     "src/api/boot_source.rs": set(),
     "src/api/errors.rs": set(),
+    "src/api/guards.rs": set(),
     "src/api/logger_metrics.rs": set(),
     "src/api/machine_config.rs": set(),
     "src/api/mmds.rs": set(),
