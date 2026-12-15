@@ -88,3 +88,4 @@ if __name__ == "__main__":
     check("Progress", "EnforceStreamCap", "FiniteProgress", mutant_only=True, temporal=True)
     check("Progress", "EnforceControlReserve", "ControlProgress", mutant_only=True, temporal=True)
     check("Progress", "EnforceLockOrder", "LockProgress", mutant_only=True, temporal=True)
+    check("Progress", "EnforceDeadline", "DeadlineBound", mutant_only=True, temporal=False)

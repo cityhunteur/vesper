@@ -147,9 +147,9 @@ def validate_log(check, output):
             "verified non-circular (4 load-bearing components) SYS-09 composition: control-plane replies preserve the baseline contract",
             "proved (model) SYS-10 composition: finite requests retain capacity and can progress",
             "verified non-circular (5 load-bearing components) SYS-10 composition: finite requests retain capacity and can progress",
-            "T-MEM-1 hermetic vesper-memadmit execution verified (8 scenarios)",
+            "T-MEM-1 hermetic vesper-memadmit execution verified (10 scenarios)",
             "T-VPD-2 hermetic vesper-agent execution verified (6 scenarios)",
-            "T-VPD-3 hermetic vesper-vesperd execution verified (tap, /30 pool, 15 DENY4)",
+            "T-VPD-3 hermetic vesper-vesperd execution verified (tap, CIDR, pick_idx, /30 pool, 15 DENY4)",
             "T-VOL-1 hermetic hard-link exclusivity verified (acquire, busy reject, release, re-acquire)",
         ),
         "standby": (
@@ -269,6 +269,7 @@ def validate_log(check, output):
             "Progress-EnforceStreamCap-mutant expected temporal counterexample",
             "Progress-EnforceControlReserve-mutant expected temporal counterexample",
             "Progress-EnforceLockOrder-mutant expected temporal counterexample",
+            "Progress-EnforceDeadline-mutant expected counterexample",
         ),
     }
     for marker in markers.get(check, ()):
@@ -370,17 +371,74 @@ def proof_gaps(registry, certified):
     return dict(targets=targets, bounds=bounds, system=goals)
 
 
-def validate_assumptions_register(registry, targets, system_proofs):
+# Honest verification-method tier for every target so report.json and
+# complete.py never conflate AST/contract tests with deductive machine proofs.
+ASSURANCE_TIERS = {
+    "T-PRT-1": "deductive_and_smt",
+    "T-PRT-2": "deductive_and_smt",
+    "T-PRT-3": "model_and_contract_checks",
+    "T-DRO-1": "deductive_and_smt",
+    "T-DRO-2": "model_and_contract_checks",
+    "T-DRO-3": "model_and_contract_checks",
+    "T-DRO-4": "model_and_contract_checks",
+    "T-DRO-5": "deductive_and_smt",
+    "T-AZ-1": "model_and_contract_checks",
+    "T-AZ-2": "deductive_and_smt",
+    "T-AZ-3": "deductive_and_smt",
+    "T-UNFS-1": "bounded_symbolic",
+    "T-UNFS-2": "bounded_symbolic",
+    "T-UNFS-3": "model_and_contract_checks",
+    "T-VOL-1": "hermetic_execution_and_smt",
+    "T-VOL-2": "model_and_contract_checks",
+    "T-VOL-3": "deductive_and_smt",
+    "T-VOL-4": "model_and_contract_checks",
+    "T-MEM-1": "hermetic_execution_and_smt",
+    "T-MEM-2": "model_and_contract_checks",
+    "T-MEM-3": "model_and_contract_checks",
+    "T-MEM-4": "deductive_and_smt",
+    "T-MEM-5": "hermetic_execution_and_smt",
+    "T-SHM-1": "deductive_and_smt",
+    "T-SHM-2": "model_and_contract_checks",
+    "T-SHM-3": "deductive_and_smt",
+    "T-SHM-4": "deductive_and_smt",
+    "T-SHM-5": "model_and_contract_checks",
+    "T-VPD-1": "deductive_and_smt",
+    "T-VPD-2": "hermetic_execution_and_smt",
+    "T-VPD-3": "hermetic_execution_and_smt",
+}
+
+
+def validate_assumptions_register(registry, targets, system_proofs, *, reg_data=None):
     reg_path = Path("verification/assumptions.toml")
     doc_path = Path("docs/specs/formal/assumptions.md")
-    data = tomllib.loads(reg_path.read_text())
+    data = reg_data if reg_data is not None else tomllib.loads(reg_path.read_text())
     doc_text = doc_path.read_text()
     tcb_ids = set(data["tcb"].keys())
     if tcb_ids != {f"TCB-{i}" for i in range(1, 9)}:
         raise ValueError("assumptions.toml missing TCB-1..TCB-8 entries")
     if set(data["accepted_bounds"].keys()) != set(registry["bounds"].keys()):
         raise ValueError("assumptions.toml accepted_bounds differs from obligations.toml bounds")
-    for aid in sorted(tcb_ids | set(data["conditional_guarantees"]) | set(data["accepted_bounds"])):
+    expected_cgs = registry.get("conditional_guarantees", {})
+    if not expected_cgs:
+        raise ValueError("obligations.toml missing [conditional_guarantees] pin table")
+    actual_cgs = data.get("conditional_guarantees", {})
+    if set(actual_cgs.keys()) != set(expected_cgs.keys()):
+        raise ValueError(
+            "assumptions.toml conditional_guarantees differs from obligations.toml: "
+            f"missing={sorted(set(expected_cgs) - set(actual_cgs))} "
+            f"extra={sorted(set(actual_cgs) - set(expected_cgs))}"
+        )
+    for cg_id, pin in expected_cgs.items():
+        entry = actual_cgs[cg_id]
+        if entry.get("target") != pin["target"] or entry.get("target") not in registry["targets"]:
+            raise ValueError(f"{cg_id}: target mismatch against obligations.toml")
+        if (
+            not entry.get("decision")
+            or not entry.get("condition")
+            or entry.get("status") != "accepted"
+        ):
+            raise ValueError(f"{cg_id}: incomplete or unaccepted conditional guarantee entry")
+    for aid in sorted(tcb_ids | set(actual_cgs) | set(data["accepted_bounds"])):
         if f"`{aid}`" not in doc_text:
             raise ValueError(f"assumptions.md missing documentation for {aid}")
     for section in (targets, system_proofs):
@@ -393,7 +451,7 @@ def validate_assumptions_register(registry, targets, system_proofs):
         "register_sha256": hashlib.sha256(reg_path.read_bytes()).hexdigest(),
         "doc": str(doc_path),
         "doc_sha256": hashlib.sha256(doc_path.read_bytes()).hexdigest(),
-        "conditional_guarantees": sorted(data["conditional_guarantees"].keys()),
+        "conditional_guarantees": sorted(actual_cgs.keys()),
         "accepted_bounds": sorted(data["accepted_bounds"].keys()),
     }
 
@@ -602,9 +660,25 @@ def build_report(mode, registry, entries, results):
         }
     gaps = proof_gaps(registry, certified_all | system_proofs.keys())
     assumptions_register = validate_assumptions_register(registry, targets, system_proofs)
+    if set(ASSURANCE_TIERS.keys()) != set(registry["targets"].keys()):
+        raise ValueError("ASSURANCE_TIERS must classify every target in obligations.toml")
+    tier_counts = {}
+    for k in sorted(targets):
+        tier = ASSURANCE_TIERS[k]
+        tier_counts[tier] = tier_counts.get(tier, 0) + 1
+    cg_by_sys = {}
+    for cg_id, pin in registry["conditional_guarantees"].items():
+        for sys_id in pin.get("system", ()):
+            cg_by_sys.setdefault(sys_id, []).append(cg_id)
     return dict(
         checked_components=sorted(certified),
         checked_targets=targets,
+        assurance_tiers={k: ASSURANCE_TIERS[k] for k in sorted(targets)},
+        coverage_summary=dict(
+            tier_counts=tier_counts,
+            open_refinements={k: registry["remaining"][k] for k in sorted(targets)},
+            claim_level="conditional_assurance_with_documented_bounds",
+        ),
         bound_dispositions=bound_dispositions,
         checked_system=system_proofs,
         assumptions_register=assumptions_register,
@@ -619,7 +693,11 @@ def build_report(mode, registry, entries, results):
             sha256=hashlib.sha256(security.read_bytes()).hexdigest(),
         ),
         system={
-            key: dict(**goal, status="open" if key in gaps["system"] else "proved")
+            key: dict(
+                **goal,
+                status="open" if key in gaps["system"] else "verified_conditional",
+                conditional_guarantees=sorted(cg_by_sys.get(key, ())),
+            )
             for key, goal in registry["system"].items()
         },
         dirty=bool(subprocess.check_output(["git", "status", "--porcelain"])),

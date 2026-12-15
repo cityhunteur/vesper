@@ -80,7 +80,7 @@ MUTANTS = [
         "Some(SocketAddr::new(ip, port))",
         "dropped-loopback-guard",
         "rust-lib",
-        ("test result: FAILED.", "FAILED"),
+        ("test result: FAILED.", "ports::tests::plan_accepts_loopback_only_tcp ... FAILED"),
     ),
     (
         "M-PRT-02",
@@ -90,7 +90,7 @@ MUTANTS = [
         "len <= (MAX_PAYLOAD + 1) as u16",
         "off-by-one-payload",
         "rust-lib",
-        ("test result: FAILED.", "header_matches_wire_grammar_for_every_kind_and_length"),
+        ("test result: FAILED.", "header_matches_wire_grammar_for_every_kind_and_length ... FAILED"),
     ),
     (
         "M-PRT-03",
@@ -100,7 +100,7 @@ MUTANTS = [
         "n <= MaxPayload + 1",
         "off-by-one-payload",
         "go-udpframe",
-        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/udpframe"),
+        ("--- FAIL: TestBadFramesAreErrors",),
     ),
     (
         "M-PRT-04",
@@ -110,7 +110,7 @@ MUTANTS = [
         "Ok((kind, flow, Vec::new()))",
         "discarded-udp-payload",
         "rust-lib",
-        ("test result: FAILED.", "frames_round_trip_and_bad_frames_end_the_stream"),
+        ("test result: FAILED.", "frames_round_trip_and_bad_frames_end_the_stream ... FAILED"),
     ),
     (
         "M-PRT-05",
@@ -120,7 +120,7 @@ MUTANTS = [
         "return kind, flow, nil, nil",
         "discarded-udp-payload",
         "go-udpframe",
-        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/udpframe"),
+        ("--- FAIL: TestRoundTrip",),
     ),
     # 2. Docker read-only view (T-DRO-1..5)
     (
@@ -131,7 +131,7 @@ MUTANTS = [
         "if false {",
         "dropped-body-guard",
         "go-dockerro",
-        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/dockerro"),
+        ("--- FAIL: TestReadsPassAndTheRestStopsHere",),
     ),
     (
         "M-DRO-02",
@@ -141,7 +141,7 @@ MUTANTS = [
         "if false {",
         "dropped-101-guard",
         "go-dockerro",
-        ("--- FAIL:", "TestRefuseUpstreamProtocolSwitch"),
+        ("--- FAIL: TestRefuseUpstreamProtocolSwitch",),
     ),
     (
         "M-DRO-03",
@@ -151,7 +151,7 @@ MUTANTS = [
         "var upstreamCloseGrace = time.Hour",
         "grace-starvation",
         "go-relay",
-        ("--- FAIL:", "TestRelayReclaimsSlotsWhenUpstreamCloses"),
+        ("--- FAIL: TestRelayReclaimsSlotsWhenUpstreamCloses",),
     ),
     (
         "M-DRO-04",
@@ -161,7 +161,7 @@ MUTANTS = [
         "count == 1 && supplementary == docker\n}",
         "dropped-gid0-guard",
         "gobra-worker",
-        ("Gobra found 1 error.", "might not hold"),
+        ("Gobra found 1 error.", "Assertion ok =="),
     ),
     # 3. Docker authz plugin (T-AZ-1..3)
     (
@@ -172,7 +172,7 @@ MUTANTS = [
         "case false:",
         "dropped-privileged-guard",
         "go-authz",
-        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/authz"),
+        ("--- FAIL: TestCreateWithoutRuntimeGetsTheDefault",),
     ),
     (
         "M-AZ-02",
@@ -182,7 +182,7 @@ MUTANTS = [
         'if why := ""; why != "" {',
         "dropped-volume-owner-guard",
         "go-authz",
-        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/authz"),
+        ("--- FAIL: TestVesperNamedVolumes",),
     ),
     (
         "M-AZ-03",
@@ -192,7 +192,7 @@ MUTANTS = [
         "return !owned",
         "dropped-stored-disjoint-guard",
         "gobra-authz",
-        ("Gobra found 1 error.", "might not hold"),
+        ("Gobra found 1 error.", "Assertion ok =="),
     ),
     # 4. UNFS read-only shares (T-UNFS-1..3)
     (
@@ -203,7 +203,7 @@ MUTANTS = [
         "+\t\t\tif (0)",
         "dropped-active-eviction-guard",
         "cbmc-unfs",
-        ("VERIFICATION FAILED", "failed ("),
+        ("VERIFICATION FAILED", "prot_match(a_dev, a_ino)"),
     ),
     (
         "M-UNFS-02",
@@ -213,7 +213,7 @@ MUTANTS = [
         "+\tif (errno || *end != ' ')",
         "dropped-parser-digit-guard",
         "cbmc-unfs",
-        ("VERIFICATION FAILED", "failed ("),
+        ("VERIFICATION FAILED", "buf[i + 1] >= '0'"),
     ),
     # 5. Volumes (T-VOL-1..4)
     (
@@ -234,7 +234,7 @@ MUTANTS = [
         "if os.Remove(path) == nil {",
         "destructive-sweep",
         "go-volumes",
-        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/volumes"),
+        ("--- FAIL: TestSweep",),
     ),
     (
         "M-VOL-03",
@@ -244,7 +244,7 @@ MUTANTS = [
         "if false {",
         "dropped-dirty-ro-guard",
         "gobra-ext4",
-        ("Gobra found 1 error.", "might not hold"),
+        ("Gobra found 1 error.", "Assertion ok =="),
     ),
     # 6. Memory admission & OOM (T-MEM-1..5)
     (
@@ -275,7 +275,7 @@ MUTANTS = [
         "return m",
         "dropped-even-rounding",
         "go-bundle",
-        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/bundle"),
+        ("--- FAIL: TestReservedSizingIntervals",),
     ),
     (
         "M-MEM-04",
@@ -287,6 +287,26 @@ MUTANTS = [
         "shell-oom",
         ("ValueError: unexpected guest scores",),
     ),
+    (
+        "M-MEM-05",
+        "memadmit",
+        "systemvm/overlay/usr/local/bin/vesper-memadmit",
+        '      echo "ERR ledger: could not write memory ledger entry $e"\n      exit 1',
+        '      true',
+        "ignored-ledger-write-failure",
+        "shell-mem1",
+        ("ValueError: T-MEM-1 failed ledger write not rejected",),
+    ),
+    (
+        "M-MEM-06",
+        "memadmit",
+        "systemvm/overlay/usr/local/bin/vesper-memadmit",
+        '    reconcile_if_needed "$3" "$4" "$5" "$6"',
+        "    true",
+        "skipped-expired-cap-reconciliation",
+        "shell-mem1",
+        ("ValueError: T-MEM-1 expired reservation cap reconciliation failed on status",),
+    ),
     # 7. Shim & warm pool (T-SHM-1..5)
     (
         "M-SHM-01",
@@ -296,7 +316,7 @@ MUTANTS = [
         "return nil",
         "dropped-ready-publish",
         "gobra-standby",
-        ("Gobra found 1 error.", "might not hold"),
+        ("Gobra found 1 error.", "c.ready == (err == nil)"),
     ),
     (
         "M-SHM-02",
@@ -306,7 +326,7 @@ MUTANTS = [
         "if false {",
         "dropped-release-guard",
         "gobra-ports-policy",
-        ("Gobra found 1 error.", "might not hold"),
+        ("Gobra found 1 error.", "Assertion ok =="),
     ),
     (
         "M-SHM-03",
@@ -316,7 +336,7 @@ MUTANTS = [
         "return isDocker && builtDrive && hasImage",
         "dropped-errbeforeexec-guard",
         "go-task",
-        ("--- FAIL:", "TestStartDriveDiscardBoundary"),
+        ("--- FAIL: TestStartDriveDiscardBoundary",),
     ),
     # 8. Vesperd control plane & egress (T-VPD-1..3)
     (
@@ -357,7 +377,7 @@ MUTANTS = [
         'return error_response(\n            "wrong-revision",\n            StatusCode::NOT_FOUND,',
         "wrong-404-baseline-revision",
         "rust-api-404",
-        ("test result: FAILED.", "unknown_route_404_stamps_baseline_revision"),
+        ("test result: FAILED.", "unknown_route_404_stamps_baseline_revision ... FAILED"),
     ),
     (
         "M-VPD-05",
@@ -367,7 +387,7 @@ MUTANTS = [
         'baseline_firecracker_revision: "tampered".to_string(),',
         "tampered-error-envelope-revision",
         "rust-api-404",
-        ("test result: FAILED.", "error_paths_all_stamp_baseline_revision"),
+        ("test result: FAILED.", "error_paths_all_stamp_baseline_revision ... FAILED"),
     ),
 ]
 

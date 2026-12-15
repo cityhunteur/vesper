@@ -21,8 +21,11 @@ Admit(t) ==
   /\ pc' = NextPC(t, "slot")
   /\ UNCHANGED <<jail, ledger, lock, attempts, told, attached, links, live, flushed>>
 
-\* The ledger move can fail. The model assumes rollback succeeds before
-\* releasing mem.lock. Death inside either rename requires separate evidence.
+\* The ledger move can fail. Both rollback outcomes are modelled explicitly:
+\* (1) commit succeeds -> pc="guest";
+\* (2) ledger move fails and jail rollback succeeds -> pc="slot";
+\* (3) ledger move fails and jail rollback also fails -> pc="failed" (no guest
+\*     starts; slot stays booked until Reap cleans both newJail and slot).
 MoveJail(t) ==
   /\ pc[t] = "slot" /\ lock = {}
   /\ lock' = {t} /\ jail' = jail \cup {t} /\ pc' = NextPC(t, "moving")
@@ -31,6 +34,7 @@ CommitOrRollback(t) ==
   /\ pc[t] = "moving" /\ lock = {t} /\ lock' = {}
   /\ \/ /\ ledger' = ledger \cup {t} /\ jail' = jail /\ pc' = NextPC(t, "guest")
      \/ /\ ledger' = ledger /\ jail' = jail \ {t} /\ pc' = NextPC(t, "slot")
+     \/ /\ ledger' = ledger /\ jail' = jail /\ pc' = NextPC(t, "failed")
   /\ UNCHANGED <<attempts, told, attached, links, live, flushed>>
 
 Configure(t) ==
@@ -83,8 +87,8 @@ Next == \E t \in Tasks :
   \/ Attach(t) \/ Link(t) \/ Start(t) \/ Flush(t) \/ Stop(t) \/ Reap(t)
 
 Accounting == /\ Cardinality(Booked) <= Budget
-              /\ (lock = {} => jail = ledger)
-              /\ live \subseteq ledger /\ ledger \subseteq Booked
+              /\ \A t \in Tasks : (lock = {} /\ pc[t] # "failed") => ((t \in jail) <=> (t \in ledger))
+              /\ live \subseteq (jail \cap ledger) /\ ledger \subseteq Booked
 SingleWriter == Cardinality(live) <= 1
 Ordering == /\ attached \subseteq told /\ live \subseteq (links \cap attached)
             /\ \A t \in Tasks :

@@ -329,6 +329,12 @@ proved (model) T-MEM-5 former guest reversal corrected
             validate_assumptions_register(
                 self.registry, {"T-VPD-1": {"assumptions": ["TCB-999"]}}, {}
             )
+        # Dropping ANY conditional guarantee from assumptions.toml must fail register validation.
+        import tomllib
+        reg_copy = tomllib.loads(Path("verification/assumptions.toml").read_text())
+        reg_copy["conditional_guarantees"].pop("CG-MEM-5")
+        with self.assertRaisesRegex(ValueError, "conditional_guarantees differs"):
+            validate_assumptions_register(self.registry, {}, {}, reg_data=reg_copy)
 
     def test_mutation_classifier_rejects_compile_and_infra_errors(self):
         from mutate import classify_result
@@ -349,7 +355,17 @@ proved (model) T-MEM-5 former guest reversal corrected
             2,
             "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/authz [build failed]",
             "",
-            ("--- FAIL:",),
+            ("--- FAIL: TestVesperNamedVolumes",),
+        )
+        self.assertEqual(cls, "infra_error")
+
+        # Wrong failing test in the same package must NEVER be credited as a semantic kill.
+        cls, _ = classify_result(
+            "go-authz",
+            1,
+            "--- FAIL: TestUnrelatedFlake (0.00s)\nFAIL\tgithub.com/cityhunteur/vesper/shim/internal/authz",
+            "",
+            ("--- FAIL: TestVesperNamedVolumes",),
         )
         self.assertEqual(cls, "infra_error")
 
@@ -369,7 +385,7 @@ proved (model) T-MEM-5 former guest reversal corrected
             1,
             "unexpected internal exception",
             "",
-            ("Gobra found 1 error.", "might not hold"),
+            ("Gobra found 1 error.", "Assertion ok =="),
         )
         self.assertEqual(cls, "infra_error")
 
@@ -379,7 +395,7 @@ proved (model) T-MEM-5 former guest reversal corrected
             101,
             "test unknown_route_404_stamps_baseline_revision ... FAILED\ntest result: FAILED. 0 passed; 1 failed",
             "",
-            ("test result: FAILED.", "unknown_route_404_stamps_baseline_revision"),
+            ("test result: FAILED.", "unknown_route_404_stamps_baseline_revision ... FAILED"),
         )
         self.assertEqual(cls, "semantic_kill")
         self.assertIn("test result: FAILED.", detail)

@@ -167,3 +167,15 @@ T-VOL-4 = "Prove successful flush precedes every clean exit."
 T-VPD-1 = "Cover every model error path with deterministic baseline stamping."
 T-VPD-2 = "Relate actual handler counts and cleanup to the reservation invariant."
 T-VPD-3 = "Prove distinct lease allocation and actual egress filtering."
+
+# Mandatory conditional guarantees pinned against verification/assumptions.toml.
+# Deleting any entry from assumptions.toml fails register validation.
+[conditional_guarantees]
+CG-DRO-3 = { target = "T-DRO-3", system = ["SYS-10"] }
+CG-DRO-4 = { target = "T-DRO-4", system = ["SYS-10"] }
+CG-MEM-1 = { target = "T-MEM-1", system = ["SYS-06"] }
+CG-MEM-3 = { target = "T-MEM-3", system = ["SYS-06", "SYS-07"] }
+CG-MEM-5 = { target = "T-MEM-5", system = ["SYS-06"] }
+CG-SHM-1 = { target = "T-SHM-1", system = ["SYS-07"] }
+CG-UNFS-1 = { target = "T-UNFS-1", system = ["SYS-04"] }
+CG-UNFS-2 = { target = "T-UNFS-2", system = ["SYS-04"] }
