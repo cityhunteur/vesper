@@ -104,7 +104,7 @@ setup() { # OUTSIDE [RSHIM [RVESP]]
 # Sums of live entries: "BOOKED ENTRIES OUTSIDE RSHIM RVESP"; drops stale ones. Caller holds the lock. An entry is
 # "BYTES OUTSIDE RESERVED", or "BYTES OUTSIDE" / "BYTES" as earlier versions wrote it.
 committed() {
-  sum=0; n=0; out=0; rshim=0; rvesp=0; t=$(now)
+  sum=0; n=0; out=0; rshim=0; rvesp=0; pruned=0; t=$(now)
   for e in "$DIR"/*; do
     [ -f "$e" ] || continue
     name=${e##*/}; owner=${name%%.*}; id=${name#*.}
@@ -122,10 +122,20 @@ committed() {
       if [ "$owner" = shim ]; then rshim=$((rshim + er)); else rvesp=$((rvesp + er)); fi
     else
       rm -f "$e"
+      pruned=$((pruned + 1))
     fi
     bytes=""; eo=""; er=""
   done
-  echo "$sum $n $out $rshim $rvesp"
+  echo "$sum $n $out $rshim $rvesp $pruned"
+}
+
+reconcile_if_needed() { # OUTSIDE RSHIM RVESP PRUNED
+  [ -f "$PARENT/memory.max" ] || return 0
+  ri_want=$(( ( $(budget) - ${1:-0} ) / 65536 * 65536 ))
+  ri_cur=$(cat "$PARENT/memory.max" 2>/dev/null)
+  if [ "${4:-0}" -gt 0 ] || [ "$ri_cur" != "$ri_want" ]; then
+    setup "$1" "$2" "$3" >/dev/null 2>&1 || true
+  fi
 }
 
 # The ledger directory must be the caller's own, root's in the System VM: dockerd would create a missing one for a
@@ -142,13 +152,18 @@ case "$cmd" in
     case "$owner" in shim|vesperd) ;; *) echo "ERR usage: acquire shim|vesperd ID BYTES [OUTSIDE [RESERVED]]"; exit 2 ;; esac
     valid_id "$id" && digits "$bytes" && digits "$outside" && digits "$reserved" && [ "$outside" -le "$bytes" ] && [ "$reserved" -le "$((bytes - outside))" ] || { echo "ERR usage: acquire shim|vesperd ID BYTES [OUTSIDE [RESERVED]]"; exit 2; }
     with_lock
-    set -- $(committed); c=$1; o=$3; rshim=$4; rvesp=$5
+    set -- $(committed); c=$1; o=$3; rshim=$4; rvesp=$5; pruned=$6
+    init_o=$o; init_rshim=$rshim; init_rvesp=$rvesp
     # An entry for the same id that is still counted: refuse while its launch may be in progress (PENDING_S), else
     # it belongs to a microVM the caller has already found dead, and this admission replaces it.
     e="$DIR/$owner.$id"
     if [ -f "$e" ]; then
       age=$(( $(now) - $(stat -c %Y "$e" 2>/dev/null || echo 0) ))
-      [ "$age" -ge "$PENDING_S" ] || { echo "ERR busy: $owner $id was admitted ${age} s ago and may still be launching"; exit 1; }
+      if [ "$age" -lt "$PENDING_S" ]; then
+        [ "$pruned" -gt 0 ] && reconcile_if_needed "$init_o" "$init_rshim" "$init_rvesp" "$pruned"
+        echo "ERR busy: $owner $id was admitted ${age} s ago and may still be launching"
+        exit 1
+      fi
       read -r old oldo oldr < "$e" 2>/dev/null
       digits "${old:-}" && c=$((c - old))
       digits "${oldo:-}" && o=$((o - oldo))
@@ -158,20 +173,34 @@ case "$cmd" in
     fi
     tot=$(total); res=$(reserve); budget=$(budget)
     if [ $((c + bytes)) -gt "$budget" ]; then
+      [ "$pruned" -gt 0 ] && reconcile_if_needed "$init_o" "$init_rshim" "$init_rvesp" "$pruned"
       echo "ERR memory: a $bytes-byte booking would commit $((c + bytes)) of $budget bytes (MemTotal $tot less a $res-byte reserve); stop a microVM or lower the memory limit"
       exit 1
     fi
     if [ "$owner" = shim ]; then nrshim=$((rshim + reserved)); nrvesp=$rvesp; else nrshim=$rshim; nrvesp=$((rvesp + reserved)); fi
     # The cap goes down by this launch's outside bytes before the launch makes them, and memory.min rises for reserved guests.
     setup $((o + outside)) "$nrshim" "$nrvesp" || {
-      if [ "$?" = 2 ]; then
+      rc=$?
+      [ "$pruned" -gt 0 ] && reconcile_if_needed "$init_o" "$init_rshim" "$init_rvesp" "$pruned"
+      if [ "$rc" = 2 ]; then
         echo "ERR memory: current guest usage $su_used exceeds proposed cap $su_b"
       else
         echo "ERR parent: the memory cgroup $PARENT could not be made or capped; no microVM is admitted outside it"
       fi
       exit 1
     }
-    echo "$bytes $outside $reserved" > "$e"
+    tmp="$DIR/.$owner.$id.tmp.$$"
+    if ! { [ ! -d "$e" ] && [ ! -L "$e" ] \
+        && printf '%s %s %s\n' "$bytes" "$outside" "$reserved" > "$tmp" 2>/dev/null \
+        && [ "$(cat "$tmp" 2>/dev/null)" = "$bytes $outside $reserved" ] \
+        && mv -f "$tmp" "$e" 2>/dev/null \
+        && [ -f "$e" ] && [ ! -L "$e" ] \
+        && [ "$(cat "$e" 2>/dev/null)" = "$bytes $outside $reserved" ]; }; then
+      rm -f "$tmp"
+      setup "$init_o" "$init_rshim" "$init_rvesp" >/dev/null 2>&1
+      echo "ERR ledger: could not write memory ledger entry $e"
+      exit 1
+    fi
     echo "ADMIT $owner $id bytes=$bytes committed=$((c + bytes)) budget=$budget cap=$(cat "$PARENT/memory.max" 2>/dev/null) reserved=$((nrshim + nrvesp))" ;;
   release)
     owner=${1:-}; id=${2:-}
@@ -194,6 +223,7 @@ case "$cmd" in
     echo "PARENT path=$PARENT max=$(cat "$PARENT/memory.max")" ;;
   status)
     with_lock; set -- $(committed)
+    reconcile_if_needed "$3" "$4" "$5" "$6"
     tot=$(total); res=$(reserve)
     echo "MEMBUDGET total=$tot reserve=$res budget=$(budget) committed=$1 entries=$2 outside=$3 cap=$(cat "$PARENT/memory.max" 2>/dev/null) reserved=$(($4 + $5))" ;;
   test-reserve)

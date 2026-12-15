@@ -79,17 +79,24 @@ def _valid_mem1(sources):
             'echo "$su_rv" > "$PARENT/vesperd/memory.min"',
         )
     )
-    # acquire: argument bounds, with_lock, PENDING_S, budget check BEFORE setup BEFORE writing ledger entry.
+    # acquire: argument bounds, with_lock, PENDING_S, budget check BEFORE setup BEFORE atomic ledger write + rollback.
     a_start = ma.find("  acquire)")
     a_end = ma.find("  release)", a_start)
     acq = ma[a_start:a_end] if a_start >= 0 and a_end > a_start else ""
     arg_idx = acq.find('[ "$outside" -le "$bytes" ] && [ "$reserved" -le "$((bytes - outside))" ]')
     lock_idx = acq.find("with_lock", arg_idx) if arg_idx >= 0 else -1
-    pend_idx = acq.find('[ "$age" -ge "$PENDING_S" ] || { echo "ERR busy:', lock_idx) if lock_idx >= 0 else -1
+    pend_idx = acq.find('if [ "$age" -lt "$PENDING_S" ]; then', lock_idx) if lock_idx >= 0 else -1
     bud_idx = acq.find('if [ $((c + bytes)) -gt "$budget" ]; then', pend_idx) if pend_idx >= 0 else -1
     set_idx = acq.find('setup $((o + outside)) "$nrshim" "$nrvesp" || {', bud_idx) if bud_idx >= 0 else -1
-    wr_idx = acq.find('echo "$bytes $outside $reserved" > "$e"', set_idx) if set_idx >= 0 else -1
-    acq_ok = 0 < arg_idx < lock_idx < pend_idx < bud_idx < set_idx < wr_idx
+    wr_idx = acq.find('mv -f "$tmp" "$e" 2>/dev/null', set_idx) if set_idx >= 0 else -1
+    rb_idx = acq.find('echo "ERR ledger:', wr_idx) if wr_idx >= 0 else -1
+    admit_idx = acq.find('echo "ADMIT ', rb_idx) if rb_idx >= 0 else -1
+    acq_ok = 0 < arg_idx < lock_idx < pend_idx < bud_idx < set_idx < wr_idx < rb_idx < admit_idx
+    # status reconciles cap/min after pruning expired entries.
+    st_start = ma.find("  status)")
+    st_end = ma.find("  test-reserve)", st_start)
+    st_blk = ma[st_start:st_end] if st_start >= 0 and st_end > st_start else ""
+    status_ok = 'reconcile_if_needed "$3" "$4" "$5" "$6"' in st_blk
     # transfer: lock + exists + !exists + mv + touch -c.
     t_start = ma.find("  transfer)")
     t_end = ma.find("  setup)", t_start)
@@ -103,7 +110,7 @@ def _valid_mem1(sources):
             'mv "$DIR/$owner.$old_id" "$DIR/$owner.$new_id" && touch -c "$DIR/$owner.$new_id"',
         )
     )
-    return lock_ok and setup_ok and acq_ok and xfer_ok
+    return lock_ok and setup_ok and acq_ok and status_ok and xfer_ok
 
 
 def _valid_mem2(sources):
@@ -229,9 +236,11 @@ CHECKS = {
             ("systemvm/overlay/usr/local/bin/vesper-memadmit", '[ "$su_b" -gt 0 ] || return 1', "true"),
             ("systemvm/overlay/usr/local/bin/vesper-memadmit", '[ "$su_used" -le "$su_b" ] || return 2', "true"),
             ("systemvm/overlay/usr/local/bin/vesper-memadmit", '[ "$(cat "$PARENT/memory.max" 2>/dev/null)" = "$su_b" ] || return 1', "true"),
-            ("systemvm/overlay/usr/local/bin/vesper-memadmit", '[ "$age" -ge "$PENDING_S" ] || { echo "ERR busy:', 'true || { echo "ERR busy:'),
+            ("systemvm/overlay/usr/local/bin/vesper-memadmit", 'if [ "$age" -lt "$PENDING_S" ]; then', "if false; then"),
             ("systemvm/overlay/usr/local/bin/vesper-memadmit", 'if [ $((c + bytes)) -gt "$budget" ]; then', "if false; then"),
             ("systemvm/overlay/usr/local/bin/vesper-memadmit", '[ "$su_rt" -gt "$su_b" ] && su_rt=$su_b', "true"),
+            ("systemvm/overlay/usr/local/bin/vesper-memadmit", 'echo "ERR ledger:', 'echo "OK ledger:'),
+            ("systemvm/overlay/usr/local/bin/vesper-memadmit", 'reconcile_if_needed "$3" "$4" "$5" "$6"', "true"),
         ],
     ),
     "T-MEM-2": (

@@ -122,7 +122,7 @@ INPUTS = {
         "shim/internal/ctrns/ctrns.go",
     ),
     "T-MEM-3": (
-        6,
+        7,
         "shim/internal/backend/warm_handoff_linux.go",
     ),
     "T-SHM-2": (

@@ -130,12 +130,57 @@ def verify_memadmit_hermetic():
         # 7. Release removes entry and resets memory.min to 0.
         r = call("release", "shim", "vm2")
         if r.returncode != 0:
-            raise ValueError(f"T-MEM-1 release failed: {r.returncode} {r.stderr!r}")
+            raise ValueError(f"T-MEM-1 release failed: rc={r.returncode} err={r.stderr!r}")
         if (cg / "vesper-vms" / "memory.min").read_text().strip() != "0":
             raise ValueError("T-MEM-1 release did not clear memory.min")
 
-        # 8. Symlinked ledger directory fails closed with ERR lock.
+        # 8. Failed ledger write must fail closed with ERR ledger and roll back cap/memory.min.
         mem_dir = root / "run" / "vesper" / "mem"
+        cap_before = (cg / "vesper-vms" / "memory.max").read_text().strip()
+        blocker = mem_dir / "shim.failwrite"
+        blocker.mkdir()
+        r = call("acquire", "shim", "failwrite", "134217728", "67108864", "67108864")
+        blocker.rmdir()
+        if r.returncode != 1 or "ERR ledger:" not in r.stdout or "ADMIT " in r.stdout:
+            raise ValueError(f"T-MEM-1 failed ledger write not rejected: rc={r.returncode} out={r.stdout!r}")
+        if (cg / "vesper-vms" / "memory.max").read_text().strip() != cap_before:
+            raise ValueError("T-MEM-1 failed ledger write did not roll back memory.max")
+        if (cg / "vesper-vms" / "memory.min").read_text().strip() != "0":
+            raise ValueError("T-MEM-1 failed ledger write did not roll back memory.min")
+        if list(mem_dir.glob(".*.tmp.*")):
+            raise ValueError("T-MEM-1 failed ledger write leaked temp file")
+
+        # 9. Expired reservation (past PENDING_S, no cgroup/jail) reconciles memory.max == budget and memory.min == 0
+        #    on status AND on a refused acquire after pruning.
+        full_budget = (cg / "vesper-vms" / "memory.max").read_text().strip()
+        r = call("acquire", "shim", "exp1", "134217728", "67108864", "67108864")
+        if r.returncode != 0:
+            raise ValueError(f"T-MEM-1 exp1 acquire failed: {r.stdout!r}")
+        exp_file = mem_dir / "shim.exp1"
+        stale_ts = 1000000000
+        os.utime(exp_file, (stale_ts, stale_ts))
+        r = call("status")
+        if r.returncode != 0 or f"cap={full_budget}" not in r.stdout or "outside=0" not in r.stdout or "reserved=0" not in r.stdout:
+            raise ValueError(f"T-MEM-1 expired reservation cap reconciliation failed on status: {r.stdout!r}")
+        if (cg / "vesper-vms" / "memory.max").read_text().strip() != full_budget:
+            raise ValueError("T-MEM-1 expired reservation left stale memory.max after status")
+        if (cg / "vesper-vms" / "memory.min").read_text().strip() != "0":
+            raise ValueError("T-MEM-1 expired reservation left stale memory.min after status")
+
+        # Also verify reconciliation when an expired entry is pruned during a refused over-budget acquire.
+        r = call("acquire", "shim", "exp2", "134217728", "67108864", "67108864")
+        if r.returncode != 0:
+            raise ValueError(f"T-MEM-1 exp2 acquire failed: {r.stdout!r}")
+        os.utime(mem_dir / "shim.exp2", (stale_ts, stale_ts))
+        r = call("acquire", "shim", "toobig", "9999999999", "0", "0")
+        if r.returncode != 1 or "ERR memory:" not in r.stdout:
+            raise ValueError(f"T-MEM-1 over-budget refusal after expiry failed: {r.stdout!r}")
+        if (cg / "vesper-vms" / "memory.max").read_text().strip() != full_budget:
+            raise ValueError("T-MEM-1 expired reservation left stale memory.max after refused acquire")
+        if (cg / "vesper-vms" / "memory.min").read_text().strip() != "0":
+            raise ValueError("T-MEM-1 expired reservation left stale memory.min after refused acquire")
+
+        # 10. Symlinked ledger directory fails closed with ERR lock.
         other_dir = root / "run" / "vesper" / "other"
         other_dir.mkdir()
         mem_dir.rmdir()
@@ -144,7 +189,7 @@ def verify_memadmit_hermetic():
         if r.returncode != 1 or "ERR lock:" not in r.stdout:
             raise ValueError(f"T-MEM-1 symlinked $DIR not rejected: {r.returncode} {r.stdout!r}")
 
-    print("T-MEM-1 hermetic vesper-memadmit execution verified (8 scenarios)")
+    print("T-MEM-1 hermetic vesper-memadmit execution verified (10 scenarios)")
 
 
 def verify_agent_hermetic():
@@ -216,18 +261,49 @@ def verify_agent_hermetic():
 
 
 def verify_vesperd_hermetic():
-    """T-VPD-3: execute actual vesper-vesperd valid_id, valid_tap, veth_ip, and DENY4 in /bin/sh."""
+    """T-VPD-3: execute actual vesper-vesperd tap, CIDR, tapaddr_check, pick_idx, veth_ip, and DENY4."""
     vpd_text = (BIN / "vesper-vesperd").read_text()
-    # Extract constants + helper definitions up to ensure_dirs() and DENY4/POOL_SIZE/NAT_FLOWS/veth_ip.
     lines = []
     for line in vpd_text.splitlines():
-        if line.startswith(("MAX_TAPS=", "DENY4=", "POOL_SIZE=", "NAT_FLOWS=", "veth_ip()")):
+        if line.startswith(
+            (
+                "MAX_TAPS=",
+                "DENY4=",
+                "POOL_SIZE=",
+                "NAT_FLOWS=",
+                "digits()",
+                "int2ip()",
+                "mask_of()",
+                "veth_ip()",
+                "net_idx()",
+                "vpd_links()",
+            )
+        ):
             lines.append(line)
-    for fn in ("valid_id() {", "valid_tap() {"):
+    for fn in (
+        "valid_id() {",
+        "valid_tap() {",
+        "ip2int() {",
+        "cidr_net() {",
+        "cidr_overlap() {",
+        "cidr_in() {",
+        "tapaddr_check() {",
+        "pick_idx() {",
+    ):
         s = vpd_text.index(fn)
         e = vpd_text.index("\n}", s) + 2
         lines.append(vpd_text[s:e])
-    harness = "\n".join(lines) + r"""
+    with tempfile.TemporaryDirectory(prefix="vesper-vpd3-") as td:
+        netdir = Path(td) / "net"
+        netdir.mkdir()
+        cursor = Path(td) / "net.cursor"
+        harness = (
+            "\n".join(lines)
+            + f"""
+NETDIR="{netdir}"
+NAT_CURSOR="{cursor}"
+eth0_subnet() {{ echo "10.200.0.0/24"; }}
+resolver4() {{ echo "10.50.0.53"; }}
 echo "CONST $MAX_TAPS $POOL_SIZE $NAT_FLOWS"
 echo "DENY4_COUNT $(set -- $DENY4; echo $#)"
 echo "DENY4_VAL $DENY4"
@@ -242,8 +318,31 @@ echo "IP_1 $(veth_ip 1 1) $(veth_ip 1 2)"
 echo "IP_63 $(veth_ip 63 1) $(veth_ip 63 2)"
 echo "IP_64 $(veth_ip 64 1) $(veth_ip 64 2)"
 echo "IP_LAST $(veth_ip 16383 1) $(veth_ip 16383 2)"
+
+# Verify tapaddr_check rejects non-RFC1918, bad prefixes, network/broadcast addrs, and reserved overlaps.
+for bad_gw in "8.8.8.1/24" "10.0.0.1/8" "10.0.0.1/31" "10.1.0.0/24" "10.1.0.255/24" "172.17.0.1/24" "198.18.0.1/24" "10.200.0.1/24" "10.50.0.1/24"; do
+  if tapaddr_check "$bad_gw" >/dev/null 2>&1; then echo "BAD_GW_ACCEPTED $bad_gw"; exit 1; fi
+done
+for good_gw in "10.99.0.1/24" "192.168.77.1/30"; do
+  if ! tapaddr_check "$good_gw" >/dev/null 2>&1; then echo "GOOD_GW_REJECTED $good_gw"; exit 1; fi
+done
+
+# Verify pick_idx skips NETDIR records + live vpd links, rotates, wraps, and fails closed when full.
+POOL_SIZE=4
+vpd_links() {{ echo "2"; }}
+echo "idx=1 policy=nat" > "$NETDIR/lease1"
+i1=$(pick_idx) || exit 1
+echo "idx=$i1 policy=nat" > "$NETDIR/lease_a"
+i2=$(pick_idx) || exit 1
+echo "idx=$i2 policy=nat" > "$NETDIR/lease_b"
+echo "PICKED $i1 $i2"
+if pick_idx >/dev/null 2>&1; then echo "FULL_POOL_ACCEPTED"; exit 1; fi
+rm -f "$NETDIR/lease_a"
+i3=$(pick_idx) || exit 1
+echo "REUSED $i3"
 """
-    r = _run_sh(["/bin/sh", "-e", "-c", harness])
+        )
+        r = _run_sh(["/bin/sh", "-u", "-c", harness])
     if r.returncode != 0:
         raise ValueError(f"T-VPD-3 hermetic execution failed: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
     out = r.stdout.splitlines()
@@ -255,6 +354,8 @@ echo "IP_LAST $(veth_ip 16383 1) $(veth_ip 16383 2)"
         "IP_63 198.18.0.253 198.18.0.254",
         "IP_64 198.18.1.1 198.18.1.2",
         "IP_LAST 198.18.255.253 198.18.255.254",
+        "PICKED 0 3",
+        "REUSED 0",
     ]
     for item in expected:
         if item not in out:
@@ -269,7 +370,7 @@ echo "IP_LAST $(veth_ip 16383 1) $(veth_ip 16383 2)"
     }
     if prefixes != required_rfc6890:
         raise ValueError(f"T-VPD-3 DENY4 mismatch: {prefixes ^ required_rfc6890}")
-    print("T-VPD-3 hermetic vesper-vesperd execution verified (tap, /30 pool, 15 DENY4)")
+    print("T-VPD-3 hermetic vesper-vesperd execution verified (tap, CIDR, pick_idx, /30 pool, 15 DENY4)")
 
 
 def verify_vol1_hermetic():

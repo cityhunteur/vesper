@@ -674,8 +674,10 @@ def mem_and_sys06():
     )
     admitted = Bool("s6_admitted")
     # Warm transfer state (under mem.lock):
-    jail_rename_ok, ledger_rename_ok = Bools("s6_jail_ren_ok s6_ledger_ren_ok")
-    rolled_back = Bool("s6_rolled_back")
+    jail_rename_ok, ledger_rename_ok, rollback_ok = Bools(
+        "s6_jail_ren_ok s6_ledger_ren_ok s6_rollback_ok"
+    )
+    mtime_refreshed, handoff_aborted = Bools("s6_mtime_refreshed s6_handoff_aborted")
     # Sizing & OOM state:
     vcpus, guest_mem_mib = Ints("s6_vcpus s6_guest_mem_mib")
     total_pages, normal_rss, res_rss, svc_rss = Ints(
@@ -691,8 +693,14 @@ def mem_and_sys06():
 
     sum_bytes_next = If(admitted, sum_bytes + req_bytes, sum_bytes)
     sum_out_next = If(admitted, sum_out + req_out, sum_out)
-    # Ledger + jail liveness after transfer attempt:
-    slot_live_after = Or(Not(jail_rename_ok), And(Not(ledger_rename_ok), rolled_back))
+    # Ledger + jail liveness after transfer attempt (including failed rollback!):
+    # Either slot stays live (jail didn't move, or rolled back, or failed rollback refreshed
+    # src mtime and aborted handoff for cleanup), OR id is live (both renames succeeded).
+    slot_live_after = Or(
+        Not(jail_rename_ok),
+        And(Not(ledger_rename_ok), rollback_ok),
+        And(Not(ledger_rename_ok), Not(rollback_ok), mtime_refreshed, handoff_aborted),
+    )
     id_live_after = And(jail_rename_ok, ledger_rename_ok)
 
     mem_violated = Bool("s6_mem_violated")
@@ -748,10 +756,15 @@ def mem_and_sys06():
                 min_top == If(min_fc + min_vpd > cap_next, cap_next, min_fc + min_vpd),
             ),
         ),
-        # T-MEM-3: transferJailAndMemAdmit rolls back jail rename if ledger rename fails.
+        # T-MEM-3: transferJailAndMemAdmit attempts jail rollback on ledger rename failure;
+        # if rollback also fails, it refreshes src mtime under mem.lock and returns error
+        # (aborting handoff so cleanup reaps both newJail and the standby slot without budget loss).
         (
             "T-MEM-3_atomic_transfer_rollback",
-            Implies(And(jail_rename_ok, Not(ledger_rename_ok)), rolled_back),
+            Implies(
+                And(jail_rename_ok, Not(ledger_rename_ok), Not(rollback_ok)),
+                And(mtime_refreshed, handoff_aborted),
+            ),
         ),
         # T-MEM-4: SizeOf produces an even guest memory size >= 256 + 8*(vcpus - 1).
         (
@@ -796,7 +809,9 @@ def shm_and_sys07():
     drive_discarded, guest_ran, err_before_exec = Bools(
         "s7_drive_discarded s7_guest_ran s7_err_before_exec"
     )
-    jail_ren_ok, ledger_ren_ok, rolled_back = Bools("s7_jail_ren s7_ledger_ren s7_rolled_back")
+    jail_ren_ok, ledger_ren_ok, rollback_ok, handoff_aborted, mtime_ref = Bools(
+        "s7_jail_ren s7_ledger_ren s7_rollback_ok s7_handoff_aborted s7_mtime_ref"
+    )
 
     guest_dir_next = If(released_ok, Store(guest_dir_alive, port, False), guest_dir_alive)
     free_ports_next = If(pushed_free, Store(in_free_ports, port, True), in_free_ports)
@@ -821,7 +836,7 @@ def shm_and_sys07():
             And(free_ports_next[port], guest_dir_next[port]),
             And(pushed_free, port == 1028),
             And(drive_discarded, guest_ran),
-            And(jail_ren_ok, Not(ledger_ren_ok), Not(rolled_back)),
+            And(jail_ren_ok, Not(ledger_ren_ok), Not(rollback_ok), Not(And(handoff_aborted, mtime_ref))),
         ),
     ]
     components_sys07 = [
@@ -843,8 +858,15 @@ def shm_and_sys07():
         ),
         # T-SHM-4: Start error discards drive only on ErrBeforeExec.
         ("T-SHM-4_drive_boundary", Implies(drive_discarded, err_before_exec)),
-        # T-MEM-3: warm handoff rolls back jail rename if ledger rename fails.
-        ("T-MEM-3_handoff_rollback", Implies(And(jail_ren_ok, Not(ledger_ren_ok)), rolled_back)),
+        # T-MEM-3: warm handoff attempts rollback on ledger rename failure; if rollback also fails,
+        # it refreshes src mtime under mem.lock and aborts handoff for cleanup without starting guest.
+        (
+            "T-MEM-3_handoff_rollback",
+            Implies(
+                And(jail_ren_ok, Not(ledger_ren_ok), Not(rollback_ok)),
+                And(handoff_aborted, mtime_ref),
+            ),
+        ),
     ]
     prove_composition(
         "SYS-07 composition: tasks preserve execution and session identity",

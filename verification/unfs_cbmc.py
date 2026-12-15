@@ -104,6 +104,36 @@ int main(void) {
         assert(saw_space == 1);
     }
 
+    /* 1b. T-UNFS-2: 64-bit ULLONG_MAX / ERANGE overflow boundary in BOTH fields. */
+    char ovf1[24] = "18446744073709551615 1";
+    unsigned char d1 = nondet_uchar();
+    if (d1 >= '0' && d1 <= '9') {
+        ovf1[19] = (char)d1;
+        uint64 od = 0, oi = 0;
+        int ok1 = prot_pair(ovf1, &od, &oi);
+        if (d1 <= '5') {
+            assert(ok1 == 1);
+            assert(od == 18446744073709551610ULL + (uint64)(d1 - '0'));
+            assert(oi == 1ULL);
+        } else {
+            assert(ok1 == 0);
+        }
+    }
+    char ovf2[24] = "1 18446744073709551615";
+    unsigned char d2 = nondet_uchar();
+    if (d2 >= '0' && d2 <= '9') {
+        ovf2[21] = (char)d2;
+        uint64 od = 0, oi = 0;
+        int ok2 = prot_pair(ovf2, &od, &oi);
+        if (d2 <= '5') {
+            assert(ok2 == 1);
+            assert(od == 1ULL);
+            assert(oi == 18446744073709551610ULL + (uint64)(d2 - '0'));
+        } else {
+            assert(ok2 == 0);
+        }
+    }
+
     /* 2. T-UNFS-1: prot_remember preserves active entries and respects PROT_SEEN. */
     prot_fixed = 0;
     prot_nseen = 0;
@@ -203,7 +233,7 @@ def _run_cbmc(cbmc, c_source, expect_fail=False):
                 "--pointer-check",
                 "--signed-overflow-check",
                 "--unwind",
-                "10",
+                "26",
                 "--unwinding-assertions",
                 str(src),
             ],
@@ -217,7 +247,8 @@ def _run_cbmc(cbmc, c_source, expect_fail=False):
                 raise ValueError(f"CBMC mutant unexpectedly passed:\n{out[-1200:]}")
         else:
             if res.returncode != 0 or "VERIFICATION SUCCESSFUL" not in out:
-                raise ValueError(f"CBMC verification failed:\n{out[-1200:]}")
+                fails = "\n".join(l for l in out.splitlines() if "FAILURE" in l)
+                raise ValueError(f"CBMC verification failed:\n{fails}\n{out[-600:]}")
 
 
 def run():

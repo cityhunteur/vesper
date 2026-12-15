@@ -70,6 +70,20 @@ def validate_components(folder):
         )
         if not all(marker in output for marker in markers):
             raise ValueError(f"Gobra evidence mismatch for {check}")
+    # Verify TLC Progress timed-deadline & temporal-liveness artifacts directly.
+    progress_log = (folder / "Progress.log").read_text()
+    if "Model checking completed. No error" not in progress_log:
+        raise ValueError("TLC Progress.log missing clean completion")
+    for mutant, expect in (
+        ("Progress-GraceReclaims-mutant.log", ("Temporal properties were violated.",)),
+        ("Progress-EnforceStreamCap-mutant.log", ("Temporal properties were violated.",)),
+        ("Progress-EnforceControlReserve-mutant.log", ("Temporal properties were violated.",)),
+        ("Progress-EnforceLockOrder-mutant.log", ("Temporal properties were violated.", "Deadlock reached.")),
+        ("Progress-EnforceDeadline-mutant.log", ("Invariant DeadlineBound is violated",)),
+    ):
+        text = (folder / mutant).read_text()
+        if not any(tok in text for tok in expect):
+            raise ValueError(f"TLC mutant artifact mismatch for {mutant}")
 
 
 def audit(folder):
@@ -101,6 +115,12 @@ if __name__ == "__main__":
     parser.add_argument("--audit-only", action="store_true")
     options = parser.parse_args()
     report = audit(options.folder)
-    print("Native evidence matches", report["revision"])
+    tiers = report.get("coverage_summary", {}).get("tier_counts", {})
+    cgs = len(report.get("assumptions_register", {}).get("conditional_guarantees", ()))
+    print(
+        "Native evidence matches",
+        report["revision"],
+        f"(conditional assurance; tiers={tiers}, conditional_guarantees={cgs}, accepted_bounds={len(report.get('bound_dispositions', {}))})",
+    )
     if not options.audit_only:
         require_complete(report)

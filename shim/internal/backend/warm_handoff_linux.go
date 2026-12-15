@@ -854,7 +854,11 @@ func transferJailAndMemAdmit(slot, id, oldJail, newJail string) error {
 		return err
 	}
 	if err := os.Rename(src, dst); err != nil {
-		_ = os.Rename(newJail, oldJail)
+		if rbErr := os.Rename(newJail, oldJail); rbErr != nil {
+			now := time.Now()
+			_ = os.Chtimes(src, now, now)
+			return fmt.Errorf("rename ledger %s->%s (%w); rollback jail %s->%s failed (%v)", src, dst, err, newJail, oldJail, rbErr)
+		}
 		return err
 	}
 	now := time.Now()

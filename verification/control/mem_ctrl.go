@@ -113,7 +113,11 @@ func mem3() {
 			return err
 		}
 		if err := os.Rename(src, dst); err != nil {
-			_ = os.Rename(newJail, oldJail)
+			if rbErr := os.Rename(newJail, oldJail); rbErr != nil {
+				now := time.Now()
+				_ = os.Chtimes(src, now, now)
+				return fmt.Errorf("rename ledger %s->%s (%w); rollback jail %s->%s failed (%v)", src, dst, err, newJail, oldJail, rbErr)
+			}
 			return err
 		}
 		now := time.Now()
@@ -127,7 +131,8 @@ func mem3() {
 		[]mutation{
 			{warm, `st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Uid != 0`, `false`},
 			{warm, `if !fileExists(src) || fileExists(dst)`, `if false`},
-			{warm, `_ = os.Rename(newJail, oldJail)`, `_ = oldJail`},
+			{warm, `if rbErr := os.Rename(newJail, oldJail); rbErr != nil`, `if rbErr := error(nil); rbErr != nil`},
+			{warm, `_ = os.Chtimes(src, now, now)`, `_ = src`},
 			{warm, `_ = os.Chtimes(dst, now, now)`, `_ = now`},
 			{warm, `if err := os.Rename(src, dst); err != nil`, `if err := os.Rename(src, dst); false`},
 			{warm, "defer releaseFlock(fd)\n\tsrc := filepath.Join(memDir, \"shim.\"+slot)", "releaseFlock(fd)\n\tsrc := filepath.Join(memDir, \"shim.\"+slot)"},
