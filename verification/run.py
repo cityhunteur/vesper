@@ -142,7 +142,7 @@ def validate_log(check, output):
             "proved (model) SYS-07 composition: tasks preserve execution and session identity",
             "verified non-circular (5 load-bearing components) SYS-07 composition: tasks preserve execution and session identity",
             "proved (model) SYS-08 composition: network leases and DNS preserve isolation",
-            "verified non-circular (3 load-bearing components) SYS-08 composition: network leases and DNS preserve isolation",
+            "verified non-circular (4 load-bearing components) SYS-08 composition: network leases and DNS preserve isolation",
             "proved (model) SYS-09 composition: control-plane replies preserve the baseline contract",
             "verified non-circular (4 load-bearing components) SYS-09 composition: control-plane replies preserve the baseline contract",
             "proved (model) SYS-10 composition: finite requests retain capacity and can progress",
@@ -182,6 +182,8 @@ def validate_log(check, output):
             "test all_pinned_routes_are_reachable ... ok",
             "test documented_preboot_only_routes_reject_after_start ... ok",
             "test documented_postboot_only_routes_reject_before_start ... ok",
+            "test unknown_route_404_stamps_baseline_revision ... ok",
+            "test error_paths_all_stamp_baseline_revision ... ok",
             "--- PASS: TestAuthorizationBoundary",
             "--- PASS: TestProtocol",
             "--- PASS: TestRoutes",
@@ -255,6 +257,7 @@ def validate_log(check, output):
             "Lifecycle passed",
             "Ownership passed",
             "Session passed",
+            "Progress passed",
             "--- PASS: TestStartDriveDiscardBoundary",
             "--- PASS: TestDeletedExecPortsAreReused",
             "--- PASS: TestRelaySetupFailure",
@@ -262,6 +265,10 @@ def validate_log(check, output):
             "Session-KeepAmbiguous-mutant expected counterexample",
             "Lifecycle-CheckLinks-mutant expected counterexample",
             "Ownership-EnforceCreate-mutant expected counterexample",
+            "Progress-GraceReclaims-mutant expected temporal counterexample",
+            "Progress-EnforceStreamCap-mutant expected temporal counterexample",
+            "Progress-EnforceControlReserve-mutant expected temporal counterexample",
+            "Progress-EnforceLockOrder-mutant expected temporal counterexample",
         ),
     }
     for marker in markers.get(check, ()):
@@ -585,10 +592,12 @@ def build_report(mode, registry, entries, results):
         and "contracts" in results
         and "models" in results
         and "policy" in results
+        and "tla" in results
         and "wire" in results
     ):
         system_proofs["SYS-10"] = {
             "compose": "verification/compose.py",
+            "temporal_liveness": "verification/tla/Progress.tla",
             "assumptions": ["TCB-1", "TCB-3", "TCB-4", "TCB-6"],
         }
     gaps = proof_gaps(registry, certified_all | system_proofs.keys())

@@ -61,7 +61,7 @@ INPUTS = {
         "verification/policy.py",
     ),
     "T-PRT-2": (
-        6,
+        7,
         "shim/internal/udpframe/udpframe.go",
         "shim/cmd/vesper-udp-relay/main.go",
     ),
@@ -70,13 +70,15 @@ INPUTS = {
         "shim/cmd/vesper-udp-relay/main.go",
     ),
     "T-AZ-2": (
-        12,
+        13,
         "shim/internal/authz/policy.go",
+        "shim/internal/authz/decision.go",
         "shim/cmd/vesper-authz/source_linux.go",
     ),
     "T-AZ-3": (
-        10,
+        11,
         "shim/internal/authz/policy.go",
+        "shim/internal/authz/decision.go",
         "shim/internal/authz/defaultruntime.go",
         "shim/internal/authz/store.go",
     ),

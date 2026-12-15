@@ -258,6 +258,7 @@ def sys02():
         docker_state_mutated
         == Or(
             direct_dockerd_conn,
+            Or(worker_uid == 0, worker_docker_gid == 0, worker_dumpable != 0),
             raw_tunnel_open,
             And(
                 forwarded_via_ro,
@@ -304,7 +305,7 @@ def sys02():
         "SYS-02 composition: read-only Docker clients cannot mutate state",
         env_sys02,
         components_sys02,
-        And(Not(docker_state_mutated), worker_uid != 0, worker_dumpable == 0),
+        Not(docker_state_mutated),
     )
 
 

@@ -97,8 +97,21 @@ def _valid_prt2(sources):
     rf = _extract_fn(udp, "pub async fn read_frame<R:")
     h_idx = rf.find("r.read_exact(&mut head)")
     u_idx = rf.find("codec::unpack(head)")
+    alloc_idx = rf.find("let mut payload = vec![0u8; usize::from(len)];")
     p_idx = rf.find("r.read_exact(&mut payload)")
-    if not (0 < h_idx < u_idx < p_idx):
+    ret_idx = rf.find("Ok((kind, flow, payload))")
+    if not (0 < h_idx < u_idx < alloc_idx < p_idx < ret_idx):
+        return False
+    # Ensure nothing truncates, clears, or discards `payload` between read_exact and Ok.
+    tail = rf[p_idx:].strip()
+    expected_tail = (
+        'r.read_exact(&mut payload)\n'
+        '        .await\n'
+        '        .map_err(|e| format!("frame payload: {e}"))?;\n'
+        '    Ok((kind, flow, payload))\n'
+        '}'
+    )
+    if tail != expected_tail:
         return False
     sess = _extract_fn(udp, "pub async fn session(")
     return all(
@@ -155,8 +168,23 @@ def _valid_prt3(sources):
 def _valid_vpd1(sources):
     api = sources["src/api.rs"]
     guards = sources["src/api/guards.rs"]
+    errors = sources["src/api/errors.rs"]
     if "pub const BODY_LIMIT: usize = 2 * 1024 * 1024;" not in guards:
         return False
+    err_fn = _extract_fn(errors, "pub(super) fn error_response(")
+    if (
+        "baseline_firecracker_revision: firecracker_revision.to_string()," not in err_fn
+        or "let body = ErrorEnvelope {" not in err_fn
+    ):
+        return False
+    # Every error_response(...) call in src/api.rs must pass `&state.firecracker_revision`
+    # as its first argument so no error path (including 404 NotFound) can stamp a wrong revision.
+    call_matches = list(re.finditer(r"\berror_response\s*\(\s*([^,\n]+)", api))
+    if not call_matches:
+        return False
+    for m in call_matches:
+        if m.group(1).strip() != "&state.firecracker_revision":
+            return False
     ha = _extract_fn(api, "async fn handle_all(")
     if not all(
         tok in ha
@@ -210,7 +238,9 @@ CHECKS = {
         [
             ("src/ports/udp.rs", "r.read_exact(&mut head)", "Ok(0)"),
             ("src/ports/udp.rs", "codec::unpack(head)", "Ok((0, 0, 0))"),
+            ("src/ports/udp.rs", "let mut payload = vec![0u8; usize::from(len)];", "let mut payload = Vec::new();"),
             ("src/ports/udp.rs", "r.read_exact(&mut payload)", "Ok(0)"),
+            ("src/ports/udp.rs", "Ok((kind, flow, payload))", "Ok((kind, flow, Vec::new()))"),
             ("src/ports/udp.rs", "if wr.write_all(&frame).await.is_err()", "if false"),
             ("src/ports/udp.rs", "_ = &mut writer.0 => break,", "_ = std::future::pending::<()>() => {},"),
         ],
@@ -228,13 +258,23 @@ CHECKS = {
         ],
     ),
     "T-VPD-1": (
-        ["src/api.rs", "src/api/guards.rs"],
+        ["src/api.rs", "src/api/guards.rs", "src/api/errors.rs"],
         _valid_vpd1,
         [
             ("src/api/guards.rs", "pub const BODY_LIMIT: usize = 2 * 1024 * 1024;", "pub const BODY_LIMIT: usize = 1024;"),
             ("src/api.rs", "if !body_within_limit(declared)", "if false"),
             ("src/api.rs", "axum::body::to_bytes(body, BODY_LIMIT).await", "axum::body::to_bytes(body, usize::MAX).await"),
             ("src/api.rs", '"InternalError",', '"PlainError",'),
+            (
+                "src/api.rs",
+                "return error_response(\n            &state.firecracker_revision,\n            StatusCode::NOT_FOUND,",
+                'return error_response(\n            "wrong-revision",\n            StatusCode::NOT_FOUND,',
+            ),
+            (
+                "src/api/errors.rs",
+                "baseline_firecracker_revision: firecracker_revision.to_string(),",
+                'baseline_firecracker_revision: "tampered".to_string(),',
+            ),
             ("src/api.rs", "if let Some(message) = validate_state_guard(&state, route_match.template)", "if let Some(message) = Option::<String>::None"),
             ("src/api.rs", "Some(GuardRejection::PreBootRequired) =>", "None =>"),
             ("src/api.rs", "Some(GuardRejection::PostBootRequired) =>", "None =>"),

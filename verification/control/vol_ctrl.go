@@ -148,8 +148,8 @@ func vol3() {
 		[]mutation{
 			{guest, `if !magicOK`, `if false`},
 			{guest, `return string(name), dirty, nil`, `return string(name), false, nil`},
+			{guest, `if !volumeMountAllowed(true, label == v.Label, v.ReadOnly, dirty)`, `if false`},
 			{guest, `if label != v.Label`, `if false`},
-			{guest, `if v.ReadOnly && dirty`, `if false`},
 			{guest, `!volumeDevice.MatchString(v.Device) || v.Label == ""`, `false`},
 			{vols, `sum[:7]`, `sum[:8]`},
 		},
@@ -164,8 +164,8 @@ func vol3() {
 				}
 				body := canonical(fn)
 				return strings.Contains(body, `if !volumeDevice.MatchString(v.Device) || v.Label == "" {`) &&
-					strings.Contains(body, "if label != v.Label {") &&
-					strings.Contains(body, "if v.ReadOnly && dirty {")
+					strings.Contains(body, "if !volumeMountAllowed(true, label == v.Label, v.ReadOnly, dirty) {") &&
+					strings.Contains(body, "if label != v.Label {")
 			}
 			return false
 		},

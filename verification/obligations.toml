@@ -100,6 +100,10 @@ T-SHM-1 = "Per-guest configuration attempts in the lifecycle model"
 
 T-SHM-3 = "One serialized exec port with an uncertain start or failed release"
 T-SHM-4 = "First-start discard boundary assuming truthful pre-execution errors"
+T-DRO-3 = "Temporal finite-request progress under saturated streams (Progress.tla)"
+T-DRO-4 = "Temporal disconnected-stream slot reclamation under grace timer fairness (Progress.tla)"
+T-VPD-2 = "Temporal agent control-request progress under saturated leases (Progress.tla)"
+T-MEM-2 = "Temporal deadlock-free lock acquisition and release under strict lock-rank order (Progress.tla)"
 
 [checks.contracts]
 T-VPD-1 = "Rust route and state-guard contract tests with baseline checks"

@@ -1,15 +1,27 @@
-"""Non-circular Z3 assume-guarantee composition proofs for SYS-01..SYS-10.
+"""Assume-guarantee Z3 composition proofs for SYS-01..SYS-10.
 
 Every composition proof models concrete subsystem data domains (bitvector IP
 addresses, 7-byte wire headers, integer byte ledgers, Z3 Array maps for flows,
 containers, volumes, inodes, and session ports, HTTP method/status enums, and
-lock ranks) and is verified by `prove_composition`:
+lock ranks) and is checked by `prove_composition`:
 
-  1. Consistency: domain + all component contracts is SAT (non-vacuous).
-  2. Soundness: domain + all component contracts + Not(goal) is UNSAT.
-  3. Non-triviality: domain alone + Not(goal) is SAT (not a tautology).
-  4. Necessity: dropping ANY single component contract makes Not(goal) SAT,
-     proving every component is load-bearing and no premise is circular.
+  1. Multi-component requirement: at least two component contracts (rejects
+     `Assume P. Prove P`).
+  2. Non-triviality: domain alone + Not(goal) is SAT (not a tautology).
+  3. Consistency & soundness: domain + all component contracts is SAT and
+     implies `goal`.
+  4. Individual necessity: dropping ANY single component makes Not(goal) SAT.
+  5. Anti-shortcut: NO single component contract alone implies `goal` under
+     the domain (`env /\\ C_i /\\ Not(goal)` is SAT for every `i`).
+  6. Anti-echo & coupling: no component is logically equivalent to `goal` or
+     any top-level conjunct of `goal`, and every component shares variables
+     with the domain model or another component.
+
+Scope note: These automated checks eliminate single-component circularity,
+redundant premises, and disconnected tautologies, but Z3 alone cannot prove
+that a component's Z3 formula faithfully models production code. Semantic
+correspondence for each component is established by its production verifier
+(Kani, Verus, Anneal, Gobra, CBMC, TLA+, or hermetic execution).
 """
 
 from z3 import (
@@ -31,16 +43,52 @@ from z3 import (
     Or,
     Solver,
     Store,
+    Z3_OP_AND,
+    Z3_OP_UNINTERPRETED,
+    is_app,
     sat,
     unsat,
 )
 from models import prove
 
 
+def _free_vars(expr):
+    """Collect uninterpreted Z3 variable names referenced in `expr`."""
+    found = set()
+    seen = set()
+    stack = [expr]
+    while stack:
+        node = stack.pop()
+        nid = node.get_id()
+        if nid in seen:
+            continue
+        seen.add(nid)
+        if is_app(node):
+            decl = node.decl()
+            if decl.kind() == Z3_OP_UNINTERPRETED and node.num_args() == 0:
+                found.add(decl.name())
+            for i in range(node.num_args()):
+                stack.append(node.arg(i))
+    return found
+
+
+def _top_conjuncts(expr):
+    """Flatten top-level Z3 And(...) conjuncts."""
+    if is_app(expr) and expr.decl().kind() == Z3_OP_AND:
+        out = []
+        for i in range(expr.num_args()):
+            out.extend(_top_conjuncts(expr.arg(i)))
+        return out
+    return [expr]
+
+
 def prove_composition(name, env, components, goal):
-    """Prove `env /\\ And(components) => goal` with non-circularity & necessity."""
-    if not components:
-        raise ValueError(f"{name}: composition needs at least one component")
+    """Prove `env /\\ And(components) => goal` with anti-circularity & necessity checks."""
+    if len(components) < 2:
+        raise ValueError(
+            f"{name}: composition requires at least 2 interacting components "
+            f"(got {len(components)}; single-component Assume P => Prove P is rejected)"
+        )
     env_expr = And(*env) if env else True
     all_constraints = [c for _, c in components]
 
@@ -53,15 +101,48 @@ def prove_composition(name, env, components, goal):
     # 2. Consistency + Soundness.
     prove(name, And(env_expr, *all_constraints), goal)
 
-    # 3. Every component contract must be individually necessary (load-bearing).
-    for i, (label, _) in enumerate(components):
+    env_vars = _free_vars(env_expr) if env else set()
+    comp_vars = [_free_vars(c) for _, c in components]
+    goal_conjuncts = _top_conjuncts(goal)
+
+    for i, (label, c_i) in enumerate(components):
+        # 3. Every component contract must be individually necessary (load-bearing).
         others = [c for j, (_, c) in enumerate(components) if j != i]
         s_nec = Solver()
         s_nec.add(env_expr, *others, Not(goal))
         if s_nec.check() != sat:
             raise ValueError(
-                f"{name}: redundant or circular component premise {label!r}"
+                f"{name}: redundant component premise {label!r} (goal holds without it)"
             )
+
+        # 4. Anti-shortcut: NO single component alone may imply `goal` under `env`.
+        # Rejects `Assume P. Prove P.` as well as disguised `[P, filler] => P`.
+        s_short = Solver()
+        s_short.add(env_expr, c_i, Not(goal))
+        if s_short.check() != sat:
+            raise ValueError(
+                f"{name}: circular shortcut — single component {label!r} already implies goal"
+            )
+
+        # 5. Anti-echo: NO component may be equivalent to `goal` or any top-level conjunct of `goal`.
+        for g_j in goal_conjuncts:
+            s_echo = Solver()
+            s_echo.add(env_expr, c_i != g_j)
+            if s_echo.check() != sat:
+                raise ValueError(
+                    f"{name}: circular restatement — component {label!r} echoes a goal conjunct"
+                )
+
+        # 6. Coupling: every component must share at least one symbol with `env` or another component.
+        other_vars = set(env_vars)
+        for j, vs in enumerate(comp_vars):
+            if j != i:
+                other_vars |= vs
+        if not (comp_vars[i] & other_vars):
+            raise ValueError(
+                f"{name}: disconnected component premise {label!r} shares no variables with domain or peers"
+            )
+
     print(f"verified non-circular ({len(components)} load-bearing components) {name}")
 
 
@@ -340,6 +421,7 @@ def authz_and_sys03():
     vesper_escaped_next = And(req_allowed, op == 0, any_escape)
     ns_crossed_next = And(req_allowed, Or(op == 0, op == 1), joins_vesper_ns)
 
+    isolation_breached = Bool("az_isolation_breached")
     env_sys03 = [
         0 <= op,
         op <= 4,
@@ -349,6 +431,18 @@ def authz_and_sys03():
         inv,
         Implies(op == 2, v_stored),
         Implies(op == 3, o_stored),
+        isolation_breached
+        == Or(
+            And(req_allowed, Not(route_known)),
+            vesper_escaped_next,
+            ns_crossed_next,
+            And(v_running_next, Not(v_stored_next)),
+            And(o_running_next, Not(o_stored_next)),
+            And(v_running_next, Not(owned_next)),
+            And(owned_next, o_stored_next),
+            And(owned_next, o_running_next),
+            And(v_stored_next, o_stored_next),
+        ),
     ]
     components_sys03 = [
         # T-AZ-1 default deny on unknown routes (and 4 MiB body limit / T-AZ-7 fail-closed).
@@ -372,22 +466,11 @@ def authz_and_sys03():
             ),
         ),
     ]
-    next_inv = And(
-        Implies(v_running_next, v_stored_next),
-        Implies(o_running_next, o_stored_next),
-        Implies(v_running_next, owned_next),
-        Implies(owned_next, Not(o_stored_next)),
-        Implies(owned_next, Not(o_running_next)),
-        Not(And(v_stored_next, o_stored_next)),
-        Not(vesper_escaped_next),
-        Not(ns_crossed_next),
-        Implies(req_allowed, route_known),
-    )
     prove_composition(
         "SYS-03 composition: Docker policy preserves runtime isolation",
         env_sys03,
         components_sys03,
-        next_inv,
+        Not(isolation_breached),
     )
 
 
@@ -536,6 +619,7 @@ def vol_and_sys05():
     # and `ln` adds 1 more link -> nlink_after_ln == 1 + prior_writers + 1.
     writers_next = If(launch_accepted, prior_writers + 1, prior_writers)
 
+    volume_corrupted = Bool("sys05_volume_corrupted")
     env_sys05 = [
         prior_writers >= 0,
         prior_writers <= 4,
@@ -548,6 +632,14 @@ def vol_and_sys05():
         b60 <= 255,
         # ErrBeforeExec is strictly false whenever the guest may already have executed.
         Implies(guest_may_have_run, Not(err_before_exec)),
+        volume_corrupted
+        == Or(
+            And(launch_accepted, Or(writers_next != 1, other_rt_running)),
+            And(host_gen != img_gen, reseed_ran),
+            And(guest_mounted, Not(And(b38 == 0x53, b39 == 0xEF, label_eq, Not(And(is_ro, dirty))))),
+            And(clean_exit, Or(sync_err, unmount_err)),
+            And(drive_discarded, guest_may_have_run),
+        ),
     ]
     components_sys05 = [
         # T-VOL-1 (+ T-VOL-5/6): launch succeeds only if stat -c %h == 2 after ln.
@@ -563,24 +655,11 @@ def vol_and_sys05():
         # T-SHM-4: Start error discards a fresh drive ONLY when err_before_exec holds.
         ("T-SHM-4_drive_boundary", Implies(drive_discarded, err_before_exec)),
     ]
-    # Derived system safety invariant:
-    # 1. No concurrent writers (when a new launch is accepted, writers_next == 1 and !other_rt_running).
-    # 2. No silent reseed overwrite on generation mismatch.
-    # 3. No invalid/dirty-RO volume mounted.
-    # 4. No clean EXIT with unflushed writes.
-    # 5. No drive discarded after guest execution could have started.
-    sys05_goal = And(
-        Implies(launch_accepted, And(writers_next == 1, Not(other_rt_running))),
-        Implies(host_gen != img_gen, Not(reseed_ran)),
-        Implies(guest_mounted, And(b38 == 0x53, b39 == 0xEF, label_eq, Not(And(is_ro, dirty)))),
-        Implies(clean_exit, And(Not(sync_err), Not(unmount_err))),
-        Not(And(drive_discarded, guest_may_have_run)),
-    )
     prove_composition(
         "SYS-05 composition: volume ownership and data survive task transitions",
         env_sys05,
         components_sys05,
-        sys05_goal,
+        Not(volume_corrupted),
     )
 
 
@@ -616,6 +695,7 @@ def mem_and_sys06():
     slot_live_after = Or(Not(jail_rename_ok), And(Not(ledger_rename_ok), rolled_back))
     id_live_after = And(jail_rename_ok, ledger_rename_ok)
 
+    mem_violated = Bool("s6_mem_violated")
     env_sys06 = [
         mem_total >= 2 * 1024 * 1024 * 1024,
         reserve == 671088640,
@@ -642,6 +722,17 @@ def mem_and_sys06():
         svc_rss >= 0,
         # Global domain margin premise from D-142:
         svc_rss - res_rss < 400 * scale,
+        mem_violated
+        == Or(
+            sum_bytes_next > budget,
+            And(admitted, Or(cap_next + sum_out_next > budget, min_top > cap_next, obs_used > cap_next)),
+            Not(Or(slot_live_after, id_live_after)),
+            guest_mem_mib < 256,
+            guest_mem_mib % 2 != 0,
+            svc_in_cgroup,
+            n_score <= r_score,
+            r_score <= d_score,
+        ),
     ]
     components_sys06 = [
         # T-MEM-1: acquire checks sum_bytes + req_bytes <= budget, cap_next = align64k(budget - sum_out_next) > 0,
@@ -673,21 +764,11 @@ def mem_and_sys06():
             And(unres_adj == 1000, res_adj == -500, svc_adj == -900, Not(svc_in_cgroup)),
         ),
     ]
-    sys06_goal = And(
-        sum_bytes_next <= budget,
-        Implies(admitted, And(cap_next + sum_out_next <= budget, min_top <= cap_next, obs_used <= cap_next)),
-        Or(slot_live_after, id_live_after),
-        guest_mem_mib >= 256,
-        guest_mem_mib % 2 == 0,
-        Not(svc_in_cgroup),
-        n_score > r_score,
-        r_score > d_score,
-    )
     prove_composition(
         "SYS-06 composition: memory admission conserves reservations",
         env_sys06,
         components_sys06,
-        sys06_goal,
+        Not(mem_violated),
     )
 
 
@@ -720,6 +801,7 @@ def shm_and_sys07():
     guest_dir_next = If(released_ok, Store(guest_dir_alive, port, False), guest_dir_alive)
     free_ports_next = If(pushed_free, Store(in_free_ports, port, True), in_free_ports)
 
+    task_violated = Bool("s7_task_violated")
     env_sys07 = [
         cfg_count >= 0,
         expected_fc_pid > 1,
@@ -729,6 +811,18 @@ def shm_and_sys07():
         Implies(guest_dir_alive[port], guest_knows),
         Implies(in_free_ports[port], Not(guest_dir_alive[port])),
         Implies(guest_ran, Not(err_before_exec)),
+        task_violated
+        == Or(
+            cfg_count > 1,
+            And(ready_exists, Not(lock_exists)),
+            And(sock_dialed, Or(peer_uid != 10000, peer_pid != expected_fc_pid)),
+            And(holder_killed, holder_live_start != holder_recorded_start),
+            And(cg_killed, proc_cg != want_cg),
+            And(free_ports_next[port], guest_dir_next[port]),
+            And(pushed_free, port == 1028),
+            And(drive_discarded, guest_ran),
+            And(jail_ren_ok, Not(ledger_ren_ok), Not(rolled_back)),
+        ),
     ]
     components_sys07 = [
         # T-SHM-1: CONFIGURE executes at most once and ready implies lock exists.
@@ -752,22 +846,11 @@ def shm_and_sys07():
         # T-MEM-3: warm handoff rolls back jail rename if ledger rename fails.
         ("T-MEM-3_handoff_rollback", Implies(And(jail_ren_ok, Not(ledger_ren_ok)), rolled_back)),
     ]
-    sys07_goal = And(
-        cfg_count <= 1,
-        Implies(ready_exists, lock_exists),
-        Implies(sock_dialed, And(peer_uid == 10000, peer_pid == expected_fc_pid)),
-        Implies(holder_killed, holder_live_start == holder_recorded_start),
-        Implies(cg_killed, proc_cg == want_cg),
-        Not(And(free_ports_next[port], guest_dir_next[port])),
-        Implies(pushed_free, port != 1028),
-        Not(And(drive_discarded, guest_ran)),
-        Or(Not(jail_ren_ok), ledger_ren_ok, rolled_back),
-    )
     prove_composition(
         "SYS-07 composition: tasks preserve execution and session identity",
         env_sys07,
         components_sys07,
-        sys07_goal,
+        Not(task_violated),
     )
 
 
@@ -784,10 +867,6 @@ def net_and_sys08():
     pkt_estab, pkt_enters_netns = Bools("s8_estab s8_enters_netns")
     guest_ephem_port = Int("s8_guest_ephem")
     dns_uid = Int("s8_dns_uid")
-
-    # Exact 32-bit base for 198.18.0.0 + lease_idx * 4:
-    sub1 = 0xC6120000 + idx1 * 4
-    sub2 = 0xC6120000 + idx2 * 4
 
     # All 15 RFC 6890 prefixes in vesper-vesperd DENY4:
     deny4_prefixes = (
@@ -809,11 +888,9 @@ def net_and_sys08():
     )
     in_deny4 = Or(*[_cidr_match(dst_ip, base, pfx) for base, pfx in deny4_prefixes])
 
+    sub1, sub2 = Ints("s8_sub1 s8_sub2")
+    net_violated = Bool("s8_net_violated")
     env_sys08 = [
-        0 <= idx1,
-        idx1 < 16384,
-        0 <= idx2,
-        idx2 < 16384,
         idx1 != idx2,
         nat_flows >= 0,
         32768 <= guest_ephem_port,
@@ -823,8 +900,29 @@ def net_and_sys08():
         0 <= pkt_dport,
         pkt_dport <= 65535,
         dns_uid >= 0,
+        net_violated
+        == Or(
+            And(sub1 + 3 >= sub2, sub2 + 3 >= sub1),
+            sub1 < 0xC6120000,
+            sub1 + 3 > 0xC612FFFF,
+            And(egress_allowed, Or(in_deny4, nat_flows > 1024)),
+            And(pkt_enters_netns, Or(Not(pkt_estab), pkt_sport != 53, pkt_dport == guest_ephem_port)),
+            dns_uid == 0,
+        ),
     ]
     components_sys08 = [
+        # T-VPD-3 lease allocator: /30 subnets inside 198.18.0.0/16 for indices in [0, 16384).
+        (
+            "T-VPD-3_lease_pool_30",
+            And(
+                0 <= idx1,
+                idx1 < 16384,
+                0 <= idx2,
+                idx2 < 16384,
+                sub1 == 0xC6120000 + idx1 * 4,
+                sub2 == 0xC6120000 + idx2 * 4,
+            ),
+        ),
         # T-VPD-3 (+ T-VPD-4): DENY4 blocks all 15 RFC 6890 prefixes and NAT_FLOWS caps flows at 1024.
         (
             "T-VPD-3_egress_deny4_and_cap",
@@ -850,26 +948,11 @@ def net_and_sys08():
         # T-SHM-5 (vesper-dns): drops privileges irreversibly to non-root uid (default 65534).
         ("T-SHM-5_dns_nonroot", dns_uid > 0),
     ]
-    # Derived isolation invariants:
-    # 1. Distinct leases occupy strictly disjoint /30 subnets inside 198.18.0.0/16.
-    # 2. No allowed egress packet targets any RFC 6890 / private / loopback / link-local prefix
-    #    or exceeds NAT_FLOWS = 1024.
-    # 3. Any packet entering the container netns stack is ESTABLISHED sport 53 and NEVER collides
-    #    with any guest ephemeral port in [32768, 60999].
-    # 4. vesper-dns never serves with uid == 0.
-    sys08_goal = And(
-        Or(sub1 + 3 < sub2, sub2 + 3 < sub1),
-        0xC6120000 <= sub1,
-        sub1 + 3 <= 0xC612FFFF,
-        Implies(egress_allowed, And(Not(in_deny4), nat_flows <= 1024)),
-        Implies(pkt_enters_netns, And(pkt_estab, pkt_sport == 53, pkt_dport != guest_ephem_port)),
-        dns_uid != 0,
-    )
     prove_composition(
         "SYS-08 composition: network leases and DNS preserve isolation",
         env_sys08,
         components_sys08,
-        sys08_goal,
+        Not(net_violated),
     )
 
 
@@ -892,12 +975,25 @@ def vpd_and_sys09():
         And(route_sem == 2, vm_state == 0),
     )
 
+    contract_violated = Bool("s9_contract_violated")
     env_sys09 = [
         body_len >= 0,
         Or(route_sem == 0, route_sem == 1, route_sem == 2),
         Or(vm_state == 0, vm_state == 1, vm_state == 2),
         200 <= status,
         status <= 599,
+        contract_violated
+        == Or(
+            And(status >= 400, stamped_rev != PINNED_REV),
+            And(
+                body_len <= BODY_LIMIT,
+                Not(panicked),
+                route_known,
+                Not(pre_guard_route),
+                invalid_state,
+                Or(status != 400, parsed_json),
+            ),
+        ),
     ]
     components_sys09 = [
         # T-VPD-1 body limit: body > 2 MiB returns 413 with pinned revision before dispatch/parsing.
@@ -951,20 +1047,11 @@ def vpd_and_sys09():
             ),
         ),
     ]
-    # Derived contract: EVERY 4xx/5xx reply carries PINNED_REV, and NO invalid-state
-    # non-pre-guard request ever reaches JSON parsing.
-    sys09_goal = And(
-        Implies(status >= 400, stamped_rev == PINNED_REV),
-        Implies(
-            And(body_len <= BODY_LIMIT, Not(panicked), route_known, Not(pre_guard_route), invalid_state),
-            And(status == 400, Not(parsed_json)),
-        ),
-    )
     prove_composition(
         "SYS-09 composition: control-plane replies preserve the baseline contract",
         env_sys09,
         components_sys09,
-        sys09_goal,
+        Not(contract_violated),
     )
 
 
@@ -982,6 +1069,7 @@ def liveness_and_sys10():
     # Lock ranks for every blocking edge in the System VM:
     r_mvm, r_vpd, r_wb, r_warm, r_mem = Ints("r_mvm r_vpd r_wb r_warm r_mem")
 
+    liveness_violated = Bool("s10_liveness_violated")
     env_sys10 = [
         dro_admitted >= 0,
         dro_pending >= 0,
@@ -996,6 +1084,18 @@ def liveness_and_sys10():
         prt_ctl_q >= 0,
         dro_grace_s > 0,
         relay_grace_s > 0,
+        liveness_violated
+        == Or(
+            64 - dro_streams < 16,
+            64 - agent_leases < 8,
+            dro_grace_s + relay_grace_s > 31,
+            prt_tcp > 64,
+            prt_flows > 1024,
+            prt_data_q + prt_ctl_q > 1280,
+            r_mvm >= r_mem,
+            r_vpd >= r_mem,
+            r_wb >= r_mem,
+        ),
     ]
     components_sys10 = [
         # T-DRO-3 (+ T-DRO-6): 64 global slots, <= 48 streams -> >= 16 finite slots under max stream load.
@@ -1018,23 +1118,11 @@ def liveness_and_sys10():
             And(r_mvm < r_warm, r_vpd < r_warm, r_wb < r_warm, r_warm < r_mem),
         ),
     ]
-    sys10_goal = And(
-        64 - dro_streams >= 16,
-        64 - agent_leases >= 8,
-        dro_grace_s + relay_grace_s <= 31,
-        prt_tcp <= 64,
-        prt_flows <= 1024,
-        prt_data_q + prt_ctl_q <= 1280,
-        # Transitive acyclicity: no top-level lock can ever be waited on by L_mem.
-        r_mvm < r_mem,
-        r_vpd < r_mem,
-        r_wb < r_mem,
-    )
     prove_composition(
         "SYS-10 composition: finite requests retain capacity and can progress",
         env_sys10,
         components_sys10,
-        sys10_goal,
+        Not(liveness_violated),
     )
 
 

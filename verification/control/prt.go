@@ -71,6 +71,7 @@ func prt2() {
 			{frame, `if err == nil && n != len(buf)`, `if false`},
 			{frame, `if !valid(kind, n)`, `if false`},
 			{frame, `io.ErrUnexpectedEOF`, `nil`},
+			{frame, `return kind, flow, payload, nil`, `return kind, flow, nil, nil`},
 			{relay, `r.out.Flush() != nil`, `false`},
 			{relay, `defer r.stop()`, `defer func() {}()`},
 		},
