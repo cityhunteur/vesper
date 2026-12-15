@@ -6911,3 +6911,117 @@ async fn mmds_config_put_rejects_runtime_updates_on_full_router() {
         firecracker
     );
 }
+
+#[tokio::test]
+async fn unknown_route_404_stamps_baseline_revision() {
+    let (router, firecracker) = app_router();
+
+    for (method, uri, expected_path) in [
+        ("GET", "/does-not-exist", "/does-not-exist"),
+        ("POST", "/version", "/version"),
+        ("DELETE", "/machine-config", "/machine-config"),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {uri}");
+        let payload: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(payload["code"], "NotFound", "{method} {uri}");
+        assert_eq!(payload["path"], expected_path, "{method} {uri}");
+        assert_eq!(payload["method"], method, "{method} {uri}");
+        assert_eq!(
+            payload["baseline_firecracker_revision"].as_str().unwrap(),
+            firecracker,
+            "{method} {uri}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn error_paths_all_stamp_baseline_revision() {
+    let (router, firecracker) = app_router();
+
+    // 413 via declared Content-Length > 2 MiB.
+    let declared_413 = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/machine-config")
+                .header("content-length", (2 * 1024 * 1024 + 1).to_string())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(declared_413.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let payload: serde_json::Value = serde_json::from_slice(
+        &to_bytes(declared_413.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(payload["code"], "PayloadTooLarge");
+    assert_eq!(
+        payload["baseline_firecracker_revision"].as_str().unwrap(),
+        firecracker
+    );
+
+    // 413 via streamed body > 2 MiB without relying on Content-Length.
+    let streamed_413 = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/machine-config")
+                .body(Body::from(vec![b'a'; 2 * 1024 * 1024 + 1]))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(streamed_413.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let payload: serde_json::Value = serde_json::from_slice(
+        &to_bytes(streamed_413.into_body(), usize::MAX)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(payload["code"], "PayloadTooLarge");
+    assert_eq!(
+        payload["baseline_firecracker_revision"].as_str().unwrap(),
+        firecracker
+    );
+
+    // 400 invalid JSON on a known pre-boot route.
+    let bad_json = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/machine-config")
+                .body(Body::from("{not-json"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_json.status(), StatusCode::BAD_REQUEST);
+    let payload: serde_json::Value =
+        serde_json::from_slice(&to_bytes(bad_json.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(
+        payload["baseline_firecracker_revision"].as_str().unwrap(),
+        firecracker
+    );
+
+    // 400 invalid state on a post-boot route before start.
+    assert_invalid_state(router, "GET", "/balloon/statistics", &firecracker).await;
+}

@@ -291,16 +291,25 @@ proved (model) T-MEM-5 former guest reversal corrected
                 prove("control", BoolVal(condition), BoolVal(False))
 
     def test_composition_rejects_tautology_and_circular_premise(self):
-        from z3 import Bool
+        from z3 import And, Bool
         from compose import prove_composition
 
-        p, q = Bool("p"), Bool("q")
+        p, q, r = Bool("p"), Bool("q"), Bool("r")
+        # Single-component Assume P => Prove P must be rejected immediately.
+        with self.assertRaisesRegex(ValueError, "at least 2 interacting components"):
+            prove_composition("assume_p_prove_p", [], [("assume_P", p)], p)
         # Tautological goal (holds from domain alone) must be rejected.
         with self.assertRaisesRegex(ValueError, "tautological"):
-            prove_composition("taut", [p], [("c1", q)], p)
-        # Redundant / circular premise must be rejected.
-        with self.assertRaisesRegex(ValueError, "redundant or circular"):
+            prove_composition("taut", [p], [("c1", q), ("c2", r)], p)
+        # Redundant / duplicate premise must be rejected.
+        with self.assertRaisesRegex(ValueError, "redundant component"):
             prove_composition("dup", [], [("c1", p), ("c2", p)], p)
+        # Disguised shortcut `[P, Q] => P` (one component already implies goal) must be rejected.
+        with self.assertRaisesRegex(ValueError, "circular shortcut"):
+            prove_composition("shortcut", [], [("assume_P", p), ("filler", q)], p)
+        # Verbatim conjunct restatement `[P, Q] => And(P, Q)` must be rejected.
+        with self.assertRaisesRegex(ValueError, "circular restatement"):
+            prove_composition("echo", [], [("c1", p), ("c2", q)], And(p, q))
 
     def test_semantic_and_mutation_receipts_fail_closed(self):
         from mutate import replay as replay_mutate
@@ -320,3 +329,57 @@ proved (model) T-MEM-5 former guest reversal corrected
             validate_assumptions_register(
                 self.registry, {"T-VPD-1": {"assumptions": ["TCB-999"]}}, {}
             )
+
+    def test_mutation_classifier_rejects_compile_and_infra_errors(self):
+        from mutate import classify_result
+
+        # Rust compile error must NEVER count as a semantic kill.
+        cls, _ = classify_result(
+            "rust-lib",
+            101,
+            "",
+            "error[E0425]: cannot find value `foo`\nerror: could not compile `vesper`",
+            ("test result: FAILED.",),
+        )
+        self.assertEqual(cls, "infra_error")
+
+        # Go build failure must NEVER count as a semantic kill.
+        cls, _ = classify_result(
+            "go-authz",
+            2,
+            "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/authz [build failed]",
+            "",
+            ("--- FAIL:",),
+        )
+        self.assertEqual(cls, "infra_error")
+
+        # Missing verifier binary (exit 127) must NEVER count as a semantic kill.
+        cls, _ = classify_result(
+            "kani-api-guards",
+            127,
+            "",
+            "kani: command not found",
+            ("VERIFICATION:- FAILED",),
+        )
+        self.assertEqual(cls, "infra_error")
+
+        # Nonzero exit without expected verifier diagnostic must be infra_error.
+        cls, _ = classify_result(
+            "gobra-authz",
+            1,
+            "unexpected internal exception",
+            "",
+            ("Gobra found 1 error.", "might not hold"),
+        )
+        self.assertEqual(cls, "infra_error")
+
+        # Genuine semantic failure matching expected diagnostic is a semantic_kill.
+        cls, detail = classify_result(
+            "rust-api-404",
+            101,
+            "test unknown_route_404_stamps_baseline_revision ... FAILED\ntest result: FAILED. 0 passed; 1 failed",
+            "",
+            ("test result: FAILED.", "unknown_route_404_stamps_baseline_revision"),
+        )
+        self.assertEqual(cls, "semantic_kill")
+        self.assertIn("test result: FAILED.", detail)

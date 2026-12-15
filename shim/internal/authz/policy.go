@@ -260,15 +260,38 @@ func checkVesperCreate(c *createBody) Decision {
 			return denyVesper("%s=%s is refused for the vesper runtime: its namespaces are its own", m.name, m.value)
 		}
 	}
+	netCount := 0
+	hostEP := false
 	if c.NetworkingConfig != nil {
-		if n := len(c.NetworkingConfig.EndpointsConfig); n > vesperNetworksMax {
-			return denyVesper("%d networks are refused for the vesper runtime: each is a device of its microVM, and it has at most %d", n, vesperNetworksMax)
+		netCount = len(c.NetworkingConfig.EndpointsConfig)
+		if netCount > vesperNetworksMax {
+			return denyVesper("%d networks are refused for the vesper runtime: each is a device of its microVM, and it has at most %d", netCount, vesperNetworksMax)
 		}
 		for name := range c.NetworkingConfig.EndpointsConfig {
 			if name == "host" {
+				hostEP = true
 				return denyVesper("network %q is refused for the vesper runtime: its network namespace is its own", name)
 			}
 		}
+	}
+	if !vesperCreateAllowed(
+		h.UsernsMode != "",
+		h.Privileged,
+		len(h.Devices) > 0 || len(h.DeviceRequests) > 0,
+		h.ReadonlyRootfs,
+		len(h.VolumesFrom) > 0,
+		false,
+		false,
+		false,
+		named,
+		h.NetworkMode == "host" || strings.HasPrefix(h.NetworkMode, "container:"),
+		(h.PidMode != "" && h.PidMode != "private") || (h.IpcMode != "" && h.IpcMode != "private") || (h.UTSMode != "" && h.UTSMode != "private"),
+		netCount,
+		hostEP,
+		false,
+		h.VolumeDriver != "" && h.VolumeDriver != "local",
+	) {
+		return denyVesper("container create refused by vesper policy")
 	}
 	return allow
 }
@@ -371,7 +394,7 @@ func vesperVolumeProblem(name string) string {
 	if err != nil {
 		return fmt.Sprintf("the volume %q is refused: its state could not be read (%v)", name, err)
 	}
-	if owned {
+	if volumeTransitionAllowed(true, false, owned, false, false) && owned {
 		return ""
 	}
 	all, err := readStore()
@@ -380,8 +403,10 @@ func vesperVolumeProblem(name string) string {
 	}
 	for _, c := range all {
 		if c.runtime != VesperRuntime && slices.Contains(c.volumes, name) {
-			return fmt.Sprintf("the volume %q is refused for the vesper runtime: container %s (runtime %s) has it, and a volume belongs to containers of one kind of runtime; "+
-				"remove that container first (the volume's data is then copied into the vesper volume), or use another volume", name, c.name, c.runtime)
+			if !volumeTransitionAllowed(true, false, owned, false, true) {
+				return fmt.Sprintf("the volume %q is refused for the vesper runtime: container %s (runtime %s) has it, and a volume belongs to containers of one kind of runtime; "+
+					"remove that container first (the volume's data is then copied into the vesper volume), or use another volume", name, c.name, c.runtime)
+			}
 		}
 	}
 	return ""
@@ -421,7 +446,7 @@ func otherRuntimeVolumeProblem(h *hostConfig) string {
 	}
 	if n, problem := vesperVolumeOf(names); problem != "" {
 		return problem
-	} else if n != "" {
+	} else if n != "" && !volumeTransitionAllowed(false, false, true, false, false) {
 		return fmt.Sprintf("the volume %q is refused for --runtime %s: %s", n, h.Runtime, vesperVolumeAdvice)
 	}
 	if len(names) == 0 && len(h.VolumesFrom) == 0 {
@@ -437,7 +462,7 @@ func otherRuntimeVolumeProblem(h *hostConfig) string {
 			continue
 		}
 		for _, n := range names {
-			if volumes.Named(n) && slices.Contains(c.volumes, n) {
+			if volumes.Named(n) && slices.Contains(c.volumes, n) && !volumeTransitionAllowed(false, false, false, true, false) {
 				return fmt.Sprintf("the volume %q is refused for --runtime %s: the vesper container %s has it, and a volume belongs to containers of one kind of runtime", n, h.Runtime, c.name)
 			}
 		}
@@ -508,7 +533,7 @@ func checkStart(u *url.URL, _ []byte) Decision {
 	}
 	if n, problem := vesperVolumeOf(c.volumes); problem != "" {
 		return denyVesper("%s", problem)
-	} else if n != "" {
+	} else if n != "" && !volumeTransitionAllowed(false, true, true, false, false) {
 		return denyVesper("container %s is not started: its volume %q is refused for --runtime %s: %s", c.name, n, c.runtime, vesperVolumeAdvice)
 	}
 	return allow

@@ -93,14 +93,15 @@ func az2() {
 		[]string{policyRule, sourceRule},
 		[]mutation{
 			{policy, `case h.Privileged:`, `case false:`},
-			{policy, `len(h.Devices) > 0 || len(h.DeviceRequests) > 0`, `false`},
+			{policy, `case len(h.Devices) > 0 || len(h.DeviceRequests) > 0:`, `case false:`},
 			{policy, `case h.ReadonlyRootfs:`, `case false:`},
 			{policy, `case len(h.VolumesFrom) > 0:`, `case false:`},
 			{policy, `if !OnShare(src) && !dockersock.IsDockerd(src)`, `if false`},
 			{policy, `if !OnShare(m.Source) && !dockersock.IsDockerd(m.Source)`, `if false`},
 			{policy, `if named > volumes.Max`, `if false`},
-			{policy, `h.NetworkMode == "host" || strings.HasPrefix(h.NetworkMode, "container:")`, `false`},
-			{policy, `if n := len(c.NetworkingConfig.EndpointsConfig); n > vesperNetworksMax`, `if false`},
+			{policy, `if h.NetworkMode == "host" || strings.HasPrefix(h.NetworkMode, "container:")`, `if false`},
+			{policy, `if netCount > vesperNetworksMax`, `if false`},
+			{policy, `if !vesperCreateAllowed(`, `if false && !vesperCreateAllowed(`},
 			{policy, `if h.UsernsMode != ""`, `if false`},
 			{policy, `if dockerVolumePathRe.MatchString(src)`, `if false`},
 			{source, `const fuseSuperMagic = 0x65735546`, `const fuseSuperMagic = 0`},
@@ -141,8 +142,9 @@ func az2() {
 						strings.Contains(body, "if named > volumes.Max {") &&
 						strings.Contains(body, `if h.NetworkMode == "host" || strings.HasPrefix(h.NetworkMode, "container:") {`) &&
 						strings.Contains(body, `if m.value != "" && m.value != "private" {`) &&
-						strings.Contains(body, "if n := len(c.NetworkingConfig.EndpointsConfig); n > vesperNetworksMax {") &&
-						strings.Contains(body, `if name == "host" {`)
+						strings.Contains(body, "if netCount > vesperNetworksMax {") &&
+						strings.Contains(body, `if name == "host" {`) &&
+						strings.Contains(body, "if !vesperCreateAllowed(")
 				case "checkCreate":
 					sawCreate = strings.Contains(body, "if len(body) == 0 {") &&
 						strings.Contains(body, `if h.UsernsMode != "" {`) &&
@@ -219,11 +221,12 @@ func az3() {
 			{store, `if c.runtime == VesperRuntime`, `if false`},
 			{policy, "if why := joinsVesper(m.name, m.value); why != \"\" {\n\t\t\treturn denyVesper(\"%s\", why)", "if false {\n\t\t\treturn denyVesper(\"%s\", \"\")"},
 			{policy, "if why := joinsVesper(m.name, m.value); why != \"\" {\n\t\t\treturn denyVesper(\"container %s is not started: %s\", c.name, why)", "if false {\n\t\t\treturn denyVesper(\"container %s is not started: %s\", c.name, \"\")"},
-			{policy, `if c.runtime != VesperRuntime && slices.Contains(c.volumes, name)`, `if false`},
-			{policy, `if volumes.Named(n) && slices.Contains(c.volumes, n)`, `if false`},
+			{policy, `if !volumeTransitionAllowed(true, false, owned, false, true)`, `if false`},
+			{policy, `if volumes.Named(n) && slices.Contains(c.volumes, n) && !volumeTransitionAllowed(false, false, false, true, false)`, `if false`},
 			{policy, "if c.runtime == VesperRuntime {\n\t\t// Judged again:", "if false {\n\t\t// Judged again:"},
 			{policy, `if why := vesperVolumeProblem(n); why != ""`, `if false`},
 			{policy, "if n, problem := vesperVolumeOf(c.volumes); problem != \"\" {\n\t\treturn denyVesper(\"%s\", problem)", "if n, problem := \"\", \"\"; problem != \"\" {\n\t\treturn denyVesper(\"%s\", problem)"},
+			{policy, `else if n != "" && !volumeTransitionAllowed(false, true, true, false, false)`, `else if false`},
 			{policy, `if h.Runtime == "" {`, `if false {`},
 		},
 		func(f *ast.File) bool {
@@ -240,17 +243,20 @@ func az3() {
 				switch fn.Name.Name {
 				case "vesperVolumeProblem":
 					sawVP = strings.Contains(body, "owned, err := volumes.Owned(name)") &&
-						strings.Contains(body, "if owned {\n\t\treturn \"\"\n\t}") &&
-						strings.Contains(body, "if c.runtime != VesperRuntime && slices.Contains(c.volumes, name) {")
+						strings.Contains(body, "if volumeTransitionAllowed(true, false, owned, false, false) && owned {") &&
+						strings.Contains(body, "if c.runtime != VesperRuntime && slices.Contains(c.volumes, name) {") &&
+						strings.Contains(body, "if !volumeTransitionAllowed(true, false, owned, false, true) {")
 				case "otherRuntimeVolumeProblem":
 					sawOther = strings.Contains(body, "if n, problem := vesperVolumeOf(names); problem != \"\" {") &&
-						strings.Contains(body, "if volumes.Named(n) && slices.Contains(c.volumes, n) {") &&
+						strings.Contains(body, `else if n != "" && !volumeTransitionAllowed(false, false, true, false, false) {`) &&
+						strings.Contains(body, "if volumes.Named(n) && slices.Contains(c.volumes, n) && !volumeTransitionAllowed(false, false, false, true, false) {") &&
 						strings.Contains(body, "if c.runtime == VesperRuntime {")
 				case "checkStart":
 					sawStart = strings.Contains(body, "if why := joinsVesper(m.name, m.value); why != \"\" {") &&
 						strings.Contains(body, "if c.runtime == VesperRuntime {") &&
 						strings.Contains(body, "if why := vesperVolumeProblem(n); why != \"\" {") &&
-						strings.Contains(body, "if n, problem := vesperVolumeOf(c.volumes); problem != \"\" {")
+						strings.Contains(body, "if n, problem := vesperVolumeOf(c.volumes); problem != \"\" {") &&
+						strings.Contains(body, `else if n != "" && !volumeTransitionAllowed(false, true, true, false, false) {`)
 				case "checkCreate":
 					sawCreate = strings.Contains(body, "if h.Runtime == \"\" {") &&
 						strings.Contains(body, "rt, err := DefaultRuntime()") &&

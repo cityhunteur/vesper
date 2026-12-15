@@ -2,11 +2,16 @@
 
 Unlike self-referential mutations inside static checkers, this harness copies the
 targeted production files into an isolated temporary workspace (never touching
-the repository working tree), injects 25 semantic faults (off-by-one shifts,
-dropped security guards, flipped predicates, timer regressions, removed
-rollbacks/headers), and runs the ACTUAL semantic verifiers (CBMC, Gobra,
-hermetic `/bin/sh` execution, and compiled Go/Rust tests) to measure the true
-mutant kill rate.
+the repository working tree), injects 29 semantic faults (off-by-one shifts,
+dropped security guards, discarded payloads, wrong baseline revisions, flipped
+predicates, timer regressions, removed rollbacks/headers), and runs the ACTUAL
+semantic verifiers (Kani, CBMC, Gobra, hermetic `/bin/sh` execution, and
+compiled Go/Rust tests).
+
+Every mutant kill MUST match expected verifier-specific semantic diagnostics
+and must NOT contain compilation, syntax, or infrastructure failure markers;
+any build/tooling failure is classified as `infra_error` and fails the suite
+rather than inflating the kill rate.
 """
 
 from hashlib import sha256
@@ -21,7 +26,50 @@ import time
 
 OUT = Path("target/verification")
 
-# Each mutant: (id, subsystem, rel_path, old, new, fault_class, verifier_kind)
+FORBID_DIAG = {
+    "rust": (
+        "error[E",
+        "could not compile",
+        "No such file or directory",
+        "command not found",
+    ),
+    "kani": (
+        "error[E",
+        "could not compile",
+        "No such file or directory",
+        "command not found",
+    ),
+    "go": (
+        "[build failed]",
+        "[setup failed]",
+        "cannot find package",
+        "syntax error",
+        "command not found",
+    ),
+    "gobra": (
+        "Syntax error",
+        "FileNotFoundError",
+        "ModuleNotFoundError",
+        "NoSuchFileException",
+        "command not found",
+    ),
+    "cbmc": (
+        "PARSING ERROR",
+        "CONVERSION ERROR",
+        "FileNotFoundError",
+        "ModuleNotFoundError",
+        "command not found",
+    ),
+    "shell": (
+        "FileNotFoundError",
+        "ModuleNotFoundError",
+        "SyntaxError",
+        "command not found",
+    ),
+}
+
+# Each mutant:
+# (id, subsystem, rel_path, old, new, fault_class, verifier_kind, expected_diag_tokens)
 MUTANTS = [
     # 1. Ports & UDP framing (T-PRT-1..3)
     (
@@ -32,15 +80,17 @@ MUTANTS = [
         "Some(SocketAddr::new(ip, port))",
         "dropped-loopback-guard",
         "rust-lib",
+        ("test result: FAILED.", "FAILED"),
     ),
     (
         "M-PRT-02",
         "ports-and-proxy",
         "src/ports/udp/header.rs",
-        "len <= MAX_PAYLOAD",
-        "len <= MAX_PAYLOAD + 1",
+        "len <= MAX_PAYLOAD as u16",
+        "len <= (MAX_PAYLOAD + 1) as u16",
         "off-by-one-payload",
         "rust-lib",
+        ("test result: FAILED.", "header_matches_wire_grammar_for_every_kind_and_length"),
     ),
     (
         "M-PRT-03",
@@ -50,6 +100,27 @@ MUTANTS = [
         "n <= MaxPayload + 1",
         "off-by-one-payload",
         "go-udpframe",
+        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/udpframe"),
+    ),
+    (
+        "M-PRT-04",
+        "ports-and-proxy",
+        "src/ports/udp.rs",
+        "Ok((kind, flow, payload))",
+        "Ok((kind, flow, Vec::new()))",
+        "discarded-udp-payload",
+        "rust-lib",
+        ("test result: FAILED.", "frames_round_trip_and_bad_frames_end_the_stream"),
+    ),
+    (
+        "M-PRT-05",
+        "ports-and-proxy",
+        "shim/internal/udpframe/udpframe.go",
+        "return kind, flow, payload, nil",
+        "return kind, flow, nil, nil",
+        "discarded-udp-payload",
+        "go-udpframe",
+        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/udpframe"),
     ),
     # 2. Docker read-only view (T-DRO-1..5)
     (
@@ -60,6 +131,7 @@ MUTANTS = [
         "if false {",
         "dropped-body-guard",
         "go-dockerro",
+        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/dockerro"),
     ),
     (
         "M-DRO-02",
@@ -69,6 +141,7 @@ MUTANTS = [
         "if false {",
         "dropped-101-guard",
         "go-dockerro",
+        ("--- FAIL:", "TestRefuseUpstreamProtocolSwitch"),
     ),
     (
         "M-DRO-03",
@@ -78,6 +151,7 @@ MUTANTS = [
         "var upstreamCloseGrace = time.Hour",
         "grace-starvation",
         "go-relay",
+        ("--- FAIL:", "TestRelayReclaimsSlotsWhenUpstreamCloses"),
     ),
     (
         "M-DRO-04",
@@ -87,6 +161,7 @@ MUTANTS = [
         "count == 1 && supplementary == docker\n}",
         "dropped-gid0-guard",
         "gobra-worker",
+        ("Gobra found 1 error.", "might not hold"),
     ),
     # 3. Docker authz plugin (T-AZ-1..3)
     (
@@ -97,15 +172,17 @@ MUTANTS = [
         "case false:",
         "dropped-privileged-guard",
         "go-authz",
+        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/authz"),
     ),
     (
         "M-AZ-02",
         "authz",
         "shim/internal/authz/policy.go",
-        "if why := vesperVolumeProblem(m.Source); why != \"\" {",
-        "if why := \"\"; why != \"\" {",
+        'if why := vesperVolumeProblem(m.Source); why != "" {',
+        'if why := ""; why != "" {',
         "dropped-volume-owner-guard",
         "go-authz",
+        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/authz"),
     ),
     (
         "M-AZ-03",
@@ -115,6 +192,7 @@ MUTANTS = [
         "return !owned",
         "dropped-stored-disjoint-guard",
         "gobra-authz",
+        ("Gobra found 1 error.", "might not hold"),
     ),
     # 4. UNFS read-only shares (T-UNFS-1..3)
     (
@@ -125,6 +203,7 @@ MUTANTS = [
         "+\t\t\tif (0)",
         "dropped-active-eviction-guard",
         "cbmc-unfs",
+        ("VERIFICATION FAILED", "failed ("),
     ),
     (
         "M-UNFS-02",
@@ -134,6 +213,7 @@ MUTANTS = [
         "+\tif (errno || *end != ' ')",
         "dropped-parser-digit-guard",
         "cbmc-unfs",
+        ("VERIFICATION FAILED", "failed ("),
     ),
     # 5. Volumes (T-VOL-1..4)
     (
@@ -144,6 +224,7 @@ MUTANTS = [
         "if false; then",
         "dropped-nlink-exclusivity",
         "shell-vol1",
+        ("ValueError: T-VOL-1 hermetic hard-link check failed",),
     ),
     (
         "M-VOL-02",
@@ -153,6 +234,7 @@ MUTANTS = [
         "if os.Remove(path) == nil {",
         "destructive-sweep",
         "go-volumes",
+        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/volumes"),
     ),
     (
         "M-VOL-03",
@@ -162,6 +244,7 @@ MUTANTS = [
         "if false {",
         "dropped-dirty-ro-guard",
         "gobra-ext4",
+        ("Gobra found 1 error.", "might not hold"),
     ),
     # 6. Memory admission & OOM (T-MEM-1..5)
     (
@@ -172,6 +255,7 @@ MUTANTS = [
         "true",
         "dropped-headroom-guard",
         "shell-mem1",
+        ("ValueError: T-MEM-1 observed-headroom check failed",),
     ),
     (
         "M-MEM-02",
@@ -181,6 +265,7 @@ MUTANTS = [
         "if false; then",
         "dropped-budget-guard",
         "shell-mem1",
+        ("ValueError: T-MEM-1 over-budget not rejected",),
     ),
     (
         "M-MEM-03",
@@ -190,6 +275,7 @@ MUTANTS = [
         "return m",
         "dropped-even-rounding",
         "go-bundle",
+        ("--- FAIL:", "FAIL\tgithub.com/cityhunteur/vesper/shim/internal/bundle"),
     ),
     (
         "M-MEM-04",
@@ -199,6 +285,7 @@ MUTANTS = [
         "guest_adj=0",
         "oom-score-regression",
         "shell-oom",
+        ("ValueError: unexpected guest scores",),
     ),
     # 7. Shim & warm pool (T-SHM-1..5)
     (
@@ -209,6 +296,7 @@ MUTANTS = [
         "return nil",
         "dropped-ready-publish",
         "gobra-standby",
+        ("Gobra found 1 error.", "might not hold"),
     ),
     (
         "M-SHM-02",
@@ -218,6 +306,7 @@ MUTANTS = [
         "if false {",
         "dropped-release-guard",
         "gobra-ports-policy",
+        ("Gobra found 1 error.", "might not hold"),
     ),
     (
         "M-SHM-03",
@@ -227,6 +316,7 @@ MUTANTS = [
         "return isDocker && builtDrive && hasImage",
         "dropped-errbeforeexec-guard",
         "go-task",
+        ("--- FAIL:", "TestStartDriveDiscardBoundary"),
     ),
     # 8. Vesperd control plane & egress (T-VPD-1..3)
     (
@@ -237,6 +327,7 @@ MUTANTS = [
         "true",
         "dropped-body-limit",
         "kani-api-guards",
+        ("VERIFICATION:- FAILED", "Failed Checks: assertion failed: ok == n <= (BODY_LIMIT as u64)"),
     ),
     (
         "M-VPD-02",
@@ -246,6 +337,7 @@ MUTANTS = [
         "CONTROL_RESERVE=0",
         "dropped-control-reserve",
         "shell-vpd2",
+        ("ValueError: T-VPD-2 did not refuse",),
     ),
     (
         "M-VPD-03",
@@ -255,14 +347,78 @@ MUTANTS = [
         "",
         "dropped-deny4-prefix",
         "shell-vpd3",
+        ("ValueError: T-VPD-3 missing 'DENY4_COUNT 15'",),
+    ),
+    (
+        "M-VPD-04",
+        "vesperd-api",
+        "src/api.rs",
+        "return error_response(\n            &state.firecracker_revision,\n            StatusCode::NOT_FOUND,",
+        'return error_response(\n            "wrong-revision",\n            StatusCode::NOT_FOUND,',
+        "wrong-404-baseline-revision",
+        "rust-api-404",
+        ("test result: FAILED.", "unknown_route_404_stamps_baseline_revision"),
+    ),
+    (
+        "M-VPD-05",
+        "vesperd-api",
+        "src/api/errors.rs",
+        "baseline_firecracker_revision: firecracker_revision.to_string(),",
+        'baseline_firecracker_revision: "tampered".to_string(),',
+        "tampered-error-envelope-revision",
+        "rust-api-404",
+        ("test result: FAILED.", "error_paths_all_stamp_baseline_revision"),
     ),
 ]
+
+
+def _verifier_family(kind):
+    return kind.split("-", 1)[0]
+
+
+def classify_result(kind, returncode, stdout, stderr, expected_diag):
+    """Classify a verifier run strictly as semantic_kill, survived, or infra_error.
+
+    Compilation, build, syntax, and missing-tool errors NEVER count as kills.
+    """
+    if returncode == 0:
+        return "survived", "verifier exited 0 (mutant not detected)"
+    combined = f"{stdout}\n{stderr}"
+    family = _verifier_family(kind)
+    for bad in FORBID_DIAG.get(family, ()):
+        if bad in combined:
+            return "infra_error", f"forbidden compile/infra diagnostic matched: {bad!r}"
+    missing = [tok for tok in expected_diag if tok not in combined]
+    if missing:
+        return (
+            "infra_error",
+            f"nonzero exit ({returncode}) without expected semantic diagnostics {missing!r}",
+        )
+    # Capture first matching diagnostic line for auditability.
+    first_tok = expected_diag[0]
+    matched_line = next(
+        (line.strip() for line in combined.splitlines() if first_tok in line),
+        first_tok,
+    )
+    return "semantic_kill", matched_line[:240]
 
 
 def _make_shadow(root, target_rel):
     """Build a lightweight shadow workspace copying only the subtree containing target_rel."""
     top = target_rel.split("/")[0]
-    for entry in ("Cargo.toml", "Cargo.lock", "build.rs", "third_party", "docs", "verification", "src", "shim", "systemvm", "tests"):
+    for entry in (
+        "Cargo.toml",
+        "Cargo.lock",
+        "build.rs",
+        "third_party",
+        "docs",
+        "verification",
+        "src",
+        "shim",
+        "systemvm",
+        "testdata",
+        "tests",
+    ):
         src = Path.cwd() / entry
         dst = root / entry
         if not src.exists():
@@ -274,8 +430,6 @@ def _make_shadow(root, target_rel):
                 shutil.copy2(src, dst)
         else:
             dst.symlink_to(src)
-    # Share compiled target/ artifacts read-only via symlink when running Go/shell/CBMC;
-    # Rust cargo runs use a separate CARGO_TARGET_DIR so they never clobber the main build.
     (root / "target").mkdir(exist_ok=True)
     tools = Path.cwd() / "target" / "formal-tools"
     if tools.exists():
@@ -285,7 +439,16 @@ def _make_shadow(root, target_rel):
 def _run_verifier(kind, workdir, cargo_target):
     env = dict(os.environ, CARGO_TARGET_DIR=str(cargo_target))
     cmds = {
-        "rust-lib": ["cargo", "test", "--lib", "ports::", "--", "--quiet"],
+        "rust-lib": ["cargo", "test", "--lib", "ports::"],
+        "rust-api-404": [
+            "cargo",
+            "test",
+            "--test",
+            "api_contract",
+            "--",
+            "unknown_route_404_stamps_baseline_revision",
+            "error_paths_all_stamp_baseline_revision",
+        ],
         "kani-api-guards": [
             "kani",
             "--target-dir",
@@ -303,25 +466,46 @@ def _run_verifier(kind, workdir, cargo_target):
         "go-volumes": ["go", "test", "-count=1", "./internal/volumes"],
         "go-bundle": ["go", "test", "-count=1", "-tags", "formal", "./internal/bundle"],
         "go-console-once": ["go", "test", "-count=1", "./cmd/vesper-console", "-run", "^TestConfigureFinality$"],
-        "go-task": ["go", "test", "-count=1", "./internal/task", "-run", "^Test(DeletedExecPortsAreReused|StartDriveDiscardBoundary)$"],
+        "go-task": [
+            "go",
+            "test",
+            "-count=1",
+            "./internal/task",
+            "-run",
+            "^Test(DeletedExecPortsAreReused|StartDriveDiscardBoundary)$",
+        ],
         "gobra-worker": [
-            "python3", "-B", "-c",
-            "import sys, pathlib; sys.path.insert(0,'verification'); import gobra; gobra.check(gobra.gobra(), [pathlib.Path('shim/cmd/vesper-docker-ro/identity.go')])",
+            "python3",
+            "-B",
+            "-c",
+            "import sys, pathlib; sys.path.insert(0,'verification'); import gobra; "
+            "gobra.check(gobra.gobra(), [pathlib.Path('shim/cmd/vesper-docker-ro/identity.go')])",
         ],
         "gobra-authz": [
-            "python3", "-B", "-c",
-            "import sys, pathlib; sys.path.insert(0,'verification'); import gobra; gobra.check(gobra.gobra(), [pathlib.Path('shim/internal/authz/decision.go')])",
+            "python3",
+            "-B",
+            "-c",
+            "import sys, pathlib; sys.path.insert(0,'verification'); import gobra; "
+            "gobra.check(gobra.gobra(), [pathlib.Path('shim/internal/authz/decision.go')])",
         ],
         "gobra-ext4": [
-            "python3", "-B", "-c",
-            "import sys, pathlib; sys.path.insert(0,'verification'); import gobra; gobra.check(gobra.gobra(), [pathlib.Path('shim/cmd/vesper-console/ext4_check.go')])",
+            "python3",
+            "-B",
+            "-c",
+            "import sys, pathlib; sys.path.insert(0,'verification'); import gobra; "
+            "gobra.check(gobra.gobra(), [pathlib.Path('shim/cmd/vesper-console/ext4_check.go')])",
         ],
         "gobra-ports-policy": [
-            "python3", "-B", "-c",
-            "import sys, pathlib; sys.path.insert(0,'verification'); import gobra; gobra.check(gobra.gobra(), [pathlib.Path('shim/internal/task/ports_policy.go')])",
+            "python3",
+            "-B",
+            "-c",
+            "import sys, pathlib; sys.path.insert(0,'verification'); import gobra; "
+            "gobra.check(gobra.gobra(), [pathlib.Path('shim/internal/task/ports_policy.go')])",
         ],
         "gobra-standby": [
-            "python3", "-B", "-c",
+            "python3",
+            "-B",
+            "-c",
             "import sys, pathlib, shutil, tempfile; sys.path.insert(0,'verification'); import gobra; "
             "td = tempfile.mkdtemp(); "
             "p1 = pathlib.Path(td)/'once.go'; p2 = pathlib.Path(td)/'configuration.gobra'; "
@@ -329,19 +513,46 @@ def _run_verifier(kind, workdir, cargo_target):
             "gobra.check(gobra.gobra(), [p1, p2], tmp_dir=td)",
         ],
         "cbmc-unfs": [
-            "python3", "-B", "-c",
+            "python3",
+            "-B",
+            "-c",
             "import sys; sys.path.insert(0,'verification'); import unfs_cbmc; "
             "unfs_cbmc._run_cbmc(unfs_cbmc.find_cbmc(), unfs_cbmc._extract_c_source(unfs_cbmc.PATCH.read_text()), expect_fail=False)",
         ],
-        "shell-vol1": ["python3", "-B", "-c", "import sys; sys.path.insert(0,'verification'); import shell_semantic; shell_semantic.verify_vol1_hermetic()"],
-        "shell-mem1": ["python3", "-B", "-c", "import sys; sys.path.insert(0,'verification'); import shell_semantic; shell_semantic.verify_memadmit_hermetic()"],
-        "shell-oom": ["python3", "-B", "-c", "import sys; sys.path.insert(0,'verification'); import oom; oom.adjustments()"],
-        "shell-vpd2": ["python3", "-B", "-c", "import sys; sys.path.insert(0,'verification'); import shell_semantic; shell_semantic.verify_agent_hermetic()"],
-        "shell-vpd3": ["python3", "-B", "-c", "import sys; sys.path.insert(0,'verification'); import shell_semantic; shell_semantic.verify_vesperd_hermetic()"],
+        "shell-vol1": [
+            "python3",
+            "-B",
+            "-c",
+            "import sys; sys.path.insert(0,'verification'); import shell_semantic; shell_semantic.verify_vol1_hermetic()",
+        ],
+        "shell-mem1": [
+            "python3",
+            "-B",
+            "-c",
+            "import sys; sys.path.insert(0,'verification'); import shell_semantic; shell_semantic.verify_memadmit_hermetic()",
+        ],
+        "shell-oom": [
+            "python3",
+            "-B",
+            "-c",
+            "import sys; sys.path.insert(0,'verification'); import oom; oom.adjustments()",
+        ],
+        "shell-vpd2": [
+            "python3",
+            "-B",
+            "-c",
+            "import sys; sys.path.insert(0,'verification'); import shell_semantic; shell_semantic.verify_agent_hermetic()",
+        ],
+        "shell-vpd3": [
+            "python3",
+            "-B",
+            "-c",
+            "import sys; sys.path.insert(0,'verification'); import shell_semantic; shell_semantic.verify_vesperd_hermetic()",
+        ],
     }
     cmd = cmds[kind]
     cwd = workdir / "shim" if kind.startswith("go-") else workdir
-    return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=120)
+    return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=180)
 
 
 def receipt_digest():
@@ -357,7 +568,7 @@ def run():
     killed = 0
     with tempfile.TemporaryDirectory(prefix="vesper-mutate-cargo-") as cargo_td:
         cargo_target = Path(cargo_td)
-        for mid, subsystem, rel_path, old, new, fault_class, verifier in MUTANTS:
+        for mid, subsystem, rel_path, old, new, fault_class, verifier, expected_diag in MUTANTS:
             t0 = time.monotonic()
             src_text = Path(rel_path).read_text()
             if src_text.count(old) != 1:
@@ -369,7 +580,10 @@ def run():
                 target.write_text(src_text.replace(old, new, 1))
                 res = _run_verifier(verifier, work, cargo_target)
             elapsed = round(time.monotonic() - t0, 2)
-            is_killed = res.returncode != 0
+            classification, detail = classify_result(
+                verifier, res.returncode, res.stdout, res.stderr, expected_diag
+            )
+            is_killed = classification == "semantic_kill"
             if is_killed:
                 killed += 1
             results.append(
@@ -379,15 +593,22 @@ def run():
                     "file": rel_path,
                     "fault_class": fault_class,
                     "verifier": verifier,
+                    "classification": classification,
+                    "matched_diagnostic": detail,
+                    "returncode": res.returncode,
                     "killed": is_killed,
                     "elapsed_s": elapsed,
                 }
             )
-            status = "KILLED" if is_killed else "SURVIVED"
-            print(f"[{status}] {mid} ({subsystem}/{fault_class}) via {verifier} in {elapsed}s", flush=True)
+            tag = "KILLED" if is_killed else classification.upper()
+            print(
+                f"[{tag}] {mid} ({subsystem}/{fault_class}) via {verifier} in {elapsed}s — {detail}",
+                flush=True,
+            )
             if not is_killed:
                 raise SystemExit(
-                    f"Mutant {mid} SURVIVED {verifier}:\n{res.stdout[-500:]}\n{res.stderr[-500:]}"
+                    f"Mutant {mid} {classification.upper()} under {verifier}: {detail}\n"
+                    f"STDOUT:\n{res.stdout[-600:]}\nSTDERR:\n{res.stderr[-600:]}"
                 )
 
     total = len(MUTANTS)
@@ -398,20 +619,30 @@ def run():
         "killed": killed,
         "survived": total - killed,
         "kill_rate_pct": pct,
+        "diagnostic_matching": True,
         "inputs_sha256": digest,
         "mutants": results,
     }
     (OUT / "mutation-report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
-    print(f"MUTATION-SUITE {killed}/{total} semantic mutants killed ({pct:.1f}%), inputs {digest}")
+    print(f"MUTATION-SUITE {killed}/{total} diagnostic-matched semantic mutants killed ({pct:.1f}%), inputs {digest}")
 
 
 def replay(output):
     total = len(MUTANTS)
     digest = receipt_digest()
-    expected = f"MUTATION-SUITE {total}/{total} semantic mutants killed (100.0%), inputs {digest}"
+    expected = (
+        f"MUTATION-SUITE {total}/{total} diagnostic-matched semantic mutants killed "
+        f"(100.0%), inputs {digest}"
+    )
     if output.splitlines().count(expected) != 1:
         raise ValueError("stale or missing MUTATION-SUITE independent kill-rate receipt")
-    return {"total": total, "killed": total, "kill_rate_pct": 100.0, "inputs_sha256": digest}
+    return {
+        "total": total,
+        "killed": total,
+        "kill_rate_pct": 100.0,
+        "diagnostic_matching": True,
+        "inputs_sha256": digest,
+    }
 
 
 if __name__ == "__main__":

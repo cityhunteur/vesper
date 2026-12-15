@@ -9,7 +9,7 @@ JAR = Path("target/formal-tools/tla2tools.jar")
 SHA = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 
 
-def check(model, guard, invariant, *, mutant_only=False):
+def check(model, guard, invariant, *, mutant_only=False, temporal=False):
     base = Path(__file__).parent / model
     config = base.with_suffix(".cfg").read_text()
     line = f"{guard} = TRUE"
@@ -50,9 +50,16 @@ def check(model, guard, invariant, *, mutant_only=False):
         out = result.stdout
         Path(f"target/verification/{name}.log").write_text(out)
         if remove_guard:
-            passed = (
-                result.returncode == 12 and f"Invariant {invariant} is violated" in out
-            )
+            if temporal:
+                passed = result.returncode in (11, 12, 13) and (
+                    "Temporal properties were violated." in out
+                    or "Deadlock reached." in out
+                )
+            else:
+                passed = (
+                    result.returncode == 12
+                    and f"Invariant {invariant} is violated" in out
+                )
         else:
             passed = (
                 result.returncode == 0 and "Model checking completed. No error" in out
@@ -63,7 +70,9 @@ def check(model, guard, invariant, *, mutant_only=False):
             )
         print(
             name,
-            "expected counterexample" if remove_guard else "passed",
+            "expected temporal counterexample"
+            if (remove_guard and temporal)
+            else ("expected counterexample" if remove_guard else "passed"),
             next(line for line in out.splitlines() if "distinct states found" in line),
         )
 
@@ -75,3 +84,7 @@ if __name__ == "__main__":
     check("Ownership", "EnforceCreate", "Disjoint")
     check("Session", "RequireRelease", "NoAlias")
     check("Session", "KeepAmbiguous", "Preserve", mutant_only=True)
+    check("Progress", "GraceReclaims", "StreamReclamation", temporal=True)
+    check("Progress", "EnforceStreamCap", "FiniteProgress", mutant_only=True, temporal=True)
+    check("Progress", "EnforceControlReserve", "ControlProgress", mutant_only=True, temporal=True)
+    check("Progress", "EnforceLockOrder", "LockProgress", mutant_only=True, temporal=True)

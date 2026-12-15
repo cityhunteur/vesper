@@ -136,7 +136,7 @@ def check(jar, paths, violation=None, tmp_dir=None):
         "--assertTimeout",
         "30000",
         "--packageTimeout",
-        "120s",
+        "45s",
         "--z3Exe",
         z3_exe,
         "-i",
@@ -145,8 +145,7 @@ def check(jar, paths, violation=None, tmp_dir=None):
     last_timeout = None
     for attempt in (1, 2):
         try:
-            returncode, log = _run_once(command, timeout=150)
-            break
+            returncode, log = _run_once(command, timeout=90)
         except subprocess.TimeoutExpired as error:
             last_timeout = error
             print(error.output or "", flush=True)
@@ -155,8 +154,17 @@ def check(jar, paths, violation=None, tmp_dir=None):
                     "Gobra timed out (transient JVM/Silicon stall); retrying once with clean process group",
                     flush=True,
                 )
+            continue
+        if attempt == 1 and "timed out after" in log:
+            print(
+                "Gobra package timed out (transient JVM/Silicon stall); retrying once with clean process group",
+                flush=True,
+            )
+            continue
+        break
     else:
-        raise last_timeout
+        if last_timeout is not None:
+            raise last_timeout
     print(log, flush=True)
     if violation:
         ok = (

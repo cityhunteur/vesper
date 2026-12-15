@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-14
+last_reviewed: 2026-12-15
 ---
 
 # Formal verification: accepted assumptions and conditional guarantees
@@ -70,14 +70,15 @@ machine-checked against their specification rows, source anchors, and dependent
 | `T-VPD-4` | Vesperd API | `D-117` | Upstream DHCP changes apply on the next `net=nat` launch; established conntrack flows follow Linux timeout defaults. |
 | `T-VPD-5` | Vesperd API | `D-139` | HTTP pipelining on `--backend systemvm` resets the turn-clock heuristic on the first response; sequential Firecracker clients and `--backend model` are unaffected. |
 
-## 4. Semantic verifier coverage and independent mutation testing
+## 4. Semantic verifier coverage, temporal progress, and independent mutation testing
 
 Production code is checked directly by semantic verifiers rather than relying on
-static string matching alone:
+static string matching alone, and every Gobra-verified Go helper is called on the
+live production decision path:
 
-- **Rust**: Anneal/Lean (`src/ports/udp/header.rs`), Verus (`src/ports/udp/codec.rs`), and Kani (`src/ports/address.rs`, `src/ports/udp/codec.rs`, `src/api/guards.rs`).
-- **Go**: Gobra (`udpframe/codec.go`, `vesper-docker-ro/identity.go`, `dockerro/admission.go`, `vesper-console/once.go`, `bundle/memory.go`, `authz/decision.go`, `vesper-console/ext4_check.go`, `task/ports_policy.go`).
+- **Rust**: Anneal/Lean (`src/ports/udp/header.rs`), Verus (`src/ports/udp/codec.rs`), Kani (`src/ports/address.rs`, `src/ports/udp/codec.rs`, `src/api/guards.rs`), and compiled contract suites covering all HTTP error paths including 404 baseline-revision stamping (`tests/api_contract.rs`).
+- **Go**: Gobra (`udpframe/codec.go`, `vesper-docker-ro/identity.go`, `dockerro/admission.go`, `vesper-console/once.go`, `bundle/memory.go`, `authz/decision.go` called by `authz/policy.go`, `vesper-console/ext4_check.go` called by `volumes_linux.go`, `task/ports_policy.go` called by `task/service.go`).
 - **C**: CBMC bounded model checking (`verification/unfs_cbmc.py`) and compiled C driver (`verification/unfs.py`) on `third_party/unfs3/patches/0006-protect-by-identity.patch`.
-- **Shell**: Hermetic `/bin/sh` execution (`verification/shell_semantic.py` and `verification/oom.py`) of `vesper-memadmit`, `vesper-agent`, `vesper-vesperd`, and `vesper-microvm`.
-- **Concurrency & composition**: TLC/TLA+ (`Lifecycle.tla`, `Ownership.tla`, `Session.tla`) and non-circular Z3 assume-guarantee proofs with automated anti-tautology and necessity witnesses (`verification/compose.py`, `verification/policy.py`).
-- **Independent mutation testing**: [mutate.py](../../../verification/mutate.py) injects 25 semantic faults across all eight subsystems into isolated shadow copies of the production sources and requires a 100% kill rate against the real semantic verifiers and compiled test suites.
+- **Shell**: Hermetic execution (`verification/shell_semantic.py` and `verification/oom.py`) of `vesper-memadmit`, `vesper-agent`, `vesper-vesperd`, and `vesper-microvm`.
+- **Concurrency, temporal progress, and composition**: TLC/TLA+ safety models (`Lifecycle.tla`, `Ownership.tla`, `Session.tla`), TLC temporal liveness and fairness model (`Progress.tla` proving `StreamReclamation`, `FiniteProgress`, `ControlProgress`, and `LockProgress` under weak fairness with four negative-control temporal mutants), and Z3 assume-guarantee proofs (`verification/compose.py`, `verification/policy.py`) enforcing multi-component interaction, anti-tautology, individual necessity, anti-shortcut, anti-echo, and coupling. Automated Z3 checks alone cannot establish implementation correspondence; each component's production correspondence relies on its semantic verifier above.
+- **Independent mutation testing**: [mutate.py](../../../verification/mutate.py) injects 29 semantic faults across all eight subsystems into isolated shadow copies of the production sources and requires a 100% diagnostic-matched kill rate against the real semantic verifiers and compiled test suites (compilation and infrastructure failures are classified as `infra_error` and fail the gate rather than counting as kills).

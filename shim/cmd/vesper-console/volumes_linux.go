@@ -47,12 +47,12 @@ func checkVolumes(dir string) error {
 		if err != nil {
 			return fmt.Errorf("volumes: the drive of %s (%s): %w", v.Name, v.Device, err)
 		}
-		if label != v.Label {
-			return fmt.Errorf("volumes: the drive at %s is not the volume %s (label %q, want %q)", v.Device, v.Name, label, v.Label)
-		}
-		// A read-only volume is a read-only drive, on which the journal cannot be replayed: after an unclean stop of
-		// a writer the files may be stale, so the start is refused and not served without the journal.
-		if v.ReadOnly && dirty {
+		if !volumeMountAllowed(true, label == v.Label, v.ReadOnly, dirty) {
+			if label != v.Label {
+				return fmt.Errorf("volumes: the drive at %s is not the volume %s (label %q, want %q)", v.Device, v.Name, label, v.Label)
+			}
+			// A read-only volume is a read-only drive, on which the journal cannot be replayed: after an unclean stop of
+			// a writer the files may be stale, so the start is refused and not served without the journal.
 			return fmt.Errorf("volumes: the volume %s was not unmounted cleanly and cannot be mounted read-only; start a container that mounts it read-write once, then try again", v.Name)
 		}
 	}
