@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-16
 ---
 
 # Architecture
@@ -40,51 +40,116 @@ Out of scope for this repository: any Docker Desktop UX.
 
 ## System context
 
-**Verified** for every edge, against the directory contracts named under [Components](#components). The edge from
-`vesperd` to the System VM is the default backend's (absent with `--backend model`) and is exercised by `make systemvm-vesperd-suite`; the three `reads` edges of the swagger's routes, the lock and the matrix
-are the model backend's (the System VM backend reads only the swagger's `info.version` and the launch config).
+**Verified** against the directory contracts in [Components](#components). Dashed frames mark execution
+boundaries. In the sequence diagrams below, solid arrows show calls and dashed arrows show replies or events.
+
+### Firecracker API
+
+The default backend uses the launcher bridge on vsock port 1024. `make systemvm-vesperd-suite` exercises this path.
+The model backend handles requests in memory.
 
 ```mermaid
-flowchart LR
-  accTitle: Vesper system context
-  accDescr: Host clients, vesperd, vesper-proxy, and vesper-vmlauncher connected to the Alpine Linux System VM, containerd shim, share servers, and jailed Firecracker microVMs.
+---
+config:
+  flowchart: {curve: linear, subGraphTitleMargin: {top: 8, bottom: 8}}
+---
+flowchart TB
+  accTitle: Firecracker API backends
+  accDescr: vesperd listens on the host Unix socket. The System VM backend reaches jailed Firecracker via the agent. The model backend reads the pinned contract on the host.
 
-  client(["Firecracker API client"]) -- Unix socket --> vesperd["vesperd"]
-  docker(["Docker CLI or Unix-socket client"]) -- Unix socket --> proxy["vesper-proxy"]
-  proxy -- "unix:// | tcp:// | vsock:// (launcher bridge)" --> upstream[("Upstream socket")]
-  proxy -- "make dev-up upstream" --> vesperd
-  upstream -- "vsock 2375 -> /var/run/docker.sock" --> dockerd
-  proxy -- "--publish-ports -> vsock 2400" --> relay
-  launcher["vesper-vmlauncher"] -- "boots, bridge, virtio-fs shares" --> sysvm
-  launcher -- "share events -> vsock 2401" --> sharesink
-  launcher -- attaches --> disk[("data disk image")]
-  vesperd -- "--backend systemvm: vsock 1024 (LAUNCHAPI / FCAPI)" --> agent
-  subgraph sysvm["Linux System VM"]
-    agent["vesper-agent"]
-    relay["port relay"]
-    sharesink["vesper-share notify"]
-    dockerd["dockerd"] -- "each API request" --> authz["vesper-authz"]
-    dockerd --> containerd["containerd"]
-    containerd -- "vesper-runc, then runc" --> ctrs["runc containers"]
-    containerd -- "io.containerd.vesper.v2" --> shim["containerd-shim-vesper-v2"]
-    shim -- "vesper-microvm launch (jailer)" --> mvm["microVM (per task)"]
-    shim -- "per microVM with binds" --> unfs["vesper-unfs + unfsd"]
-    unfs -- "NFSv3 on share net" --> mvm
-    sharesink -- "fanout -> vsock 1026" --> mvm
-    agent -- "LAUNCHAPI, FCAPI" --> fc["jailed Firecracker (vesperd)"]
+  client(["API client"]) -->|"Unix socket"| api["vesperd"]
+  api -->|"model"| model["In-memory model"]
+  model --> inputs[("Swagger, lock and
+surface matrix")]
+  subgraph vm["Alpine System VM"]
+    agent["vesper-agent"] -->|"LAUNCHAPI / FCAPI"| fc["Jailed Firecracker"]
   end
-  vesperd -- reads --> spec["third_party/firecracker/firecracker.yaml"]
-  vesperd -- reads --> lock["docs/specs/design-v0.baselines.lock.yaml"]
-  vesperd -- reads --> matrix["docs/generated/firecracker-api-surface-stub-matrix.json"]
-  vesperd -- "reads, optional" --> ent["packaging/macos/vesperd.entitlements"]
+  api -->|"vsock 1024"| agent
 
-  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px
-  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px
-  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3
+  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px,rx:6px,ry:6px
+  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px,rx:6px,ry:6px
+  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3,rx:10px,ry:10px
 
-  class vesperd,shim accent
-  class client,docker,proxy,upstream,launcher,disk,agent,relay,sharesink,dockerd,authz,containerd,ctrs,unfs,spec,lock,matrix,ent neutral
-  class mvm,fc boundary
+  class api accent
+  class client,model,inputs,agent,fc neutral
+  class vm boundary
+  linkStyle default stroke:#707F98,stroke-width:1.5px
+```
+
+The [governance table](#governance-tooling) lists the model's inputs. The System VM backend reads the Swagger
+`info.version` and launch config. Both backends can validate `packaging/macos/vesperd.entitlements` at startup.
+
+### Docker task ownership
+
+`vesper-proxy` accepts a Unix socket connection and forwards to a Unix, TCP or vsock upstream.
+`make dev-up` selects `vesperd` as the upstream. The Docker path below uses the launcher bridge to
+reach `/var/run/docker.sock` in the System VM.
+
+```mermaid
+---
+config:
+  flowchart: {curve: linear, subGraphTitleMargin: {top: 8, bottom: 8}}
+---
+flowchart TB
+  accTitle: Docker authorisation and task ownership
+  accDescr: dockerd authorises each request before containerd dispatches tasks. The default Vesper shim owns the task microVM. The explicit vesper-runc runtime uses runc in the System VM.
+
+  subgraph host["macOS host"]
+    docker(["Docker client"]) -->|"Unix socket"| proxy["vesper-proxy"]
+  end
+  subgraph vm["Alpine System VM"]
+    daemon["dockerd"] -->|"Each request"| auth["vesper-authz"]
+    daemon --> tasks["containerd"]
+    tasks -->|"vesper"| shim["Vesper shim"]
+    tasks -->|"vesper-runc"| runc["runc container"]
+    shim -->|"Jailer"| task["Task microVM"]
+  end
+  proxy -->|"vsock 2375"| daemon
+
+  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px,rx:6px,ry:6px
+  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px,rx:6px,ry:6px
+  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3,rx:10px,ry:10px
+
+  class shim accent
+  class docker,proxy,daemon,auth,tasks,runc,task neutral
+  class host,vm boundary
+  linkStyle default stroke:#707F98,stroke-width:1.5px
+```
+
+### Published ports and shared files
+
+`vesper-vmlauncher` boots the System VM, attaches its data disk and exports the configured virtio-fs shares.
+The shim starts a sandboxed `vesper-unfs` server with `unfsd` for each microVM with binds.
+
+```mermaid
+---
+config:
+  flowchart: {curve: linear, subGraphTitleMargin: {top: 8, bottom: 8}}
+---
+flowchart TB
+  accTitle: Port forwarding and host edits
+  accDescr: The proxy forwards published ports to the port relay. The launcher delivers edits through the share notifier. Guest file access uses a separate NFSv3 network.
+
+  subgraph host["macOS host"]
+    proxy["vesper-proxy"]
+    launcher["VM launcher"] -->|"Attaches"| disk[("Data disk")]
+  end
+  subgraph vm["Alpine System VM"]
+    relay["Port relay"]
+    notify["vesper-share notify"] -->|"vsock 1026"| task["Task microVM"]
+    unfs["vesper-unfs"] -->|"NFSv3"| task
+  end
+  proxy -->|"vsock 2400"| relay
+  launcher -->|"vsock 2401"| notify
+
+  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px,rx:6px,ry:6px
+  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px,rx:6px,ry:6px
+  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3,rx:10px,ry:10px
+
+  class notify accent
+  class proxy,launcher,disk,relay,task,unfs neutral
+  class host,vm boundary
+  linkStyle default stroke:#707F98,stroke-width:1.5px
 ```
 
 The System VM keeps Docker's and containerd's stores, and Vesper's state, on the data disk
@@ -146,40 +211,65 @@ The pinned route type is `spec::Route`; `api::RouteSpec` is an alias kept for on
 matrices import it from `spec`, so `api` and `api_matrix` no longer reference each other, and no caller converts
 one route type into another.
 
-The diagram below is a simplified view; the table is authoritative. An arrow points from the referenced module to
-the module that references it. Solid edges are references that exist today (including test-only references, which
-the allowlist counts); dashed edges are allowed but unused.
+The table is authoritative. Arrows run from a referenced module to its caller, including test references.
+The first view follows the API and replay paths. The second groups direct imports by the binaries.
 
 ```mermaid
-flowchart LR
-  accTitle: Vesper crate intra-module dependency layers
-  accDescr: Allowed dependency directions from leaf and platform modules through api, matrices, and runtime adapters to binaries.
+---
+config:
+  flowchart: {curve: linear, subGraphTitleMargin: {top: 8, bottom: 8}}
+---
+flowchart TB
+  accTitle: Control plane dependencies
+  accDescr: The route matrix feeds the API and the behaviour matrix. Replay depends on the behaviour matrix. Route families use their parent API module.
 
-  leaf["spec / baseline / compat / buildinfo"] --> api["api"]
-  platform["platform / sandbox"] --> api
-  platform --> runtime["proxy / ports / systemvm / control"]
-  leaf -- buildinfo only --> runtime
-  leaf --> api_matrix["api_matrix"]
-  leaf --> api_behavior_matrix["api_behavior_matrix"]
-  api_matrix --> api
-  api_matrix --> api_behavior_matrix
-  api_behavior_matrix --> api_replay["api_replay"]
-  api_replay --> bins["src/bin/*"]
+  leaf["spec and baseline"] --> matrix["api_matrix"]
+  leaf --> api["api"]
+  leaf --> behaviour["api_behavior_matrix"]
+  policy["platform, buildinfo
+and compat"] --> api
+  matrix --> api
+  matrix --> behaviour
   api --> families["api/*"]
-  api --> bins
-  api_matrix --> bins
-  api_behavior_matrix --> bins
-  leaf --> bins
+  behaviour --> replay["api_replay"]
+
+  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px,rx:6px,ry:6px
+  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px,rx:6px,ry:6px
+
+  class api accent
+  class leaf,matrix,behaviour,policy,families,replay neutral
+  linkStyle default stroke:#707F98,stroke-width:1.5px
+```
+
+Only `buildinfo` and `platform` feed the runtime adapters from the two lower layers. The binaries
+can also reference those layers directly.
+
+```mermaid
+---
+config:
+  flowchart: {curve: linear, subGraphTitleMargin: {top: 8, bottom: 8}}
+---
+flowchart TB
+  accTitle: Binary entry points
+  accDescr: The binaries import the library layers directly. Runtime adapters use buildinfo and platform and stay separate from the control plane.
+
+  leaf["Leaf modules"] -->|"buildinfo"| runtime["proxy, ports,
+systemvm and control"]
+  platform["Platform policy"] -->|"platform"| runtime
+  leaf --> bins["src/bin/*"]
   platform --> bins
   runtime --> bins
+  api["api"] --> bins
+  matrices["api_matrix,
+api_behavior_matrix
+and api_replay"] --> bins
 
-  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px
-  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px
-  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3
+  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px,rx:6px,ry:6px
+  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px,rx:6px,ry:6px
 
-  class api,bins accent
-  class leaf,platform,api_matrix,api_behavior_matrix,api_replay,families neutral
-  class runtime boundary
+  class bins accent
+  class leaf,platform,runtime,api,matrices neutral
+  linkStyle default stroke:#707F98,stroke-width:1.5px
 ```
 
 Disallowed directions (**Verified** by the same allowlist, with the same scope limit): control-plane code must not
@@ -277,29 +367,51 @@ runtime or control-plane modules.
 
 **Verified.**
 
+The Unix listener passes the request through the axum fallback to `handle_all` in `src/api.rs`.
+The dispatcher cleans the path and matches it against the pinned route templates.
+
 ```mermaid
+---
+config:
+  sequence: {mirrorActors: false, actorMargin: 36, messageMargin: 32}
+  themeVariables:
+    actorBkg: "#F7F9FC"
+    actorBorder: "#616E88"
+    actorTextColor: "#2E3440"
+    actorLineColor: "#707F98"
+    signalColor: "#707F98"
+    labelBoxBkgColor: "#E5E9F0"
+    labelBoxBorderColor: "#616E88"
+    labelTextColor: "#2E3440"
+    activationBkgColor: "#DCE6F2"
+    activationBorderColor: "#5E81AC"
+---
 sequenceDiagram
-  accTitle: Model backend API request flow
-  accDescr: Client request over Unix socket dispatched through vesperd axum router, state guards, and handlers.
+  accTitle: Model dispatch and state guards
+  accDescr: Unknown routes return 404. Some handlers enforce state themselves. Other routes pass through the shared guard, which rejects an invalid state before dispatch.
 
   participant C as Client
-  participant L as UnixListener (vesperd)
-  participant R as axum Router fallback
-  participant H as handle_all (src/api.rs)
-  C->>L: HTTP over Unix socket
-  L->>R: request
-  R->>H: any method, any path
-  H->>H: clean path, match against the pinned RouteTemplate list (private matchers built from each RouteSpec)
-  alt no match
-    H-->>C: 404 NotFound ErrorEnvelope
-  else PUT /actions, PATCH /vm, or PUT of a drive, network interface or pmem device
-    H->>H: handler applies its own VmState rules
-  else other pinned route
-    H->>H: validate_state_guard (RouteSemantics from surface stub matrix)
-    H->>H: concrete handler (the matrix_response fallback is unreachable today)
+  participant V as vesperd
+  participant H as handle_all
+  participant F as Route handler
+  C->>V: HTTP over Unix socket
+  V->>+H: Method and path
+  alt Unknown route
+    H-->>C: 404 NotFound
+  else Handler owns the guard
+    H->>F: Check state in handler
+    F-->>C: Model response
+  else Shared guard rejects
+    H-->>C: 400 InvalidState
+  else Shared guard allows
+    H->>F: Dispatch request
+    F-->>C: Model response
   end
-  H-->>C: 204 / JSON body / ErrorEnvelope with baseline revision
+  deactivate H
 ```
+
+A successful handler returns 204 or a JSON body. Model errors carry the pinned baseline revision in
+an `ErrorEnvelope`. The matrix fallback is unreachable with the current route set.
 
 The state machine has three states: `PreBoot`, `Running`, `Paused`. `PUT /actions` (`InstanceStart`) and `PATCH /vm`
 (`Paused`, `Resumed`) move between them and apply their own rules, which is why they bypass the guard; a successful
@@ -330,30 +442,115 @@ setup and loads no lock, route list or matrix (next section).
 
 **Verified** by `tests/vesperd_systemvm.rs` (fake agent) and `make systemvm-vesperd-suite` (System VM, 19 steps).
 
+**Startup.** `vesperd` claims the socket lock and refuses a live socket. It connects through the launcher
+bridge (`3.sock`) to vsock port 1024. It requires a mounted or freshly formatted data disk before launch.
+The agent stages files into a fresh jail on that disk and starts Firecracker without a config file.
+`LAUNCHAPI` carries the ID and optional ceiling, staged files, taps and NAT setting.
+
 ```mermaid
+---
+config:
+  sequence: {mirrorActors: false, actorMargin: 36, messageMargin: 32}
+  themeVariables:
+    actorBkg: "#F7F9FC"
+    actorBorder: "#616E88"
+    actorTextColor: "#2E3440"
+    actorLineColor: "#707F98"
+    signalColor: "#707F98"
+    labelBoxBkgColor: "#E5E9F0"
+    labelBoxBorderColor: "#616E88"
+    labelTextColor: "#2E3440"
+    activationBkgColor: "#DCE6F2"
+    activationBorderColor: "#5E81AC"
+---
 sequenceDiagram
-  accTitle: System VM backend API relay flow
-  accDescr: vesperd acquires a LAUNCHAPI lease via the launcher bridge and relays HTTP bytes directly to jailed Firecracker.
+  accTitle: Opening a System VM lease
+  accDescr: The launcher bridge carries the data check and launch request to the agent. A failed data check stops startup. READY supplies the Firecracker version for the next check.
+
+  participant V as vesperd
+  participant B as Launcher bridge
+  participant A as vesper-agent
+  participant F as Firecracker
+  activate V
+  V->>B: CONNECT 1024
+  B->>A: DATA status
+  alt Disk unavailable
+    A-->>V: No usable disk
+  else Mounted or formatted
+    A-->>V: DATA status
+    V->>B: New connection
+    B->>A: LAUNCHAPI id
+    A->>F: Start in jail
+    A-->>V: READY id, PID, version
+  end
+  deactivate V
+```
+
+**Version check.** The launch connection is the lease. `vesperd` checks the version before binding its
+owner-only socket (0600). On a version mismatch or bind failure it attempts to close the lease and exits.
+
+```mermaid
+---
+config:
+  flowchart: {curve: linear, subGraphTitleMargin: {top: 8, bottom: 8}}
+---
+flowchart LR
+  accTitle: Checking the Firecracker version before serving
+  accDescr: vesperd compares the version in READY with the pinned Swagger version. A match permits a socket bind attempt. A mismatch triggers lease closure and stops startup.
+  reply["READY"] --> pin{"Version matches
+the pin?"}
+  pin -->|Yes| bind["Try to bind socket"]
+  pin -->|No| stop["Close lease
+Refuse startup"]
+  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px,rx:6px,ry:6px
+  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px,rx:6px,ry:6px
+  classDef fault fill:#F2DFE2,stroke:#BF616A,color:#2E3440,stroke-width:1px,rx:6px,ry:6px
+  class reply,bind neutral
+  class pin accent
+  class stop fault
+  linkStyle default stroke:#707F98,stroke-width:1.5px
+```
+
+**Each client connection.** The lease stays open. A separate `CONNECT 1024` carries `FCAPI` and then
+the HTTP stream. The agent uses `vesper-stream-relay unix-chroot` to reach the jailed API socket.
+
+```mermaid
+---
+config:
+  sequence: {mirrorActors: false, actorMargin: 36, messageMargin: 32}
+  themeVariables:
+    actorBkg: "#F7F9FC"
+    actorBorder: "#616E88"
+    actorTextColor: "#2E3440"
+    actorLineColor: "#707F98"
+    signalColor: "#707F98"
+    labelBoxBkgColor: "#E5E9F0"
+    labelBoxBorderColor: "#616E88"
+    labelTextColor: "#2E3440"
+    activationBkgColor: "#DCE6F2"
+    activationBorderColor: "#5E81AC"
+---
+sequenceDiagram
+  accTitle: Relaying one Firecracker API connection
+  accDescr: vesperd opens an agent connection for each client. A failed handshake closes the connection. On success, Firecracker receives the original bytes and supplies the response.
 
   participant C as Client
-  participant V as vesperd (systemvm)
-  participant B as Launcher bridge (3.sock)
-  participant A as vesper-agent (vsock 1024)
-  participant F as Firecracker (jail, uid 20000)
-  V->>V: claim_socket (lock, live-socket refusal)
-  V->>B: CONNECT 1024, then DATA status
-  A-->>V: DATA mounted or DATA formatted (else vesperd refuses to start)
-  V->>B: CONNECT 1024, then LAUNCHAPI id [ceiling] [stage=SRC:DEST]... [tap=NAME]... [net=nat]
-  A->>A: fresh jail on the data disk; link or copy each --stage file
-  A->>F: jailer, no config file
-  A-->>V: READY id pid firecracker_version (checked against the swagger)
-  Note over V,A: this connection is the lease for the life of the process
-  V->>V: bind the socket (0600)
-  C->>V: connect
-  V->>B: new connection: CONNECT 1024, greeting, FCAPI id
-  A-->>V: OK, then vesper-stream-relay unix-chroot to the API socket in the jail
-  C->>F: HTTP bytes, relayed unchanged both ways
-  F-->>C: Firecracker's own response bytes
+  participant V as vesperd
+  participant A as vesper-agent
+  participant F as Firecracker
+  C->>+V: Connect
+  V->>A: Connect via bridge
+  A-->>V: Greeting
+  V->>A: FCAPI id
+  alt Relay refused
+    A-->>V: ERR
+    V-->>C: Close without bytes
+  else Relay ready
+    A-->>V: OK
+    C->>F: HTTP via relay
+    F-->>C: Original response
+  end
+  deactivate V
 ```
 
 `vesperd` parses only the greeting, the answer to `DATA status`, `OK`, `READY` and `ERR`; on a failure of its own it closes the client connection
@@ -380,25 +577,49 @@ own, and `--network nat` gives them egress to public IPv4 and DNS and to nothing
 **Verified** against [docs/internals/shim-and-guest.md](docs/internals/shim-and-guest.md) and [docs/internals/systemvm-overlay.md](docs/internals/systemvm-overlay.md),
 and by the suites named in each step's line.
 
+On a cold launch, `containerd-shim-vesper-v2` prepares the cached root drive, sizes the guest and plans the
+binds. `vesper-microvm launch --guest-exec` starts Firecracker in a pivot-root jail with uid 10000, a cgroup
+and seccomp. For binds, `--share-net` sets up an isolated network and the launcher waits for the sandboxed
+share server to listen before booting the guest.
+
 ```mermaid
+---
+config:
+  sequence: {mirrorActors: false, actorMargin: 36, messageMargin: 32}
+  themeVariables:
+    actorBkg: "#F7F9FC"
+    actorBorder: "#616E88"
+    actorTextColor: "#2E3440"
+    actorLineColor: "#707F98"
+    signalColor: "#707F98"
+    labelBoxBkgColor: "#E5E9F0"
+    labelBoxBorderColor: "#616E88"
+    labelTextColor: "#2E3440"
+    activationBkgColor: "#DCE6F2"
+    activationBorderColor: "#5E81AC"
+---
 sequenceDiagram
-  accTitle: Containerd task as a Firecracker microVM
-  accDescr: containerd invokes containerd-shim-vesper-v2, which launches a share server and jailed Firecracker microVM and streams guest sessions over vsock.
+  accTitle: Cold launch of a Docker task
+  accDescr: The Vesper shim requests a jailed microVM. Only tasks with binds need a share server and NFS mounts. Guest sessions use private vsock ports and return an exit code.
 
   participant C as containerd
-  participant S as containerd-shim-vesper-v2
+  participant S as Vesper shim
   participant M as vesper-microvm
-  participant U as share server (vesper-unfs, unfsd)
-  participant G as microVM (init, vesper-console, runc)
-  C->>S: Create (bundle, runtime io.containerd.vesper.v2)
-  S->>S: root drive from the layer-chain cache; machine size from the task's limits; plan of the binds
-  S->>M: launch ID --guest-exec [--share-net --unfs-mount DIR --unfs-src REL:MODE ...]
-  M->>U: with binds: a network namespace and one sandboxed server, waited for until it listens
-  M->>G: jailer and Firecracker (uid 10000, pivot-root jail, cgroup, seccomp)
-  G->>U: NFSv3 mounts of the task's binds, over the share network only
-  S->>G: sessions over private vsock ports: the process, exec, terminal, stdin
-  G-->>S: exit code
-  S-->>C: task events
+  participant U as vesper-unfs
+  participant G as Guest
+  C->>+S: Create task
+  S->>M: Launch guest
+  opt Task has binds
+    M->>U: Start share server
+    U-->>M: Listening
+  end
+  M->>G: Boot microVM
+  opt Task has binds
+    G->>U: Mount via NFSv3
+  end
+  S->>G: Run and exec over vsock
+  G-->>S: Exit code
+  S-->>-C: Task events
 ```
 
 One microVM runs one task. The shim sizes it from the task's memory and CPU limits (TD-048). A bind mount whose
@@ -448,6 +669,45 @@ artefacts in step with the pinned baseline ([docs/contribute/baseline-governance
 | System VM packages lock | `docs/specs/systemvm-packages.lock.yaml` | Pinned guest packages and, from `systemvm/archives.yaml`, binary archives | `systemvmctl package-list`, `archive-list` and `verify-packages`, `scripts/systemvm/fetch-packages.sh`, `systemvm-image.yml` |
 | System VM image lock | `docs/specs/systemvm-image.lock.yaml` | Pinned upstream boot image: archive URL, SHA-256 of archive, kernel and initramfs, expected `image_id` | `systemvmctl lock-env` and `verify-image` (`src/systemvm.rs`), `scripts/systemvm/fetch-image.sh`, `validates_repo_image_lock` unit test, `systemvm-image.yml` |
 | Parity metadata | `artifacts/parity-metadata.json` (not committed) | Backend, host and baseline revision stamp for a parity claim | `baselinectl --mode validate` |
+
+### One verdict per replay case
+
+[The replay judge](src/api_replay.rs) checks the responses from either backend. Missing responses or a case
+without an HTTP step give `BackendError`. For a complete case, the judge checks setup requests before
+comparing the final status and body with the behaviour matrix. A match applies only to that case.
+
+```mermaid
+---
+config:
+  sequence: {mirrorActors: false, actorMargin: 36, messageMargin: 32}
+  themeVariables:
+    actorBkg: "#F7F9FC"
+    actorBorder: "#616E88"
+    actorTextColor: "#2E3440"
+    actorLineColor: "#707F98"
+    signalColor: "#707F98"
+    labelBoxBkgColor: "#E5E9F0"
+    labelBoxBorderColor: "#616E88"
+    labelTextColor: "#2E3440"
+    activationBkgColor: "#DCE6F2"
+    activationBorderColor: "#5E81AC"
+---
+sequenceDiagram
+  accTitle: A verdict for one complete replay case
+  accDescr: The runner collects all responses from one backend. The judge checks setup replies before comparing the last response to the expected behaviour. A setup error prevents comparison.
+  participant B as Backend
+  participant R as Replay runner
+  participant Judge as Case judge
+  R->>B: Run case steps
+  B-->>R: Step responses
+  R->>+Judge: Case, steps, responses
+  alt Setup failed
+    Judge-->>R: SetupFailed
+  else Check final reply
+    Judge-->>R: Match or Mismatch
+  end
+  deactivate Judge
+```
 
 ## Deployment topology
 

@@ -46,51 +46,40 @@ For prerequisites, Firecracker API checks (`vesperd`), and the status of pre-rel
 
 ## How it works
 
+The Docker CLI and Firecracker API clients share the bridge in `vesper-vmlauncher`. Docker's default runtime gives each task its own microVM.
+With the System VM backend, `vesperd` leases a separate Firecracker microVM. Dashed frames separate macOS from Linux.
+
 ```mermaid
-flowchart LR
-  accTitle: Vesper macOS host, System VM, and microVM architecture
-  accDescr: macOS host clients connect to sandboxed vesper-proxy and vesperd daemons, which relay through vesper-vmlauncher to the Alpine System VM and jailed Firecracker microVMs.
+---
+config:
+  flowchart: {curve: linear, subGraphTitleMargin: {top: 8, bottom: 8}}
+---
+flowchart TB
+  accTitle: Two paths through the Vesper launcher bridge
+  accDescr: Docker clients reach dockerd through vesper-proxy. Firecracker API clients reach vesper-agent through vesperd. Each path leads to a separate kind of microVM in the Alpine System VM.
 
-  subgraph Mac["macOS Host"]
-    cli["vesper / docker / curl"]
-    proxy["vesper-proxy
-Seatbelt sandbox"]
-    vesperd["vesperd
-Seatbelt sandbox"]
-    launcher["vesper-vmlauncher
-Virtualization.framework"]
+  subgraph host["macOS host"]
+    docker["Docker CLI"] --> proxy["vesper-proxy"]
+    client["API client"] --> api["vesperd"]
+    proxy --> bridge["Launcher bridge"]
+    api --> bridge
   end
-
-  subgraph SysVM["Alpine System VM (/dev/kvm)"]
-    agent["vesper-agent
-vsock 1024"]
-    dockerd["dockerd + vesper-authz
-vsock 2375"]
-    shim["containerd-shim-vesper-v2
-warm pool & shares"]
-    mvm1["Firecracker microVM
-default runtime (vesper)"]
-    mvm2["Firecracker microVM
-vesperd lease"]
+  subgraph vm["Alpine System VM"]
+    daemon["dockerd"] -->|"containerd"| shim["Vesper shim"]
+    shim --> task["Task microVM"]
+    agent["vesper-agent"] --> fc["Leased microVM"]
   end
+  bridge -->|"vsock 2375"| daemon
+  bridge -->|"vsock 1024"| agent
 
-  cli --> proxy
-  cli --> vesperd
-  proxy --> launcher
-  vesperd --> launcher
-  launcher --> dockerd
-  launcher --> agent
-  dockerd --> shim
-  shim --> mvm1
-  agent --> mvm2
+  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px,rx:6px,ry:6px
+  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px,rx:6px,ry:6px
+  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3,rx:10px,ry:10px
 
-  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px
-  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px
-  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3
-
-  class vesperd,shim accent
-  class cli,proxy,launcher,agent,dockerd neutral
-  class mvm1,mvm2 boundary
+  class bridge accent
+  class docker,proxy,client,api,daemon,shim,task,agent,fc neutral
+  class host,vm boundary
+  linkStyle default stroke:#707F98,stroke-width:1.5px
 ```
 
 Read [How Vesper works](docs/start/how-it-works.md) for the walkthrough and [ARCHITECTURE.md](ARCHITECTURE.md) for layers, flows, and invariants.

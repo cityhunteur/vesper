@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-16
 page_type: explanation
 audience: users
 ---
@@ -16,62 +16,69 @@ Vesper brings Firecracker microVMs and microVM-isolated Docker containers to mac
 2. The Alpine Linux System VM boots from a digest-pinned Alpine virt ISO plus a reproducible overlay initramfs (`ADR 0002`) and exposes `/dev/kvm` via Apple Silicon nested virtualisation (M3+, macOS 15+). It runs `vesper-agent` on vsock port 1024, supervised `containerd` and `dockerd`, the `vesper-authz` authorisation plugin, `vesper` (`containerd-shim-vesper-v2`) as default runtime with `vesper-runc` as fallback (`D-140`), `vesper-docker-ro` for read-only Docker socket mounts, and a persistent ext4 data disk.
 3. Jailed Firecracker microVMs execute workloads inside stock Firecracker processes started under Firecracker's `jailer` (unprivileged UID, pivot-root jail, cgroup v2 ceiling, and seccomp) inside the System VM.
 
-```mermaid
-flowchart LR
-  accTitle: Vesper runtime architecture
-  accDescr: macOS host clients and sandboxed daemons talking through the launcher vsock bridge to the Alpine System VM and jailed Firecracker microVMs.
-
-  subgraph Mac["macOS Host"]
-    cli["vesper / docker / curl"]
-    proxy["vesper-proxy
-Seatbelt sandbox"]
-    vesperd["vesperd
-Seatbelt sandbox"]
-    launcher["vesper-vmlauncher
-Virtualization.framework"]
-  end
-
-  subgraph SysVM["Alpine System VM (/dev/kvm)"]
-    agent["vesper-agent
-vsock 1024"]
-    dockerd["dockerd + vesper-authz
-vsock 2375"]
-    shim["containerd-shim-vesper-v2
-warm pool & shares"]
-    mvm1["Firecracker microVM
-default runtime (vesper)"]
-    mvm2["Firecracker microVM
-vesperd API lease"]
-  end
-
-  cli --> proxy
-  cli --> vesperd
-  proxy --> launcher
-  vesperd --> launcher
-  launcher --> dockerd
-  launcher --> agent
-  dockerd --> shim
-  shim --> mvm1
-  agent --> mvm2
-
-  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px
-  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px
-  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3
-
-  class vesperd,shim accent
-  class cli,proxy,launcher,agent,dockerd neutral
-  class mvm1,mvm2 boundary
-```
-
 ## Two ways microVMs run
 
+Dashed frames separate the macOS host from the Alpine System VM. Each diagram follows one request path.
+
 ### Firecracker API path (`vesperd`)
+
+```mermaid
+---
+config:
+  flowchart: {curve: linear, subGraphTitleMargin: {top: 8, bottom: 8}}
+---
+flowchart LR
+  accTitle: The Firecracker API path through the System VM
+  accDescr: On macOS, vesperd receives API traffic and uses the launcher bridge. Across vsock port 1024, vesper-agent connects the stream to Firecracker in its jail.
+  subgraph host["macOS host"]
+    api["vesperd"] --> bridge["Launcher bridge"]
+  end
+  subgraph vm["Alpine System VM"]
+    agent["vesper-agent"] --> fc["Jailed Firecracker"]
+  end
+  bridge -->|"vsock 1024"| agent
+  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px,rx:6px,ry:6px
+  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px,rx:6px,ry:6px
+  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3,rx:10px,ry:10px
+  class api accent
+  class bridge,agent,fc neutral
+  class host,vm boundary
+  linkStyle default stroke:#707F98,stroke-width:1.5px
+```
 
 By default (`--backend systemvm`), `vesperd` opens a `LAUNCHAPI` lease to `vesper-agent`, starts one jailed Firecracker process inside the System VM, and relays HTTP bytes unchanged to its API socket (`ADR 0007`). With `--backend model`, `vesperd` serves the pinned OpenAPI route set from an in-memory Rust state machine for fast host-side development and contract tests.
 
 ### Docker and containerd path (default runtime `vesper`)
 
-When you run `docker run ...` (using the default `vesper` runtime since `D-140`, or explicit `--runtime vesper`), `dockerd` validates the request through `vesper-authz` (`ADR 0010`) and delegates task creation to `containerd-shim-vesper-v2` (`ADR 0004`, `ADR 0011`). The shim boots (or claims from the warm standby pool) a jailed Firecracker microVM, attaches its ext4 root drive and any named volume drives, mounts host directory binds over an isolated NFSv3 share network (`ADR 0009`), and streams exec, TTY, and signals over private guest vsock ports (`ADR 0006`).
+```mermaid
+---
+config:
+  flowchart: {curve: linear, subGraphTitleMargin: {top: 8, bottom: 8}}
+---
+flowchart LR
+  accTitle: Docker tasks on the default Vesper runtime
+  accDescr: The proxy uses the launcher bridge to reach dockerd. After authorisation, containerd calls the Vesper shim, which runs each task in its own microVM.
+
+  subgraph host["macOS host"]
+    proxy["vesper-proxy"]
+  end
+  subgraph vm["Alpine System VM"]
+    daemon["dockerd"] -->|"containerd"| shim["Vesper shim"]
+    shim --> task["Task microVM"]
+  end
+  proxy -->|"vsock 2375"| daemon
+
+  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px,rx:6px,ry:6px
+  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px,rx:6px,ry:6px
+  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3,rx:10px,ry:10px
+
+  class shim accent
+  class proxy,daemon,task neutral
+  class host,vm boundary
+  linkStyle default stroke:#707F98,stroke-width:1.5px
+```
+
+`vesper-proxy` forwards the Docker socket through the launcher bridge. For `docker run`, `dockerd` checks the request with `vesper-authz` (`ADR 0010`). With `vesper` as the default runtime since `D-140`, containerd delegates task creation to `containerd-shim-vesper-v2` (`ADR 0004`, `ADR 0011`). The shim boots (or claims from the warm standby pool) a jailed Firecracker microVM, attaches its ext4 root drive and any named volume drives, mounts host directory binds over an isolated NFSv3 share network (`ADR 0009`), and streams exec, TTY, and signals over private guest vsock ports (`ADR 0006`).
 
 ## Where to read next
 

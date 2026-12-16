@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-16
 ---
 
 # Vesper Documentation and README Layout Overhaul
@@ -97,84 +97,51 @@ All architectural forks and open questions were resolved by the owner on 2026-12
 
 Vesper adopts seven reader-facing Diátaxis sections while retaining Vesper's governance and machine-owned directories in place. Every directory under `docs/` containing scoped Markdown keeps an `index.md` (or `README.md` at `docs/` and `docs/generated/`) linking every child file and subdirectory.
 
+Dashed frames group the reader guides and project records. The six subsystem READMEs cover
+`src/`, `shim/`, `launcher/`, `scripts/`, `systemvm/` and `harness/`. Contributors start at `CONTRIBUTING.md`
+for the pull request, sign-off and licence rules.
+
 ```mermaid
+---
+config:
+  flowchart: {curve: linear, subGraphTitleMargin: {top: 8, bottom: 8}}
+---
 flowchart TB
-  accTitle: Vesper Documentation and README Hierarchy
-  accDescr: Entry points linking to seven Diataxis sections, preserved governance directories, and six thin subsystem-root READMEs.
+  accTitle: Where Vesper readers and agents start
+  accDescr: The README points readers to the quickstart, security and specs. AGENTS.md links the reader and governance sections and subsystem guides. Architecture and subsystem guides lead to internals.
 
-  subgraph Entry["Repository Entry Points"]
-    readme["README.md
-Human landing page"]
-    agents["AGENTS.md
-Agent map (<=100 lines)"]
-    arch["ARCHITECTURE.md
-Layers & invariants"]
-    contrib["CONTRIBUTING.md
-PR, DCO & licence"]
+  readme["README.md"] --> start["start/ and security/"]
+  readme --> specs["specs/"]
+  agents["AGENTS.md"] --> guides["Subsystem READMEs"]
+  agents --> readers
+  agents --> records
+  arch["ARCHITECTURE.md"] --> internals
+  guides --> internals
+  guides --> ref
+  subgraph readers["Reader guides"]
+    start
+    internals["internals/"]
+    ref["reference/"]
+    other["concepts/, operate/
+and contribute/"]
+  end
+  subgraph records["Project records"]
+    specs
+    design["design-docs/
+and exec-plans/"]
+    history["generated/, progress/
+product-specs/
+and references/"]
   end
 
-  subgraph Diataxis["docs/ — Reader-Facing Sections"]
-    direction TB
-    subgraph D1["Onboarding & Operations"]
-      start["start/
-Quickstart, install, FAQ"]
-      concepts["concepts/
-Core ideas, glossary"]
-      operate["operate/
-Bring-up, reliability,
-observability, troubleshoot"]
-      security["security/
-Security & threat model,
-entitlements"]
-    end
-    subgraph D2["Engineering & Reference"]
-      internals["internals/
-Subsystem contracts,
-protocols, guest init"]
-      reference["reference/
-CLI, formats, files,
-scripts & make targets"]
-      contribute["contribute/
-Dev setup, testing,
-writing-docs, plans, harness"]
-    end
-  end
-
-  subgraph Gov["docs/ — Preserved Governance & Machine Paths"]
-    specs["specs/
-design-v0, parity, locks"]
-    dd["design-docs/
-ADRs, core-beliefs, log"]
-    plans["exec-plans/
-active, completed, debt"]
-    gen["generated/
-Matrices & nightly"]
-    hist["progress/ · product-specs/
-references/"]
-  end
-
-  subgraph Code["Subsystem-Root Pointer READMEs (<=60 lines)"]
-    sub["src/ · shim/ · launcher/
-scripts/ · systemvm/ · harness/"]
-  end
-
-  readme --> start
-  readme --> security
-  readme --> specs
-  agents --> Diataxis
-  agents --> Gov
-  agents --> sub
-  arch --> internals
-  sub --> internals
-  sub --> reference
-
-  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px
-  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px
-  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3
+  classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px,rx:6px,ry:6px
+  classDef neutral fill:#F7F9FC,stroke:#616E88,color:#2E3440,stroke-width:1px,rx:6px,ry:6px
+  classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3,rx:10px,ry:10px
 
   class agents accent
-  class readme,arch,contrib,start,concepts,operate,security,internals,reference,contribute,specs,dd,plans,gen,hist neutral
-  class sub boundary
+  class readme,start,specs,guides,arch,internals,ref,other,design,history neutral
+  class readers,records boundary
+  linkStyle default stroke:#707F98,stroke-width:1.5px
 ```
 
 ### 2. Authoritative Ownership Table
@@ -363,6 +330,9 @@ audience: operators
 *   **House spelling:** British English (`behaviour`, `licence`, `virtualisation`, `authorisation`).
 
 #### Mermaid diagram standard (Meister / Continuum — Signal 3.3.0-rc.1)
+
+See the [current diagram guide](../contribute/writing-docs.md#mermaid-diagrams) for examples. The scope below applies to the original overhaul.
+
 *   One single GitHub-rendered Mermaid source block per diagram (no separate external theme config files).
 *   Every block declares `accTitle:` and `accDescr:`.
 *   Maximum 5 nodes per horizontal rank (`TB` for dense graphs, `LR` for short pipelines); maximum 3 lines (~24 chars/line) per node; use Mermaid Markdown strings `"..."` for line breaks instead of `<br/>`.

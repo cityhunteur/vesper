@@ -1,0 +1,19 @@
+sequenceDiagram
+  accTitle: Explicit Vesper task at revision 9c5a865
+  accDescr: A ctr request selected the Vesper shim. The shim prepared the root drive, launched a jailed microVM and ran a guest session over vsock until exit.
+
+  participant U as ctr client
+  participant C as containerd
+  participant S as Vesper shim
+  participant M as vesper-microvm
+  participant G as Guest
+  U->>C: Select Vesper runtime
+  C->>+S: Create and start
+  S->>S: Prepare root drive
+  S->>M: Launch guest
+  M->>G: Boot Firecracker
+  S->>G: RUN on vsock 1025
+  G->>G: Run init via runc
+  G-->>S: STARTED and PID
+  G-->>S: EXIT and status
+  S-->>-C: Task state and exit
