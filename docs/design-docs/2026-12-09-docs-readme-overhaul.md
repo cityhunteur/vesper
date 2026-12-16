@@ -97,7 +97,9 @@ All architectural forks and open questions were resolved by the owner on 2026-12
 
 Vesper adopts seven reader-facing Diátaxis sections while retaining Vesper's governance and machine-owned directories in place. Every directory under `docs/` containing scoped Markdown keeps an `index.md` (or `README.md` at `docs/` and `docs/generated/`) linking every child file and subdirectory.
 
-Dashed frames group the reader guides and project records. The six subsystem READMEs cover
+Dashed frames group the most common entry points. The [docs index](../README.md) also covers
+`concepts/`, `operate/`, `contribute/`, `generated/`, `progress/`, `product-specs/` and `references/`.
+The six subsystem READMEs cover
 `src/`, `shim/`, `launcher/`, `scripts/`, `systemvm/` and `harness/`. Contributors start at `CONTRIBUTING.md`
 for the pull request, sign-off and licence rules.
 
@@ -106,7 +108,7 @@ for the pull request, sign-off and licence rules.
 config:
   flowchart: {curve: linear, subGraphTitleMargin: {top: 8, bottom: 8}}
 ---
-flowchart TB
+flowchart LR
   accTitle: Where Vesper readers and agents start
   accDescr: The README points readers to the quickstart, security and specs. AGENTS.md links the reader and governance sections and subsystem guides. Architecture and subsystem guides lead to internals.
 
@@ -122,16 +124,11 @@ flowchart TB
     start
     internals["internals/"]
     ref["reference/"]
-    other["concepts/, operate/
-and contribute/"]
   end
   subgraph records["Project records"]
     specs
     design["design-docs/
 and exec-plans/"]
-    history["generated/, progress/
-product-specs/
-and references/"]
   end
 
   classDef accent fill:#DCE6F2,stroke:#5E81AC,color:#2E3440,stroke-width:2px,rx:6px,ry:6px
@@ -139,7 +136,7 @@ and references/"]
   classDef boundary fill:#E5E9F0,stroke:#616E88,color:#2E3440,stroke-width:1px,stroke-dasharray:4 3,rx:10px,ry:10px
 
   class agents accent
-  class readme,start,specs,guides,arch,internals,ref,other,design,history neutral
+  class readme,start,specs,guides,arch,internals,ref,design neutral
   class readers,records boundary
   linkStyle default stroke:#707F98,stroke-width:1.5px
 ```
