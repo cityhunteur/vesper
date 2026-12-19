@@ -39,7 +39,7 @@ Backend A Parity GA checklist before deciding whether to fund Backend B.
       reusable harness safeguards: runtime-commit drift warnings in `scripts/ci/nightly_evidence.py`, default
       `vesper` microVM and bounds suites in `scripts/systemvm/nightly.sh`, and stale-active ExecPlan warnings
       in `harness/check_docs.py`.
-- [ ] M1.1 (owner-gated merge): Merge PR #352 (`docs/319-vesper-diagrams`) into `main`.
+- [x] (2026-12-19) M1.1: Merged PR #352 (`docs/319-vesper-diagrams`) into `main` at `8ff51ea7`.
 - [ ] M1.2 (Apple silicon): Run `make nightly PUBLISH=1` on `main` (covering `systemvm-bounds-suite` and
       `systemvm-docker-microvm-suite`) and commit refreshed `docs/generated/nightly/`.
 - [ ] M1.3 (owner-gated closure): Reconcile and close open epics #103 (Phase 3) and #53 (Phase 4) once M1.2
@@ -93,11 +93,11 @@ Backend A Parity GA checklist before deciding whether to fund Backend B.
 ## Decision Log
 
 - Decision: Defer Phase 5 Backend B (#56) behind M1 to M3 rather than starting a Hypervisor.framework port
-  immediately.
+  immediately (D-143).
   Rationale: Backend B is larger than Phases 0 to 4 combined, still lacks the shim-boundary ADR (D-017) and
   the Linux reference baseline (`CE-0003`) required for differential verification (#87), and would not address
   zero-friction distribution or external consumer validation.
-  Date/Author: 2026-12-19, maintainer agent (proposed for owner judgement).
+  Date/Author: 2026-12-19, confirmed by cityhunteur (owner) as D-143.
 - Decision: Keep runtime-commit drift in `scripts/ci/nightly_evidence.py` as a warning only, never a blocking
   error when `docs/specs/` cites `docs/generated/nightly/`.
   Rationale: Owner-hardware suites cannot run in GitHub-hosted CI (`TD-005`), so making drift blocking would
