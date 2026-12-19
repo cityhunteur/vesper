@@ -40,8 +40,7 @@ Backend A Parity GA checklist before deciding whether to fund Backend B.
       `vesper` microVM and bounds suites in `scripts/systemvm/nightly.sh`, and stale-active ExecPlan warnings
       in `harness/check_docs.py`.
 - [x] (2026-12-19) M1.1: Merged PR #352 (`docs/319-vesper-diagrams`) into `main` at `8ff51ea7`.
-- [ ] M1.2 (Apple silicon): Run `make nightly PUBLISH=1` on `main` (covering `systemvm-bounds-suite` and
-      `systemvm-docker-microvm-suite`) and commit refreshed `docs/generated/nightly/`.
+- [x] (2026-12-19) M1.2 (Apple silicon): Ran `make nightly PUBLISH=1` at clean SHA `ba03049dcc4eda5ecb05afc4f0fa2d8c62141d67` (11/11 suites passed, including `systemvm-bounds-suite` 8/8 and `systemvm-docker-microvm-suite` 34/34; `nightly_evidence.py --check` exited 0 with 0 warnings) and committed refreshed `docs/generated/nightly/`.
 - [ ] M1.3 (owner-gated closure): Reconcile and close open epics #103 (Phase 3) and #53 (Phase 4) once M1.2
       is green on `main`.
 - [ ] M2.1 (`TD-121`, `TD-046`): Add clean-install release-asset bootstrap (`vesper init` or auto-fetch in

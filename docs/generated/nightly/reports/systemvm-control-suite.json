@@ -12,25 +12,25 @@
       "name": "keepalive",
       "ok": true,
       "detail": "11 pings over 20 s",
-      "elapsed_ms": 20096
+      "elapsed_ms": 20050
     },
     {
       "name": "reconnect",
       "ok": true,
       "detail": "reconnected after a server-side drop in 1 attempt(s)",
-      "elapsed_ms": 5
+      "elapsed_ms": 8
     },
     {
       "name": "large_payload",
       "ok": true,
-      "detail": "2097152 bytes echoed intact in 12 ms",
-      "elapsed_ms": 47
+      "detail": "2097152 bytes echoed intact in 14 ms",
+      "elapsed_ms": 57
     },
     {
       "name": "control_slots_reserved",
       "ok": true,
       "detail": "1 open, 55 more held: LAUNCHAPI refused (ERR full: 57 of 64 handlers open; 8 are kept for control commands); HEALTH answered with 58 handlers open",
-      "elapsed_ms": 212
+      "elapsed_ms": 215
     }
   ],
   "passed": true
