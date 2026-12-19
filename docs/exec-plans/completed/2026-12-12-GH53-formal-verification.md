@@ -176,7 +176,15 @@ as an independent check against standard endian helpers. A short writer
 returning no error exposed a missing Go length check. It now returns
 `io.ErrShortWrite` and has a regression test.
 
-This plan remains active while any subsystem lacks implementation proofs.
+### Final completion (2026-12-15)
+
+Phases 1 to 4 of formal verification completed on `main` at
+`5a7de82aac091d1af969195761c379f8bffe7554` (PRs `#344` to `#351`). The strict
+completion gate (`python3 -B verification/complete.py`) passed in `Anneal/formal`
+CI run `49610829193` with 31/31 targets, 16/16 bound dispositions, 10/10
+non-circular system compositions, 31/31 diagnostic-matched semantic mutants,
+and TLC/TLA+ progress and deadline proofs. External independent certification
+remains an optional follow-up outside this plan.
 
 ## Context and Orientation
 

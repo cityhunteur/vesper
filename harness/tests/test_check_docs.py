@@ -141,6 +141,16 @@ class CheckDocsTest(unittest.TestCase):
         self.assertFinding("done.md: completed ExecPlan has an unchecked Progress item")
         self.assertEqual(len(self.messages()), 3)  # plan.md lacks two sections; done.md has one unchecked item
 
+    def test_active_exec_plan_all_checked_warns(self) -> None:
+        self.write("docs/README.md", FRONT + "# Docs\n\n[plans](exec-plans/index.md)\n")
+        self.write("docs/exec-plans/index.md", FRONT + "[a](active/index.md) [c](completed/index.md)\n")
+        self.write("docs/exec-plans/active/index.md", "[p](done-active.md)\n")
+        self.write("docs/exec-plans/active/done-active.md",
+                   "# P\n\n## Purpose / Big Picture\n\n## Progress\n\n- [x] done\n\n## Decision Log\n")
+        self.write("docs/exec-plans/completed/index.md", "# Completed\n")
+        self.assertFinding("done-active.md: active ExecPlan has all Progress items checked", severity="warning")
+        self.assertEqual(self.messages(), [])
+
     def test_every_finding_has_a_fix_hint(self) -> None:
         self.write("docs/README.md", "# Docs\n\n[x](missing.md)\n")
         self.write("docs/orphan.md", "# Orphan\n")

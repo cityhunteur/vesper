@@ -44,6 +44,7 @@ LINK_RE = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\
 REF_DEF_RE = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s+.*)?$")
 SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 UNCHECKED_RE = re.compile(r"^\s*[-*+]\s+\[ \]")
+CHECKED_RE = re.compile(r"^\s*[-*+]\s+\[[xX]\]")
 
 SHELL_LANGS = {"sh", "bash", "console", "zsh"}
 MAKE_DEF_RE = re.compile(r"^([A-Za-z0-9_.-]+):(?!=)")
@@ -630,6 +631,8 @@ class Checker:
                                     "add it; docs/contribute/plans.md has the skeleton")
                 if directory == completed and "Progress" in sections:
                     self.check_progress_done(doc, sections["Progress"])
+                elif directory != completed and "Progress" in sections:
+                    self.check_active_progress_stale(doc, sections["Progress"])
 
     def check_progress_done(self, doc: Doc, start: int) -> None:
         for i in range(start + 1, len(doc.lines)):
@@ -638,6 +641,20 @@ class Checker:
             if UNCHECKED_RE.match(doc.lines[i]):
                 self.report(doc.rel, i + 1, "error", "completed ExecPlan has an unchecked Progress item",
                             "finish the item, or move the plan back to docs/exec-plans/active/")
+
+    def check_active_progress_stale(self, doc: Doc, start: int) -> None:
+        checked = 0
+        unchecked = 0
+        for i in range(start + 1, len(doc.lines)):
+            if not doc.in_code[i] and HEADING_RE.match(doc.lines[i]):
+                break
+            if CHECKED_RE.match(doc.lines[i]):
+                checked += 1
+            elif UNCHECKED_RE.match(doc.lines[i]):
+                unchecked += 1
+        if checked > 0 and unchecked == 0:
+            self.report(doc.rel, start + 1, "warning", "active ExecPlan has all Progress items checked",
+                        "write Outcomes & Retrospective and move it to docs/exec-plans/completed/")
 
     def check_readmes(self) -> None:
         cfg = self.config.get("readmes")

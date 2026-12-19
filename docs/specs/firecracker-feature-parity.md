@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: cityhunteur
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-19
 ---
 
 # Vesper ↔ Firecracker Feature Parity Matrix
@@ -44,7 +44,7 @@ The audit was taken on 2026-03-02. The snapshot, the evidence anchors and the ro
 - `shim/` is the Go module building `containerd-shim-vesper-v2` and nine companion static Linux arm64 binaries installed in the System VM (ADR 0004, ADR 0011). `systemvm/overlay/` holds the guest tools.
 - `src/baseline.rs`, `src/compat.rs`, `.github/workflows/baseline-governance.yml` and `.github/workflows/compat-exceptions.yml` provide governance automation. `.github/workflows/eval-on-review.yml` no longer exists (TD-002).
 - `scripts/ci/validate-entitlements.sh` enforces exact entitlement keys on both macOS and Linux CI.
-- Runtime evidence is the two committed captures, `docs/specs/backend-a-parity-baseline.json` (19 checks, re-captured 2026-12-11, boot p50 260 ms, 186.9 creates/min) and `docs/specs/ctr-conformance-baseline.json` (75 steps, re-captured 2026-12-11), `docs/generated/backend-a-behavior-replay.json` (170/173 match), `docs/generated/nightly/manifest.json` (and `docs/generated/nightly/reports/*.json`, 9/9 suites PASS), and the suite scripts under `scripts/systemvm/`. The suites run on developer hardware only (TD-005).
+- Runtime evidence is the two committed captures, `docs/specs/backend-a-parity-baseline.json` (19 checks, re-captured 2026-12-11, boot p50 260 ms, 186.9 creates/min) and `docs/specs/ctr-conformance-baseline.json` (75 steps, re-captured 2026-12-11), `docs/generated/backend-a-behavior-replay.json` (170/173 match), `docs/generated/nightly/manifest.json` (and `docs/generated/nightly/reports/*.json`, 11/11 suites PASS), and the suite scripts under `scripts/systemvm/`. The suites run on developer hardware only (TD-005).
 
 *Note on the historical table below: the Issue-by-Issue Review table preserves the 2026-11-11 audit snapshot of GitHub issues `#1`–`#41` and `#150`, with key post-snapshot updates (`D-063`, `D-090`, `D-114`, `D-117`, `D-122`, `D-133`, `D-134`, `D-140`, `CE-0002`/`CE-0004`/`CE-0010` closures, `TD-041`/`TD-042` resolutions) reflected in the Legend, Evidence Anchors, and updated rows `#1`, `#4`, `#5`, `#6`, `#8`, `#21`, `#22`, `#23`, `#26`–`#31`, `#39`.*
 

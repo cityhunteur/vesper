@@ -1,0 +1,210 @@
+# V1 adoption, distribution, and Backend A Parity GA programme
+
+This ExecPlan is a living document. The sections Progress, Surprises & Discoveries, Decision Log, and
+Outcomes & Retrospective must be kept up to date as work proceeds. It is maintained in accordance with
+docs/contribute/plans.md.
+
+Trackers: GitHub #59 (Phase 0 packaging and API contract), #53 (Phase 4 Docker UX), #103 (Phase 3 shim), and
+#56 (Phase 5 Backend B, gated). Compat exceptions: CE-0001, CE-0003, CE-0007, CE-0008, CE-0009, CE-0011,
+CE-0012, CE-0013 (all expiring 2027-03-31).
+
+## Purpose / Big Picture
+
+Vesper already delivers Phases 0 to 4 on Apple silicon M3+ (Backend A): `vesperd` relays all 38 pinned
+Firecracker v1.16.0 routes to jailed microVMs by default (D-063), `vesper` is `dockerd`'s default microVM
+runtime with a warm standby pool under 600 ms p50 (D-133, D-140), and internal formal verification Phases 1 to
+4 pass strict `Anneal/formal` CI (PRs #344 to #351, archived in
+[2026-12-12-GH53-formal-verification.md](../completed/2026-12-12-GH53-formal-verification.md)).
+
+The bottleneck is no longer internal assurance. Continuing to harden internal proofs or jumping straight into a
+ground-up Hypervisor.framework rewrite (Phase 5 Backend B, #56) would invest months before resolving three
+urgent gaps:
+
+1. Nightly owner-hardware evidence is stale and omits the default microVM runtime and memory-admission suites
+   (`docs/generated/nightly/manifest.json` is from `333ff2ce`, 7.9 days old, with 7 unverified runtime commits
+   since it ran, causing `python3 -I scripts/ci/nightly_evidence.py --check docs/generated/nightly` to exit 1).
+2. Vesper cannot yet be installed cleanly outside a git checkout (`TD-046`, `TD-121`), and
+   [design-v0.md](../../specs/design-v0.md) records zero external consumers of `vesperd`.
+3. Eight compat exceptions expire on 2027-03-31 without a Linux aarch64 KVM reference baseline (`CE-0003`,
+   `CE-0001`) or final GA disposition (`CE-0007` to `CE-0013`).
+
+Vesper's strongest differentiation on macOS is a formally verified, Firecracker-API-compatible, sub-600 ms
+hardware-isolated microVM sandbox runtime (`vesperd` plus the `vesper` containerd/Docker runtime). This
+programme turns that technical asset into an installable product with external consumer proof and a closed
+Backend A Parity GA checklist before deciding whether to fund Backend B.
+
+## Progress
+
+- [x] (2026-12-19) Archive completed formal-verification ExecPlan, write this strategic plan, and land three
+      reusable harness safeguards: runtime-commit drift warnings in `scripts/ci/nightly_evidence.py`, default
+      `vesper` microVM and bounds suites in `scripts/systemvm/nightly.sh`, and stale-active ExecPlan warnings
+      in `harness/check_docs.py`.
+- [x] (2026-12-19) M1.1: Merged PR #352 (`docs/319-vesper-diagrams`) into `main` at `8ff51ea7`.
+- [x] (2026-12-19) M1.2 (Apple silicon): Ran `make nightly PUBLISH=1` at clean SHA `ba03049dcc4eda5ecb05afc4f0fa2d8c62141d67` (11/11 suites passed, including `systemvm-bounds-suite` 8/8 and `systemvm-docker-microvm-suite` 34/34; `nightly_evidence.py --check` exited 0 with 0 warnings) and committed refreshed `docs/generated/nightly/`.
+- [ ] M1.3 (owner-gated closure): Reconcile and close open epics #103 (Phase 3) and #53 (Phase 4) once M1.2
+      is green on `main`.
+- [ ] M2.1 (`TD-121`, `TD-046`): Add clean-install release-asset bootstrap (`vesper init` or auto-fetch in
+      `vesper start`) so users outside a git checkout obtain the pinned System VM image, initramfs overlay,
+      and shim without `make`.
+- [ ] M2.2 (`TD-046`, #59): Wire `vesper install` and `vesper uninstall` around
+      `packaging/macos/com.vesper.systemvm.plist` so services and data install and remove cleanly.
+- [ ] M2.3 (owner-gated release): Cut a tagged release, populate tarball URL and SHA-256 in
+      `packaging/homebrew/vesper.rb`, and sign and notarise `vesper`, `vesperd`, `vesper-proxy`, and
+      `vesper-vmlauncher` with an Apple Developer ID.
+- [ ] M2.4 (external consumer proof 1): Run one external Firecracker API client (outside Vesper's own
+      contract suites) against `vesperd` for a real microVM create, boot, exec/workload, snapshot, and stop
+      lifecycle.
+- [ ] M2.5 (external consumer proof 2): Package and document one turnkey disposable microVM sandbox workflow
+      for untrusted builds or AI coding agents using the default `vesper` runtime.
+- [ ] M3.1 (owner-gated spend, ~$30): Execute
+      [2026-11-12-CE0003-linux-reference-run.md](2026-11-12-CE0003-linux-reference-run.md) on GCP
+      `c4a-highmem-96-metal` to produce the official Linux aarch64 KVM pass set and baseline (`CE-0003`,
+      `CE-0001`).
+- [ ] M3.2 (owner decision): Decide GA disposition of `CE-0007`, `CE-0008`, `CE-0009`, `CE-0011`, `CE-0012`,
+      and `CE-0013` before 2027-03-31, including whether to adopt a dedicated pinned microVM kernel
+      (`CE-0011`, `TD-033`, `TD-120`).
+- [ ] M3.3 (`TD-047`, `TD-051`, `TD-005`): Complete the missing GA suites (24-hour soak with 100
+      mixed-lifecycle containers, sudden-stop recovery, pipe back-pressure, rate-limiter conformance, `fio` and
+      `iperf3` baselines), the pre-GA security and threat-model review, and evaluate a self-hosted Apple
+      silicon CI runner.
+- [ ] M4 (owner strategic gate): Revisit Phase 5 Backend B (#56) only after M2 produces adoption evidence;
+      if approved, write the shim-to-Backend-B boundary ADR (D-017) and build the differential harness (#87)
+      before any hypervisor port code.
+
+## Surprises & Discoveries
+
+- Observation: `python3 -I scripts/ci/nightly_evidence.py --check docs/generated/nightly` currently fails
+  (exit 1) because `docs/generated/nightly/manifest.json` was captured on 2026-12-11 (`333ff2ce`, 7.9 days
+  old against the 7-day limit), and 7 runtime commits landed under `src/`, `shim/`, `systemvm/`, and
+  `launcher/` afterward (including the `#351` fixes to `vesper-memadmit` and `transferJailAndMemAdmit`).
+  Evidence: `git log --oneline 333ff2ce..main -- src/ shim/ systemvm/ launcher/` and
+  `python3 -I scripts/ci/nightly_evidence.py --check docs/generated/nightly`.
+- Observation: After D-140 flipped `dockerd`'s default runtime to `vesper`, `scripts/systemvm/nightly.sh`
+  still omitted `systemvm-docker-microvm-suite` and `systemvm-bounds-suite`, so `make nightly` did not
+  exercise either the default runtime or the memory-admission path patched in `#351`.
+  Evidence: `scripts/systemvm/nightly.sh` before this plan's safeguard commit.
+- Observation: `docs/exec-plans/active/2026-12-12-GH53-formal-verification.md` had every `Progress` box
+  checked and completion recorded on `main`, yet remained under `docs/exec-plans/active/` because
+  `harness/check_docs.py` only checked completed plans for unchecked boxes, not active plans for all-checked
+  boxes.
+  Evidence: `harness/check_docs.py` (`check_exec_plans`).
+
+## Decision Log
+
+- Decision: Defer Phase 5 Backend B (#56) behind M1 to M3 rather than starting a Hypervisor.framework port
+  immediately (D-143).
+  Rationale: Backend B is larger than Phases 0 to 4 combined, still lacks the shim-boundary ADR (D-017) and
+  the Linux reference baseline (`CE-0003`) required for differential verification (#87), and would not address
+  zero-friction distribution or external consumer validation.
+  Date/Author: 2026-12-19, confirmed by cityhunteur (owner) as D-143.
+- Decision: Keep runtime-commit drift in `scripts/ci/nightly_evidence.py` as a warning only, never a blocking
+  error when `docs/specs/` cites `docs/generated/nightly/`.
+  Rationale: Owner-hardware suites cannot run in GitHub-hosted CI (`TD-005`), so making drift blocking would
+  stall every runtime PR until a Mac ran `make nightly PUBLISH=1`. Calendar age, dirty tree, and failed suites
+  remain blocking when cited.
+  Date/Author: 2026-12-19, maintainer agent.
+
+## Outcomes & Retrospective
+
+Not yet completed. Initial planning and all three harness safeguards landed on local branch
+`plan/2026-12-19-next-phase-and-safeguards` on 2026-12-19; M1 through M4 await execution and owner-gated
+decisions.
+
+## Context and Orientation
+
+Key files governing this programme:
+
+    docs/specs/design-v0.md                                 normative design, status, and release checklist
+    docs/specs/compat-exceptions.yaml                       8 open compat exceptions expiring 2027-03-31
+    docs/exec-plans/tech-debt-tracker.md                    open debt (P1: TD-120; packaging: TD-046, TD-121)
+    docs/exec-plans/active/2026-11-12-CE0003-linux-reference-run.md
+                                                            gated paid GCP aarch64 KVM run plan
+    docs/operate/nightly-evidence.md                        owner-hardware nightly evidence procedure
+    packaging/homebrew/vesper.rb                            pre-release Homebrew formula template
+    packaging/macos/com.vesper.systemvm.plist               LaunchAgent template
+    scripts/ci/nightly_evidence.py                          bundle validator (now checks runtime commit drift)
+    scripts/systemvm/nightly.sh                             owner-hardware nightly runner
+    harness/check_docs.py                                   knowledge-base checker (now warns on stale plans)
+
+All runtime evidence currently comes from one Apple M3 Pro developer machine (`TD-005`). GitHub-hosted macOS
+runners cannot boot Virtualization.framework guests with nested virtualisation.
+
+## Plan of Work
+
+Execute milestones in order; stop at every owner-gated step for explicit approval.
+
+In **M1** (truthful evidence and clean tracker state), merge PR #352, run `make nightly PUBLISH=1` on a clean
+checkout of `main` on Apple silicon (which now includes `systemvm-bounds-suite` and
+`systemvm-docker-microvm-suite`), commit the refreshed `docs/generated/nightly/` bundle, and close epics #103
+and #53 with links to the commit SHA and CI run.
+
+In **M2** (installable product and external consumer proof), replace repo-local `make` prerequisites with a
+verified asset bootstrap (`vesper init` or automatic download/verification in `vesper start`), add
+`vesper install` and `vesper uninstall` wrapping `com.vesper.systemvm.plist` without widening entitlements or
+sockets, and prepare the Homebrew formula for an owner-signed release tag. Alongside packaging, prove two
+real external consumer paths: an unmodified external Firecracker API client running against `vesperd`, and a
+turnkey disposable microVM sandbox recipe for untrusted builds or AI coding agents.
+
+In **M3** (Backend A Parity GA before 2027-03-31), obtain owner approval for the ~$30 GCP
+`c4a-highmem-96-metal` run (`CE-0003`/`CE-0001`), record GA dispositions for `CE-0007` to `CE-0013` (and
+decide on a dedicated pinned microVM kernel for `CE-0011`, `TD-033`, and `TD-120`), run the remaining `TD-047`
+suites (24-hour soak, crash recovery, back-pressure, rate limiter, `fio`, `iperf3`), complete the `TD-051`
+security review, and assess a self-hosted Apple silicon runner (`TD-005`).
+
+In **M4** (Backend B strategic gate), evaluate M2 adoption telemetry and M1/M2 demand before deciding whether
+to start Phase 5 Backend B (#56). Do not write Backend B hypervisor code without the D-017 boundary ADR and
+the differential parity harness (#87).
+
+## Concrete Steps
+
+From the repository root on `main` (after PR #352 merges):
+
+    make nightly PUBLISH=1
+    python3 -I scripts/ci/nightly_evidence.py --check docs/generated/nightly
+    python3 harness/check_docs.py --strict
+    python3 scripts/harness/check_structure.py --root .
+
+For M2 packaging development, run targeted Rust tests (`cargo test --test vesper_cli`,
+`cargo test --test listeners`), entitlement validation (`make validate-entitlements`), and live macOS checks
+in a clean directory outside the git checkout.
+
+## Validation and Acceptance
+
+Potential failure points and measurable success criteria:
+
+| Milestone | Key failure point | Measurable success criterion |
+|---|---|---|
+| M1 | Stale nightly evidence masks runtime regressions from `#351` or default `vesper` runtime | `python3 -I scripts/ci/nightly_evidence.py --check docs/generated/nightly` exits 0 with 0 warnings on `main`, and `manifest.json` includes passing `systemvm-bounds-suite` and `systemvm-docker-microvm-suite` reports at the current runtime SHA |
+| M2 | Clean-install fails without git checkout, `make`, or source toolchains; zero external users test `vesperd` | On a clean macOS M3+ user directory with no git checkout, `vesper init && vesper start && docker run --rm alpine:3.22 true` succeeds with exit 0; uninstall removes services cleanly; at least 1 external Firecracker API client and 1 disposable sandbox workflow run end to end with saved transcripts |
+| M3 | Compat exceptions expire past 2027-03-31 or Linux baseline diverges from Backend A | `compatexctl` reports `open=0` (or owner-renewed target dates) before 2027-03-31; `CE-0003` comparison cites `d83d72b`; 24-hour soak with 100 containers completes with 0 unrecoverable daemon failures; `TD-051` review signed off |
+| M4 | Premature months-long Backend B port with no M1/M2 consumer demand or unstable shim boundary | Recorded owner go/no-go decision in `docs/design-docs/decision-log.md`; if go, D-017 ADR accepted and differential harness (#87) running against the `CE-0003` Linux capture before #83 starts |
+
+## Idempotence and Recovery
+
+All planning and safeguard edits live on a local branch and can be reverted cleanly without affecting `main`
+or PR #352. Running `make nightly` writes timestamped bundles under `run/nightly/` without overwriting prior
+runs; `PUBLISH=1` replaces `docs/generated/nightly/` only after building the new bundle. Clean-install tests
+in M2 must use isolated directories and never alter an existing user Docker context unless requested.
+
+## Artifacts and Notes
+
+Baseline check outputs captured on 2026-12-19:
+
+    python3 -I scripts/ci/nightly_evidence.py --check docs/generated/nightly
+    warning: the bundle is 7.9 days old (limit 7)
+    error: docs/specs/firecracker-feature-parity.md cite docs/generated/nightly/ while the bundle is 7.9 days old (limit 7)
+
+    git log --oneline 333ff2ce..main -- src/ shim/ systemvm/ launcher/
+    5a7de82a fix(memadmit,verify): resolve all eight formal-review defects and assurance gaps (#53) (#351)
+    d7854142 verify: close mutation gaps, wire Gobra helpers, harden composition and prove temporal progress (#53) (#350)
+    01deff7a verify: add semantic Kani/CBMC/Gobra/shell proofs, independent mutation suite, and assumptions register (#53) (#349)
+    94a66293 verify: prove SYS-01, SYS-02, and SYS-03 targets, bounds, and composition (#53) (#345)
+    4e294c67 Verify Docker and warm configuration guards and strengthen guest memory admission (#53) (#344)
+    73d16a62 Gate formal evidence for Vesper and fix policy and relay checks (#53) (#343)
+    6e825c9f Verify UDP header admission with Anneal (T-PRT-2, part of #53) (#342)
+
+## Interfaces and Dependencies
+
+This ExecPlan changes no runtime API, socket, entitlement, or dependency. M2.3 (signed release and Homebrew
+publish), M3.1 (paid GCP compute), M3.2 (dedicated kernel or exception waivers), and M4 (Backend B start)
+each require explicit owner confirmation under AGENTS.md.

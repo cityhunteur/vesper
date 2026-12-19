@@ -1,10 +1,21 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-19
 ---
 
 # Symphony milestones
+
+### 2026-12-15 — GH-53 — formal verification Phases 1 to 4 complete on main (PRs #344 to #351)
+- GitHub issue: #53
+- PRs: #344 to #351
+- Commit: `5a7de82aac091d1af969195761c379f8bffe7554` (squash merge of #351)
+- Phase: 4 (assurance)
+- Parity unit: formal verification and defect remediation across all eight subsystems (`D-142`): 31/31 implementation targets, 16/16 bound dispositions, 10/10 non-circular Z3 system compositions, 31/31 diagnostic-matched semantic mutants, TLC/TLA+ progress and deadline proofs, and fixes for the two reproduced `vesper-memadmit` defects and failed jail rollback handling
+- Result: keep, merged
+- Verification bundle: `Anneal/formal` CI run `49610829193` (strict `python3 -B verification/complete.py` gate passed on `main`); archived plan [2026-12-12-GH53-formal-verification.md](../exec-plans/completed/2026-12-12-GH53-formal-verification.md)
+- Remaining risks: external independent formal-methods certification remains optional and unstarted; `docs/generated/nightly/` predates the `#351` runtime fixes (`333ff2ce`) and must be refreshed with `make nightly PUBLISH=1` on Apple silicon
+- Truthful project state after this milestone: Phases 1 to 4 of internal formal verification are complete and green in remote CI; owner-hardware nightly evidence is stale and needs refresh after `#351`
 
 ### GH-53 UDP header verification
 
