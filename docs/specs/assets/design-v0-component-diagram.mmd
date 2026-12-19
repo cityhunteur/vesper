@@ -1,52 +1,27 @@
 flowchart TB
-  subgraph macOS["macOS Host"]
-    DOCKER["docker CLI"]
-    FCCLIENT["Firecracker API client"]
-    CTL["systemvmctl<br/>(control client + suites)"]
-    PROXY["vesper-proxy<br/>(Docker socket + TCP ports on 127.0.0.1)"]
-    VESPERD["vesperd<br/>(Firecracker API, in-memory state)"]
-    LAUNCHER["vesper-vmlauncher<br/>(Virtualization.framework, vsock bridge socket,<br/>virtio-fs shares, share watcher)"]
+  accTitle: Host and System VM at revision 9c5a865
+  accDescr: At this revision the Docker proxy and control client used the launcher bridge. The Firecracker API used the in-memory model. Dashed arrows identify proposed backends at that revision.
+
+  subgraph host["macOS host"]
+    docker(["Docker CLI"]) --> proxy["vesper-proxy"]
+    client(["API client"]) --> api["vesperd
+In-memory model"]
+    proxy --> launcher["vesper-vmlauncher"]
+    ctl["systemvmctl"] --> launcher
+    api -.->|"Proposed"| native["Native HVF / VF"]
   end
-
-  subgraph SYSVM["Vesper System VM (Alpine, nested KVM)"]
-    AGENT["vesper-agent<br/>(vsock 1024)"]
-    DRELAY["Docker relay<br/>(vsock 2375)"]
-    PRELAY["vesper-port-relay<br/>(vsock 2400)"]
-    NOTIFY["vesper-share notify<br/>(vsock 2401)"]
-    DOCKERD["dockerd"]
-    CONTAINERD["containerd"]
-    RUNC["runc containers<br/>(every Docker container)"]
-    SHIM["containerd-shim-vesper-v2"]
-    MICROVM["vesper-microvm<br/>(jailer + stock Firecracker v1.16.0)"]
-
-    subgraph UVM["Workload microVM (one per task)"]
-      SESSION["vesper-microvm-init + vesper-guest-session<br/>(vsock 1025)"]
-      PROC["runc: init and exec processes"]
-    end
+  subgraph vm["Alpine System VM"]
+    agent["vesper-agent"] --> micro["vesper-microvm"]
+    relay["Docker relay"] --> daemon["dockerd"]
+    ports["vesper-port-relay"]
+    edits["vesper-share notify"]
   end
+  launcher -->|"1024"| agent
+  launcher -->|"2375"| relay
+  launcher -->|"2400"| ports
+  launcher -->|"2401"| edits
+  api -.->|"Proposed"| micro
 
-  NATIVE["Backend B: Native HVF/VF<br/>(not built)"]
-
-  DOCKER --> PROXY
-  FCCLIENT --> VESPERD
-  PROXY -- "CONNECT port" --> LAUNCHER
-  CTL -- "CONNECT port" --> LAUNCHER
-  LAUNCHER --> AGENT
-  LAUNCHER --> DRELAY
-  LAUNCHER --> PRELAY
-  LAUNCHER -- "changed paths" --> NOTIFY
-  DRELAY --> DOCKERD
-  DOCKERD --> CONTAINERD
-  CONTAINERD -- "default runtime" --> RUNC
-  PRELAY -- "127.0.0.1:port" --> RUNC
-  NOTIFY -- "IN_MODIFY on shares" --> RUNC
-  CONTAINERD -- "runtime io.containerd.vesper.v2 (ctr)" --> SHIM
-  AGENT -- "vesper-workload, vesper-ctr" --> MICROVM
-  SHIM -- "launch / stop / cleanup" --> MICROVM
-  MICROVM --> UVM
-  SHIM -- "RUN / EXEC sessions over vsock" --> SESSION
-  SESSION --> PROC
-
-  VESPERD -. "target: Backend A (path to be designed, GH #156)" .-> MICROVM
-  DOCKERD -. "target: Docker containers on the Vesper runtime" .-> SHIM
-  VESPERD -. "target: Backend B" .-> NATIVE
+  class launcher accent
+  class docker,proxy,client,api,ctl,native,agent,micro,relay,daemon,ports,edits neutral
+  class host,vm boundary

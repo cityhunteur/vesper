@@ -1,0 +1,21 @@
+flowchart TB
+  accTitle: Two workload paths in the System VM at revision 9c5a865
+  accDescr: Docker used runc while ctr could select the Vesper shim. The shim launched a jailed microVM and reached its session service over vsock. The dashed arrow shows the proposed Docker integration at that revision.
+
+  daemon["dockerd"] --> tasks["containerd"]
+  tasks -->|"Default"| runc["runc container"]
+  ports["Port relay"] -->|"Loopback"| runc
+  notify["Share notifier"] -->|"IN_MODIFY"| runc
+  tasks -->|"ctr"| shim["Vesper shim"]
+  daemon -.->|"Proposed"| shim
+  shim -->|"Launch"| launch["vesper-microvm"]
+  subgraph guest["Task microVM"]
+    init["vesper-microvm-init"] --> session["vesper-guest-session"]
+    session --> proc["runc init and exec"]
+  end
+  launch -->|"Jailer"| init
+  shim -->|"vsock 1025"| session
+
+  class shim accent
+  class daemon,tasks,runc,ports,notify,launch,init,session,proc neutral
+  class guest boundary

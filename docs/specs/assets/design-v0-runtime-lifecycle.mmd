@@ -1,29 +1,16 @@
 sequenceDiagram
-  participant U as User (docker CLI or ctr)
-  participant P as vesper-proxy (socket)
-  participant L as vesper-vmlauncher (bridge socket)
-  participant D as dockerd (in System VM)
-  participant C as containerd (in System VM)
-  participant R as runc (in System VM)
-  participant S as containerd-shim-vesper-v2
-  participant M as vesper-microvm (jailer + Firecracker)
-  participant G as MicroVM guest (vesper-guest-session + runc)
+  accTitle: Docker lifecycle at revision 9c5a865
+  accDescr: The Docker CLI connected through vesper-proxy and the launcher bridge to dockerd. At this revision containerd started a runc container in the System VM.
 
-  Note over U,R: docker run: a runc container in the System VM
-  U->>P: docker run ... (run/vesper/docker.sock)
+  participant U as Docker CLI
+  participant P as vesper-proxy
+  participant L as Launcher bridge
+  participant D as dockerd
+  participant C as containerd
+  U->>P: docker run
   P->>L: CONNECT 2375
-  L->>D: guest vsock 2375 to /var/run/docker.sock
-  D->>C: create and start task (default runtime)
-  C->>R: start container
-  U<<->>P: attach logs/stdin/stdout
-
-  Note over U,G: ctr run --runtime io.containerd.vesper.v2: a microVM per task
-  U->>C: ctr run (through vesper-agent on vsock 1024)
-  C->>S: Create / Start (shim v2 over ttrpc)
-  S->>S: validate bundle, build or reuse ext4 root drive, copy it for the task
-  S->>M: vesper-microvm launch ID --rootfs IMAGE --guest-exec
-  M->>G: boot jailed Firecracker microVM
-  S->>G: RUN config on vsock 1025, stdio on ports from 1028
-  G->>G: runc runs the init process
-  G-->>S: STARTED pid, later EXIT status
-  S-->>C: task state and exit status
+  L->>D: Docker socket
+  D->>+C: Create and start task
+  C->>C: Start via runc
+  C-->>-D: Task status
+  U<<->>P: Attach streams

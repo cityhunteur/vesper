@@ -1,7 +1,7 @@
 ---
 status: draft
 owner: cityhunteur
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-16
 ---
 
 # Vesper: Firecracker‑compatible microVM runtime on macOS using Apple Virtualization
@@ -159,9 +159,26 @@ The Firecracker design document fixes the model that Vesper must reproduce: one 
 
 ### Component diagram
 
-![Vesper component diagram](assets/design-v0-component-diagram.png)
+These figures preserve the architecture at `9c5a865`. For the current default runtime and API backend,
+see [How Vesper works](../start/how-it-works.md). Dashed frames mark execution boundaries. Solid arrows show
+connections implemented at that revision. Dashed arrows show proposals at the time.
 
-The diagram shows the component flow as built at `9c5a865`. Solid arrows exist in code; dashed arrows are the target and are not built. The target adds a `vesperd` connection to Backend A, Docker containers on the Vesper runtime instead of runc, a network device for each microVM, and Backend B.
+**Host and System VM.** The launcher bridges four vsock ports. The agent uses 1024, Docker uses 2375,
+published ports use 2400 and share notifications use 2401. The Firecracker API still used the in-memory model.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/design-v0-component-diagram-dark.png">
+  <img alt="At 9c5a865 the proxy and systemvmctl reached the System VM via the launcher. Both runtime backends for vesperd were proposed." src="assets/design-v0-component-diagram.png">
+</picture>
+
+**Workloads.** The Docker default was runc. Only the explicit `io.containerd.vesper.v2` runtime used the shim.
+Its workload guest ran init and exec through runc. The agent could also call `vesper-microvm` for
+`vesper-workload` and `vesper-ctr`. The design proposed a network device per microVM.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/design-v0-workloads-dark.png">
+  <img alt="Docker used runc in the System VM. The Vesper shim launched a separate microVM and used vsock port 1025 for sessions." src="assets/design-v0-workloads.png">
+</picture>
 
 A System VM exists because containerd, dockerd and Firecracker need Linux, and Firecracker needs KVM.
 
@@ -196,9 +213,25 @@ Any new listener needs the owner’s confirmation.
 
 ### Runtime lifecycle sequence
 
-![Vesper runtime lifecycle sequence](assets/design-v0-runtime-lifecycle.png)
+At `9c5a865`, Docker and explicit Vesper tasks followed different paths. Solid arrows show requests and
+dashed arrows show replies or events. The two-headed arrow represents bidirectional streams.
 
-The diagram shows the sequence as built at `9c5a865`. `docker run` ends in a runc container in the System VM; only a client that names the runtime `io.containerd.vesper.v2` reaches the shim and gets a microVM. The target joins the two halves, so that the task dockerd creates goes to the shim. `vesperd` is not on this path for Backend A (D-013).
+**Docker.** The CLI used `run/vesper/docker.sock`. The bridge connected to `/var/run/docker.sock` inside
+the System VM, where containerd started a runc container.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/design-v0-runtime-lifecycle-dark.png">
+  <img alt="At 9c5a865 docker run reached dockerd through the proxy and launcher. Containerd started a runc container." src="assets/design-v0-runtime-lifecycle.png">
+</picture>
+
+**Explicit Vesper runtime.** The `ctr` client used the agent on port 1024. The shim validated the bundle,
+built or reused an ext4 root drive and copied it for the task. The guest received the run configuration
+on port 1025 and used ports from 1028 for standard streams. The shim owned the microVM (D-013).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/design-v0-guest-session-dark.png">
+  <img alt="With the Vesper runtime, containerd invoked the shim to start a jailed guest. The guest returned the PID and exit status over vsock." src="assets/design-v0-guest-session.png">
+</picture>
 
 ## Backends
 
@@ -637,7 +670,15 @@ The status of each item is the status of what decides it.
 
 ## Appendix: Mermaid source
 
-The two diagrams in [High-level architecture](#high-level-architecture) are rendered from these files:
+Each [historical view](#high-level-architecture) has one source for both appearances.
 
-* [assets/design-v0-component-diagram.mmd](assets/design-v0-component-diagram.mmd)
-* [assets/design-v0-runtime-lifecycle.mmd](assets/design-v0-runtime-lifecycle.mmd)
+| View | Mermaid source |
+|---|---|
+| Host and System VM | [Component diagram](assets/design-v0-component-diagram.mmd) |
+| Workload ownership | [Workloads](assets/design-v0-workloads.mmd) |
+| Docker lifecycle | [Docker sequence](assets/design-v0-runtime-lifecycle.mmd) |
+| Explicit Vesper task | [Guest session](assets/design-v0-guest-session.mmd) |
+
+For these exports, load IBM Plex Sans before rendering with Mermaid 12.3.0. Use the
+[light](assets/vesper-light.json) and [dark](assets/vesper-dark.json) configurations at twice the
+display resolution. Save the light PNG beside its source and append `-dark` to the dark PNG's base name.

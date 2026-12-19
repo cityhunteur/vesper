@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-16
 page_type: reference
 audience: contributors
 ---
@@ -91,20 +91,31 @@ In `docs/security/threat-model.md`, every `###` threat under `## Threats` ends w
 
 ## Mermaid diagrams
 
-Vesper uses GitHub-native Mermaid fenced blocks styled to the Meister / Continuum Signal 3.3.0-rc.1 Nord palette:
+Give each figure one question. In the [runtime walkthrough](../start/how-it-works.md#two-ways-microvms-run),
+a reader can follow one client across the host boundary. In the [replay sequence](../../ARCHITECTURE.md#one-verdict-per-replay-case),
+the reader can see why failed setup prevents a verdict on the final reply.
 
-- Keep one single GitHub-rendered Mermaid source block per diagram.
-- Declare `accTitle:` and `accDescr:` inside every Mermaid block.
-- Keep at most five nodes per horizontal rank (`TB` for dense graphs, `LR` for short pipelines) and at most three lines per node. Use quoted multiline strings instead of HTML tags.
-- Every `classDef` sets `fill`, `stroke`, and `color` together so labels stay legible in both GitHub Light and GitHub Dark modes:
+- Keep one GitHub-native Mermaid block per figure. Write `accTitle` and `accDescr` so a reader can follow the path without colour.
+- Use `LR` for short paths and `TB` for branches. Split a figure before exceeding five nodes across or five participants.
+- Use short quoted labels with real line breaks, up to three lines per node. Keep flags, long paths and exceptions in nearby prose.
+- Draw execution environments as labelled subgraphs. Explain dashed frames and arrows beside the figure. Use diamonds for decisions and cylinders for stores.
+- Highlight one component or decision. In a sequence, use an activation bar for the participant doing the work. Label replies and show failure paths.
+- Use straight connectors. Set `linkStyle default stroke:#707F98,stroke-width:1.5px` for contrast across light frames and dark backgrounds.
+
+The Meister / Continuum Signal 3.3.0-rc.1 Nord palette uses a 2 px focal outline and 1 px outlines elsewhere.
+Set `fill`, `stroke` and `color` together in each GitHub `classDef`. Reserve green for an observed outcome with linked evidence.
 
 | Role | `fill` | `stroke` | `color` | Use |
 |---|---|---|---|---|
 | `accent` | `#DCE6F2` | `#5E81AC` | `#2E3440` | One focal component per diagram |
 | `neutral` | `#F7F9FC` | `#616E88` | `#2E3440` | Standard service or document node |
 | `boundary` | `#E5E9F0` | `#616E88` | `#2E3440` | Trust or subsystem boundary (`stroke-dasharray:4 3`) |
-| `success` | `#DFEBD8` | `#5B7F4A` | `#2E3440` | Verified or outgoing deployment flow |
-| `fault` | `#F2DFE2` | `#BF616A` | `#2E3440` | Guard, refusal, or fault path |
+| `success` | `#DFEBD8` | `#5B7F4A` | `#2E3440` | Verified outcome |
+| `fault` | `#F2DFE2` | `#BF616A` | `#2E3440` | Refusal or fault path |
+
+Preview both themes at reading width. Check arrowheads, line crossings, clipping and label contrast.
+GitHub controls the final fonts and theme. For the [historical PNGs](../specs/design-v0.md#appendix-mermaid-source),
+edit the shared Mermaid source and regenerate both appearances with IBM Plex Sans at 16 px.
 
 ## Checking documentation
 
