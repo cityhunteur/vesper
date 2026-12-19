@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-15
+last_reviewed: 2026-12-19
 page_type: reference
 audience: contributors
 ---
@@ -125,5 +125,5 @@ Each system goal (`SYS-01` through `SYS-10`) depends on its required targets
 and scoped bounds, plus its own composition proof (`verification/control/sys02.go`
 for `SYS-02` and `verification/compose.py` for `SYS-01` and `SYS-03` through
 `SYS-10`) under the [trust assumptions](../security/security-model.md). The
-[active plan](../exec-plans/active/2026-12-12-GH53-formal-verification.md)
+[completed plan](../exec-plans/completed/2026-12-12-GH53-formal-verification.md)
 records programme milestones and artifact replay commands.

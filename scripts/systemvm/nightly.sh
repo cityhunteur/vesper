@@ -12,7 +12,7 @@ set -uo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${ROOT_DIR}"
 CYCLES="${CYCLES:-10}"
-SUITES="${NIGHTLY_SUITES:-systemvm-control-suite systemvm-services-suite systemvm-launchapi-suite systemvm-vesperd-suite systemvm-snapshot-suite systemvm-replay-suite docker-conformance ports-suite}"
+SUITES="${NIGHTLY_SUITES:-systemvm-control-suite systemvm-services-suite systemvm-launchapi-suite systemvm-vesperd-suite systemvm-snapshot-suite systemvm-replay-suite systemvm-bounds-suite docker-conformance ports-suite systemvm-docker-microvm-suite}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT="${ROOT_DIR}/run/nightly/${STAMP}"
 RESULTS="${OUT}/results.tsv"

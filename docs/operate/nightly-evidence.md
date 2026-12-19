@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-19
 page_type: how-to
 audience: operators
 ---
@@ -30,8 +30,8 @@ The run:
    it starts and stops).
 3. Starts the System VM with the snapshot share (`make systemvm-up-snapshot`) and the Docker socket.
 4. Runs the suites: `systemvm-control-suite`, `systemvm-services-suite`, `systemvm-launchapi-suite`,
-   `systemvm-vesperd-suite`, `systemvm-snapshot-suite`, `systemvm-replay-suite`, `docker-conformance` and
-   `ports-suite`.
+   `systemvm-vesperd-suite`, `systemvm-snapshot-suite`, `systemvm-replay-suite`, `systemvm-bounds-suite`,
+   `docker-conformance`, `ports-suite` and `systemvm-docker-microvm-suite`.
 5. Writes `bundle/manifest.json` and `bundle/reports/<target>.json`: the git SHA, whether the tree had changes not
    committed, the baseline revisions, the host, and for each suite its exit status, its verdict, its step counts and
    the SHA-256 of its report. A report older than its suite's start is not that run's, and counts as missing.
@@ -46,7 +46,9 @@ Commit `docs/generated/nightly/` after `make nightly PUBLISH=1`, from a clean tr
 
 - validates the bundle (schema, each report's SHA-256, the owner-hardware fields) and uploads it as the artifact
   `nightly-evidence-<sha>`;
-- warns when the bundle is more than 7 days old, came from a dirty tree, or has a failed suite;
+- warns when the bundle is more than 7 days old, came from a dirty tree, has a failed suite, or when commits
+  under `src/`, `shim/`, `systemvm/` or `launcher/` have landed since the bundle's `git_sha` (the runtime
+  drift warning does not block even when cited);
 - fails only when a document in `docs/specs` cites `docs/generated/nightly/` while the bundle is in one of those
   states, so a parity claim can cite only current, clean, passing evidence.
 

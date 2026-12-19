@@ -4,6 +4,7 @@ Finished plans. Keep them: their Decision Logs and retrospectives explain why th
 
 | Plan | Outcome | Completed |
 |---|---|---|
+| [2026-12-12-GH53-formal-verification.md](2026-12-12-GH53-formal-verification.md) | Phases 1 to 4 complete on `main` (`5a7de82a`, PRs `#344` to `#351`): 31/31 targets, 16/16 bound dispositions, 10/10 non-circular compositions, 31/31 diagnostic-matched mutants, TLA+ progress/deadline proofs, and green `Anneal/formal` CI run `49610829193` (GH #53) | 2026-12-15 |
 | [2026-12-11-GH53-anneal.md](2026-12-11-GH53-anneal.md) | Anneal verified UDP kind and length admission and rejected a one-byte relaxation (GH #53) | 2026-12-11 |
 | [2026-12-05-TD100-warm-snapshot-pool.md](2026-12-05-TD100-warm-snapshot-pool.md) | Roadmap Test 4 (`TD-100`, `< 600 ms` p50) met via live standby microVM warm pool, Create-time rootfs pre-staging, lower-layer ext4 sparse-copy drive cache, persistent Go `vesper-console serve` daemon, and in-process `FastDeleteDocker` (D-133): `vesper` warm p50 `585 ms` spaced / `594 ms` back-to-back vs `runc` `493 ms`, `make systemvm-docker-microvm-suite` `33/33` pass | 2026-12-05 |
 | [2026-11-22-remaining-work-programme.md](2026-11-22-remaining-work-programme.md) | All work streams P0 and A–H merged: CI foundation checks, opt-in `vesper` microVM Docker runtime (ADR 0011, D-091), API/proxy/runtime fixes, in-process seatbelt sandboxes (ADR 0012), `make nightly` evidence, CE-0011/CE-0012; follow-ups continue in the tracker and new ExecPlans | 2026-12-05 |

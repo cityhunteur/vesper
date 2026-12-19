@@ -28,6 +28,7 @@ import unittest
 SCHEMA = 1
 DEFAULT_MAX_AGE_DAYS = 7
 CITATION = "docs/generated/nightly/"
+RUNTIME_PATHS = ("src", "shim", "systemvm", "launcher")
 
 
 def sha256(path):
@@ -111,7 +112,33 @@ def build(out_dir, results_tsv, git_sha, git_dirty, started_at, host, metadata=N
     return manifest
 
 
-def check(bundle, docs_root=".", max_age_days=DEFAULT_MAX_AGE_DAYS, now=None):
+def runtime_commits_since(git_root, git_sha, paths=RUNTIME_PATHS):
+    """Return the count of commits touching runtime paths since git_sha, or None if unavailable."""
+    if not isinstance(git_sha, str) or len(git_sha) != 40 or not all(
+        c in "0123456789abcdefABCDEF" for c in git_sha
+    ):
+        return None
+    try:
+        anc = subprocess.run(
+            ["git", "-C", str(git_root), "merge-base", "--is-ancestor", git_sha, "HEAD"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if anc.returncode != 0:
+            return None
+        cnt = subprocess.run(
+            ["git", "-C", str(git_root), "rev-list", "--count", f"{git_sha}..HEAD", "--", *paths],
+            capture_output=True,
+            text=True,
+        )
+        if cnt.returncode != 0:
+            return None
+        return int(cnt.stdout.strip())
+    except (OSError, ValueError):
+        return None
+
+
+def check(bundle, docs_root=".", max_age_days=DEFAULT_MAX_AGE_DAYS, now=None, runtime_drift=None):
     """Returns (errors, warnings, blocking): errors and blocking fail the check, warnings do not."""
     errors, warnings, blocking = [], [], []
     bundle = pathlib.Path(bundle)
@@ -156,6 +183,13 @@ def check(bundle, docs_root=".", max_age_days=DEFAULT_MAX_AGE_DAYS, now=None):
     warnings += problems
     if problems and cited:
         blocking.append(f"{', '.join(cited)} cite {CITATION} while {'; '.join(problems)}")
+    if runtime_drift is None:
+        runtime_drift = runtime_commits_since(docs_root, m.get("git_sha", ""))
+    if runtime_drift and runtime_drift > 0:
+        warnings.append(
+            f"{runtime_drift} runtime commit(s) under {', '.join(RUNTIME_PATHS)} landed since bundle SHA "
+            f"{m.get('git_sha', '?')[:12]} (refresh with make nightly PUBLISH=1)"
+        )
     return errors, warnings, blocking
 
 
@@ -235,6 +269,19 @@ class Tests(unittest.TestCase):
         errors, warnings, blocking = check(self.tmp / "none", self.tmp, now=self.now(0))
         self.assertEqual((errors, blocking), ([], []))
         self.assertTrue(warnings)
+
+    def test_runtime_drift_warns_without_blocking_cited_specs(self):
+        self.make()
+        (self.tmp / "docs/specs").mkdir(parents=True)
+        (self.tmp / "docs/specs/parity.md").write_text(f"see {CITATION}manifest.json\n")
+        errors, warnings, blocking = check(self.bundle, self.tmp, now=self.now(1), runtime_drift=4)
+        self.assertEqual((errors, blocking), ([], []))
+        self.assertTrue(any("4 runtime commit(s)" in w for w in warnings), warnings)
+
+    def test_zero_runtime_drift_emits_no_warning(self):
+        self.make()
+        errors, warnings, blocking = check(self.bundle, self.tmp, now=self.now(1), runtime_drift=0)
+        self.assertEqual((errors, warnings, blocking), ([], [], []))
 
 
 def main():
