@@ -6,6 +6,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/systemvm/resolve-bin.sh
+source "${ROOT_DIR}/scripts/systemvm/resolve-bin.sh"
 LOCK_PATH="${1:-${ROOT_DIR}/docs/specs/systemvm-image.lock.yaml}"
 IMAGE_DIR="${ROOT_DIR}/build/systemvm"
 CACHE_DIR="${IMAGE_DIR}/cache"
@@ -45,7 +47,7 @@ archive_tool() {
 }
 
 # The lock is parsed once, in Rust, so the shell never interprets YAML.
-eval "$(cargo run -q --bin systemvmctl -- lock-env --lock "${LOCK_PATH}")"
+eval "$(vesper_systemvmctl lock-env --lock "${LOCK_PATH}")"
 
 SOURCE_PATH="${CACHE_DIR}/$(basename "${VESPER_IMAGE_URL}")"
 
@@ -78,4 +80,4 @@ if [ -n "${VESPER_IMAGE_BOOT_MEDIA_FILE}" ]; then
 fi
 
 # Final digests and the expected image_id are checked in Rust.
-cargo run -q --bin systemvmctl -- verify-image --lock "${LOCK_PATH}" --dir "${IMAGE_DIR}" --out "${MANIFEST_PATH}"
+vesper_systemvmctl verify-image --lock "${LOCK_PATH}" --dir "${IMAGE_DIR}" --out "${MANIFEST_PATH}"

@@ -1,6 +1,6 @@
-//! User-facing lifecycle CLI for Vesper on macOS (TD-046): `start`, `stop`, `status`, `doctor`, and `context`.
-//! Orchestrates the System VM, `vesper-proxy`, Docker context, and optional BuildKit builder microVM without
-//! adding any listening socket or entitlement.
+//! User-facing lifecycle CLI for Vesper on macOS (TD-046): `init`, `start`, `stop`, `status`, `doctor`,
+//! `context`, `install`, and `uninstall`. Orchestrates the System VM, `vesper-proxy`, Docker context,
+//! LaunchAgent plist, and optional BuildKit builder microVM without adding any listening socket or entitlement.
 
 use clap::{Parser, Subcommand};
 use serde::Serialize;
@@ -9,9 +9,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use vesper::control::{ControlEndpoint, connect};
-use vesper::systemvm::{load_image_lock, verify_image};
+use vesper::systemvm::{load_image_lock, verify_image, write_manifest};
 
 const DEFAULT_CONTEXT: &str = "vesper";
+const DEFAULT_LAUNCHD_LABEL: &str = "com.vesper.systemvm";
 
 #[derive(Parser, Debug)]
 #[command(
@@ -30,6 +31,15 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
+    /// Prepare and verify the pinned System VM image and overlay (from upstream or a local bundle).
+    Init {
+        /// Local bundle directory or tarball containing pinned System VM artifacts.
+        #[arg(long)]
+        from_bundle: Option<PathBuf>,
+        /// Re-fetch or re-import even when build/systemvm already verifies.
+        #[arg(long)]
+        force: bool,
+    },
     /// Start the System VM, Docker ingress proxy, and (by default) select the Docker context.
     Start {
         /// Number of vCPUs for the System VM (default: 2).
@@ -87,6 +97,42 @@ enum Commands {
         #[arg(long)]
         remove: bool,
     },
+    /// Install a macOS launchd LaunchAgent plist for Vesper.
+    Install {
+        /// Directory to write the LaunchAgent plist into (default: ~/Library/LaunchAgents).
+        #[arg(long)]
+        plist_dir: Option<PathBuf>,
+        /// Directory for launchd stdout/stderr logs (default: <root>/run/launchd).
+        #[arg(long)]
+        log_dir: Option<PathBuf>,
+        /// LaunchAgent label.
+        #[arg(long, default_value = DEFAULT_LAUNCHD_LABEL)]
+        label: String,
+        /// Write and lint the plist without loading it into launchd.
+        #[arg(long)]
+        no_load: bool,
+    },
+    /// Uninstall the Vesper launchd LaunchAgent, stop running daemons, and optionally purge data.
+    Uninstall {
+        /// Directory containing the LaunchAgent plist (default: ~/Library/LaunchAgents).
+        #[arg(long)]
+        plist_dir: Option<PathBuf>,
+        /// LaunchAgent label.
+        #[arg(long, default_value = DEFAULT_LAUNCHD_LABEL)]
+        label: String,
+        /// Remove the plist without calling launchctl bootout.
+        #[arg(long)]
+        no_unload: bool,
+        /// Keep the Docker CLI context intact.
+        #[arg(long)]
+        keep_context: bool,
+        /// Docker CLI context name to remove (unless --keep-context).
+        #[arg(long, default_value = DEFAULT_CONTEXT)]
+        context_name: String,
+        /// Also delete <root>/run and <root>/build/systemvm (destroys persistent data disk).
+        #[arg(long)]
+        purge_data: bool,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -127,6 +173,7 @@ fn main() {
     let cli = Cli::parse();
     let root = resolve_root(cli.root);
     let code = match cli.command {
+        Commands::Init { from_bundle, force } => cmd_init(&root, from_bundle.as_deref(), force),
         Commands::Start {
             cpus,
             memory_mib,
@@ -156,6 +203,34 @@ fn main() {
             select,
             remove,
         } => cmd_context(&root, &name, select, remove),
+        Commands::Install {
+            plist_dir,
+            log_dir,
+            label,
+            no_load,
+        } => cmd_install(
+            &root,
+            plist_dir.as_deref(),
+            log_dir.as_deref(),
+            &label,
+            no_load,
+        ),
+        Commands::Uninstall {
+            plist_dir,
+            label,
+            no_unload,
+            keep_context,
+            context_name,
+            purge_data,
+        } => cmd_uninstall(
+            &root,
+            plist_dir.as_deref(),
+            &label,
+            no_unload,
+            keep_context,
+            &context_name,
+            purge_data,
+        ),
     };
     std::process::exit(code);
 }
@@ -169,7 +244,612 @@ fn resolve_root(explicit: Option<PathBuf>) -> PathBuf {
     {
         return PathBuf::from(v);
     }
-    env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if cwd.join("docs/specs/systemvm-image.lock.yaml").is_file() {
+        return cwd;
+    }
+    if let Ok(exe) = env::current_exe()
+        && let Some(prefix) = exe.parent().and_then(|p| p.parent())
+    {
+        let pkgshare = prefix.join("share/vesper");
+        if pkgshare
+            .join("docs/specs/systemvm-image.lock.yaml")
+            .is_file()
+        {
+            return pkgshare;
+        }
+    }
+    cwd
+}
+
+fn find_sibling_bin(name: &str) -> Option<PathBuf> {
+    let exe = env::current_exe().ok()?;
+    let cand = exe.parent()?.join(name);
+    cand.is_file().then_some(cand)
+}
+
+fn base_script_envs(root: &Path) -> Vec<(&'static str, String)> {
+    let mut envs: Vec<(&'static str, String)> = Vec::new();
+    let resolved_launcher = find_vmlauncher(root);
+    if resolved_launcher.is_file() {
+        envs.push((
+            "VESPER_VMLAUNCHER",
+            resolved_launcher.to_string_lossy().into_owned(),
+        ));
+    }
+    if let Ok(v) = env::var("VESPER_SYSTEMVMCTL")
+        && !v.trim().is_empty()
+    {
+        envs.push(("VESPER_SYSTEMVMCTL", v));
+    } else if !root.join("Cargo.toml").is_file()
+        && let Some(p) = find_sibling_bin("systemvmctl")
+    {
+        envs.push(("VESPER_SYSTEMVMCTL", p.to_string_lossy().into_owned()));
+    }
+    if let Ok(v) = env::var("VESPER_PROXY")
+        && !v.trim().is_empty()
+    {
+        envs.push(("VESPER_PROXY", v));
+    } else if !root.join("Cargo.toml").is_file()
+        && let Some(p) = find_sibling_bin("vesper-proxy")
+    {
+        envs.push(("VESPER_PROXY", p.to_string_lossy().into_owned()));
+    }
+    envs
+}
+
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn validate_bare_name(name: &str, kind: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') || trimmed == ".." {
+        return Err(format!("{kind} file {name:?} must be a bare file name"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn copy_bundle_artifacts(
+    src_dir: &Path,
+    img_dir: &Path,
+    required: &[String],
+) -> Result<(), String> {
+    let same_dir = matches!(
+        (fs::canonicalize(src_dir), fs::canonicalize(img_dir)),
+        (Ok(a), Ok(b)) if a == b
+    );
+    if same_dir {
+        return Ok(());
+    }
+    for file in required {
+        let src = src_dir.join(file);
+        if !src.is_file() {
+            return Err(format!(
+                "bundle missing required artifact {}",
+                src.display()
+            ));
+        }
+        let dst = img_dir.join(file);
+        fs::copy(&src, &dst)
+            .map_err(|e| format!("failed to copy {} to {}: {e}", src.display(), dst.display()))?;
+    }
+    let apkovl = "localhost.apkovl.tar.gz";
+    let apkovl_src = src_dir.join(apkovl);
+    if apkovl_src.is_file() {
+        let apkovl_dst = img_dir.join(apkovl);
+        fs::copy(&apkovl_src, &apkovl_dst).map_err(|e| {
+            format!(
+                "failed to copy {} to {}: {e}",
+                apkovl_src.display(),
+                apkovl_dst.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn locate_extracted_bundle(stage: &Path, kernel_file: &str) -> Result<PathBuf, String> {
+    if stage.join(kernel_file).is_file() {
+        return Ok(stage.to_path_buf());
+    }
+    let mut subdirs = Vec::new();
+    let entries =
+        fs::read_dir(stage).map_err(|e| format!("failed to read {}: {e}", stage.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            subdirs.push(path);
+        }
+    }
+    if subdirs.len() == 1 && subdirs[0].join(kernel_file).is_file() {
+        return Ok(subdirs.remove(0));
+    }
+    Err(format!(
+        "extracted bundle did not contain {kernel_file} at archive root or in a single top-level directory"
+    ))
+}
+
+fn cmd_init(root: &Path, from_bundle: Option<&Path>, force: bool) -> i32 {
+    let lock_path = root.join("docs/specs/systemvm-image.lock.yaml");
+    let lock = match load_image_lock(&lock_path) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("vesper init: {e}");
+            return 1;
+        }
+    };
+    let img_dir = root.join("build/systemvm");
+    if !force && let Ok(manifest) = verify_image(&lock, &img_dir, true) {
+        println!(
+            "vesper init: already verified (image_id={})",
+            manifest.image_id
+        );
+        return 0;
+    }
+
+    if let Some(src) = from_bundle {
+        let kernel_file = match lock.artifacts.kernel.file_name() {
+            Ok(f) => f.to_string(),
+            Err(e) => {
+                eprintln!("vesper init: {e}");
+                return 1;
+            }
+        };
+        let initrd_file = match lock.artifacts.initrd.file_name() {
+            Ok(f) => f.to_string(),
+            Err(e) => {
+                eprintln!("vesper init: {e}");
+                return 1;
+            }
+        };
+        let mut required = vec![kernel_file.clone(), initrd_file];
+        if let Some(ref bm) = lock.boot_media {
+            match validate_bare_name(&bm.file, "boot_media") {
+                Ok(f) => required.push(f),
+                Err(e) => {
+                    eprintln!("vesper init: {e}");
+                    return 1;
+                }
+            }
+        }
+        if let Some(ref ov) = lock.overlay {
+            match validate_bare_name(&ov.file, "overlay") {
+                Ok(f) => required.push(f),
+                Err(e) => {
+                    eprintln!("vesper init: {e}");
+                    return 1;
+                }
+            }
+        }
+        if let Err(e) = fs::create_dir_all(&img_dir) {
+            eprintln!("vesper init: failed to create {}: {e}", img_dir.display());
+            return 1;
+        }
+        let copy_res = if src.is_dir() {
+            copy_bundle_artifacts(src, &img_dir, &required)
+        } else if src.is_file() {
+            let stage = img_dir.join(format!(".bundle-stage-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&stage);
+            if let Err(e) = fs::create_dir_all(&stage) {
+                eprintln!("vesper init: failed to create {}: {e}", stage.display());
+                return 1;
+            }
+            let _guard = TempDirGuard(stage.clone());
+            let status = Command::new("tar")
+                .arg("-xf")
+                .arg(src)
+                .arg("-C")
+                .arg(&stage)
+                .stdin(Stdio::null())
+                .status();
+            match status {
+                Ok(st) if st.success() => locate_extracted_bundle(&stage, &kernel_file)
+                    .and_then(|dir| copy_bundle_artifacts(&dir, &img_dir, &required)),
+                Ok(st) => Err(format!("tar exited with {st} extracting {}", src.display())),
+                Err(e) => Err(format!("failed to run tar on {}: {e}", src.display())),
+            }
+        } else {
+            Err(format!("bundle path not found: {}", src.display()))
+        };
+        if let Err(e) = copy_res {
+            let _ = fs::remove_file(img_dir.join("image-manifest.json"));
+            eprintln!("vesper init: {e}");
+            return 1;
+        }
+        match verify_image(&lock, &img_dir, true) {
+            Ok(manifest) => {
+                if let Err(e) = write_manifest(img_dir.join("image-manifest.json"), &manifest) {
+                    eprintln!("vesper init: {e}");
+                    return 1;
+                }
+                println!("vesper init: ready (image_id={})", manifest.image_id);
+                return 0;
+            }
+            Err(e) => {
+                let _ = fs::remove_file(img_dir.join("image-manifest.json"));
+                eprintln!("vesper init: verification failed: {e}");
+                return 1;
+            }
+        }
+    }
+
+    let envs = base_script_envs(root);
+    for script in [
+        "scripts/systemvm/fetch-image.sh",
+        "scripts/systemvm/fetch-packages.sh",
+        "scripts/systemvm/build-overlay.sh",
+    ] {
+        if let Err(e) = run_script(root, script, &envs) {
+            eprintln!("vesper init: {e}");
+            return 1;
+        }
+    }
+    match verify_image(&lock, &img_dir, true) {
+        Ok(manifest) => {
+            println!("vesper init: ready (image_id={})", manifest.image_id);
+            0
+        }
+        Err(e) => {
+            eprintln!("vesper init: verification failed: {e}");
+            1
+        }
+    }
+}
+
+fn validate_launchd_label(label: &str) -> Result<(), String> {
+    if label.is_empty()
+        || label.len() > 128
+        || label.starts_with('.')
+        || label.contains("..")
+        || !label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        return Err(format!(
+            "invalid launchd label {label:?}: must be 1..=128 ASCII letters, digits, '.', '-', or '_', without leading '.' or '..'"
+        ));
+    }
+    Ok(())
+}
+
+fn xml_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn absolute_path(p: &Path) -> PathBuf {
+    if let Ok(c) = fs::canonicalize(p) {
+        return c;
+    }
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(p)
+    }
+}
+
+fn default_launch_agents_dir() -> Result<PathBuf, String> {
+    let home = env::var("HOME").map_err(|_| "HOME is not set; pass --plist-dir".to_string())?;
+    if home.trim().is_empty() {
+        return Err("HOME is empty; pass --plist-dir".to_string());
+    }
+    Ok(PathBuf::from(home).join("Library/LaunchAgents"))
+}
+
+fn current_uid() -> Result<String, String> {
+    let out = Command::new("id")
+        .arg("-u")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("failed to run id -u: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("id -u exited with {}", out.status));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn render_launchd_plist(label: &str, vesper_exe: &Path, abs_root: &Path, log_dir: &Path) -> String {
+    let out_log = log_dir.join(format!("{label}.out.log"));
+    let err_log = log_dir.join(format!("{label}.err.log"));
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>{label}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{exe}</string>
+    <string>start</string>
+    <string>--no-context</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>VESPER_ROOT</key>
+    <string>{root}</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>StandardOutPath</key>
+  <string>{out_log}</string>
+  <key>StandardErrorPath</key>
+  <string>{err_log}</string>
+</dict>
+</plist>
+"#,
+        label = xml_escape(label),
+        exe = xml_escape(&vesper_exe.to_string_lossy()),
+        root = xml_escape(&abs_root.to_string_lossy()),
+        out_log = xml_escape(&out_log.to_string_lossy()),
+        err_log = xml_escape(&err_log.to_string_lossy()),
+    )
+}
+
+fn cmd_install(
+    root: &Path,
+    plist_dir: Option<&Path>,
+    log_dir: Option<&Path>,
+    label: &str,
+    no_load: bool,
+) -> i32 {
+    if let Err(e) = validate_launchd_label(label) {
+        eprintln!("vesper install: {e}");
+        return 2;
+    }
+    let abs_root = absolute_path(root);
+    let agents_dir = match plist_dir {
+        Some(p) => absolute_path(p),
+        None => match default_launch_agents_dir() {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("vesper install: {e}");
+                return 1;
+            }
+        },
+    };
+    let logs = match log_dir {
+        Some(p) => absolute_path(p),
+        None => abs_root.join("run/launchd"),
+    };
+    if let Err(e) = fs::create_dir_all(&agents_dir) {
+        eprintln!(
+            "vesper install: failed to create {}: {e}",
+            agents_dir.display()
+        );
+        return 1;
+    }
+    if let Err(e) = fs::create_dir_all(&logs) {
+        eprintln!("vesper install: failed to create {}: {e}", logs.display());
+        return 1;
+    }
+    let vesper_exe = match env::current_exe() {
+        Ok(p) => fs::canonicalize(&p).unwrap_or(p),
+        Err(e) => {
+            eprintln!("vesper install: failed to locate vesper executable: {e}");
+            return 1;
+        }
+    };
+    let plist_path = agents_dir.join(format!("{label}.plist"));
+    let body = render_launchd_plist(label, &vesper_exe, &abs_root, &logs);
+    if let Err(e) = fs::write(&plist_path, body) {
+        eprintln!(
+            "vesper install: failed to write {}: {e}",
+            plist_path.display()
+        );
+        return 1;
+    }
+    let plutil = Path::new("/usr/bin/plutil");
+    if plutil.is_file() {
+        let out = Command::new(plutil)
+            .args(["-lint", &plist_path.to_string_lossy()])
+            .stdin(Stdio::null())
+            .output();
+        match out {
+            Ok(o) if o.status.success() => {}
+            Ok(o) => {
+                eprintln!(
+                    "vesper install: plutil -lint failed: {}{}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                );
+                return 1;
+            }
+            Err(e) => {
+                eprintln!("vesper install: failed to run plutil -lint: {e}");
+                return 1;
+            }
+        }
+    }
+    if !no_load {
+        let uid = match current_uid() {
+            Ok(u) => u,
+            Err(e) => {
+                eprintln!("vesper install: {e}");
+                return 1;
+            }
+        };
+        let domain = format!("gui/{uid}");
+        let service = format!("{domain}/{label}");
+        let _ = Command::new("launchctl")
+            .args(["bootout", &service])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        match Command::new("launchctl")
+            .args(["bootstrap", &domain, &plist_path.to_string_lossy()])
+            .stdin(Stdio::null())
+            .output()
+        {
+            Ok(o) if o.status.success() => {
+                println!("vesper install: wrote {} (loaded)", plist_path.display());
+            }
+            Ok(o) => {
+                eprintln!(
+                    "vesper install: launchctl bootstrap failed: {}",
+                    String::from_utf8_lossy(&o.stderr).trim()
+                );
+                return 1;
+            }
+            Err(e) => {
+                eprintln!("vesper install: failed to run launchctl: {e}");
+                return 1;
+            }
+        }
+    } else {
+        println!(
+            "vesper install: wrote {} (not loaded)",
+            plist_path.display()
+        );
+    }
+    0
+}
+
+fn remove_docker_context_if_exists(name: &str) -> Result<bool, String> {
+    let exists = Command::new("docker")
+        .args(["context", "inspect", name])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !exists {
+        return Ok(false);
+    }
+    if current_docker_context().as_deref() == Some(name) {
+        let _ = Command::new("docker")
+            .args(["context", "use", "default"])
+            .stdin(Stdio::null())
+            .status();
+    }
+    let out = Command::new("docker")
+        .args(["context", "rm", "-f", name])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("docker context rm failed: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "docker context rm {name} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(true)
+}
+
+fn cmd_uninstall(
+    root: &Path,
+    plist_dir: Option<&Path>,
+    label: &str,
+    no_unload: bool,
+    keep_context: bool,
+    context_name: &str,
+    purge_data: bool,
+) -> i32 {
+    if let Err(e) = validate_launchd_label(label) {
+        eprintln!("vesper uninstall: {e}");
+        return 2;
+    }
+    let mut rc = 0;
+    let mut actions = Vec::new();
+    if !no_unload && let Ok(uid) = current_uid() {
+        let service = format!("gui/{uid}/{label}");
+        let _ = Command::new("launchctl")
+            .args(["bootout", &service])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        actions.push("unloaded");
+    }
+    let agents_dir = match plist_dir {
+        Some(p) => Some(absolute_path(p)),
+        None => default_launch_agents_dir().ok(),
+    };
+    if let Some(dir) = agents_dir {
+        let plist_path = dir.join(format!("{label}.plist"));
+        if plist_path.is_file() {
+            if let Err(e) = fs::remove_file(&plist_path) {
+                eprintln!(
+                    "vesper uninstall: failed to remove {}: {e}",
+                    plist_path.display()
+                );
+                rc = 1;
+            } else {
+                actions.push("plist removed");
+            }
+        }
+    }
+    let has_pid = root.join("run/vesper/vesper-proxy.pid").exists()
+        || root.join("run/systemvm/vmlauncher.pid").exists();
+    if has_pid
+        && root.join("scripts/systemvm/docker-down.sh").is_file()
+        && root.join("scripts/systemvm/down.sh").is_file()
+    {
+        if cmd_stop(root, !keep_context, context_name) != 0 {
+            rc = 1;
+        } else {
+            actions.push("stopped");
+        }
+    }
+    if !keep_context {
+        match remove_docker_context_if_exists(context_name) {
+            Ok(true) => actions.push("context removed"),
+            Ok(false) => {}
+            Err(e) => {
+                eprintln!("vesper uninstall: {e}");
+                rc = 1;
+            }
+        }
+    }
+    if purge_data {
+        for rel in ["run", "build/systemvm"] {
+            let p = root.join(rel);
+            if p.exists() {
+                if let Err(e) = fs::remove_dir_all(&p) {
+                    eprintln!("vesper uninstall: failed to remove {}: {e}", p.display());
+                    rc = 1;
+                } else {
+                    actions.push(if rel == "run" {
+                        "run purged"
+                    } else {
+                        "image purged"
+                    });
+                }
+            }
+        }
+    }
+    if actions.is_empty() {
+        println!("vesper uninstall: nothing to remove");
+    } else {
+        println!("vesper uninstall: {}", actions.join(", "));
+    }
+    rc
 }
 
 fn docker_socket_path(root: &Path) -> PathBuf {
@@ -287,7 +967,7 @@ fn cmd_start(
     context_name: &str,
     default_runtime: Option<&str>,
 ) -> i32 {
-    let mut envs: Vec<(&str, String)> = Vec::new();
+    let mut envs = base_script_envs(root);
     if let Some(c) = cpus {
         envs.push(("VESPER_SYSTEMVM_CPUS", c.to_string()));
     }
@@ -312,13 +992,6 @@ fn cmd_start(
         && !rt.is_empty()
     {
         envs.push(("VESPER_DEFAULT_RUNTIME", rt));
-    }
-    let resolved_launcher = find_vmlauncher(root);
-    if resolved_launcher.is_file() {
-        envs.push((
-            "VESPER_VMLAUNCHER",
-            resolved_launcher.to_string_lossy().into_owned(),
-        ));
     }
 
     if let Err(e) = run_script(root, "scripts/systemvm/generate-launch-config.sh", &envs) {
@@ -351,11 +1024,12 @@ fn cmd_start(
 
 fn cmd_stop(root: &Path, restore_context: bool, context_name: &str) -> i32 {
     let mut rc = 0;
-    if let Err(e) = run_script(root, "scripts/systemvm/docker-down.sh", &[]) {
+    let envs = base_script_envs(root);
+    if let Err(e) = run_script(root, "scripts/systemvm/docker-down.sh", &envs) {
         eprintln!("vesper stop: {e}");
         rc = 1;
     }
-    if let Err(e) = run_script(root, "scripts/systemvm/down.sh", &[]) {
+    if let Err(e) = run_script(root, "scripts/systemvm/down.sh", &envs) {
         eprintln!("vesper stop: {e}");
         rc = 1;
     }
@@ -741,7 +1415,9 @@ fn cmd_doctor(root: &Path, json: bool) -> i32 {
             ok: false,
             required: true,
             detail: e,
-            hint: Some("Run `make systemvm-prepare`".to_string()),
+            hint: Some(
+                "Run `vesper init` (or `make systemvm-prepare` in a source checkout)".to_string(),
+            ),
         }),
     }
 

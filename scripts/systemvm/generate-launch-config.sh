@@ -5,6 +5,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/systemvm/resolve-bin.sh
+source "${ROOT_DIR}/scripts/systemvm/resolve-bin.sh"
 IMAGE_DIR="${ROOT_DIR}/build/systemvm"
 OUT="${IMAGE_DIR}/launch-config.json"
 CONSOLE_LOG="${ROOT_DIR}/run/systemvm/console.log"
@@ -38,7 +40,7 @@ if [ $# -eq 0 ]; then
   SIZE_ARGS=()
   [ -n "${VESPER_SYSTEMVM_CPUS:-}" ] && SIZE_ARGS+=(--cpus "${VESPER_SYSTEMVM_CPUS}")
   [ -n "${VESPER_SYSTEMVM_MEMORY_MIB:-}" ] && SIZE_ARGS+=(--memory-mib "${VESPER_SYSTEMVM_MEMORY_MIB}")
-  cargo run --bin systemvmctl -- launch-config --from-lock --dir "${IMAGE_DIR}" --console-log "${CONSOLE_LOG}" --out "${OUT}" "${SHARE_ARGS[@]}" "${DATA_ARGS[@]}" ${SIZE_ARGS[@]+"${SIZE_ARGS[@]}"}
+  vesper_systemvmctl launch-config --from-lock --dir "${IMAGE_DIR}" --console-log "${CONSOLE_LOG}" --out "${OUT}" ${SHARE_ARGS[@]+"${SHARE_ARGS[@]}"} ${DATA_ARGS[@]+"${DATA_ARGS[@]}"} ${SIZE_ARGS[@]+"${SIZE_ARGS[@]}"}
   # VESPER_DEFAULT_RUNTIME (COR-10): persist an explicit vesper|vesper-runc default-runtime override in kernel_cmdline
   # so `vesper start --default-runtime vesper-runc` survives restarts without manual JSON edits.
   if [ -n "${VESPER_DEFAULT_RUNTIME:-}" ]; then
@@ -62,4 +64,4 @@ ROOTFS_PATH="${3:-}"
 ARGS=(--kernel "${KERNEL_PATH}")
 [ -n "${INITRD_PATH}" ] && ARGS+=(--initrd "${INITRD_PATH}")
 [ -n "${ROOTFS_PATH}" ] && ARGS+=(--rootfs "${ROOTFS_PATH}")
-exec cargo run --bin systemvmctl -- launch-config "${ARGS[@]}" --console-log "${CONSOLE_LOG}" --out "${OUT}"
+vesper_systemvmctl launch-config "${ARGS[@]}" --console-log "${CONSOLE_LOG}" --out "${OUT}"

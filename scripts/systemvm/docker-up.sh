@@ -6,6 +6,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/systemvm/resolve-bin.sh
+source "${ROOT_DIR}/scripts/systemvm/resolve-bin.sh"
 LAUNCH_CONFIG="${ROOT_DIR}/build/systemvm/launch-config.json"
 RUN_DIR="${ROOT_DIR}/run/vesper"
 SOCKET="${DOCKER_SOCKET:-${RUN_DIR}/docker.sock}"
@@ -30,7 +32,7 @@ containers_check() {
 c = json.load(open(sys.argv[1])).get("kernel_cmdline", "")
 print("unmapped" if "vesper.containers=unmapped" in c.split() else "mapped")' "${LAUNCH_CONFIG}")"
   for _ in $(seq 1 60); do
-    h="$(cargo run -q --bin systemvmctl -- control health 2>/dev/null || true)"
+    h="$(vesper_systemvmctl control health 2>/dev/null || true)"
     got="$(printf '%s' "${h}" | sed -n 's/.*"containers":"\([^"]*\)".*/\1/p')"
     legacy="$(printf '%s' "${h}" | sed -n 's/.*"legacy_store":"\([^"]*\)".*/\1/p')"
     case "${got}" in mapped|unmapped|refused*) break ;; esac
@@ -64,13 +66,11 @@ if [ -f "${PID_FILE}" ] && kill -0 "$(cat "${PID_FILE}")" 2>/dev/null; then
 fi
 containers_check || exit 1
 
-cargo build -q --bin vesper-proxy
-# Hardened runtime, ad hoc (ADR 0012); the proxy applies its own seatbelt profile at start.
-bash "${ROOT_DIR}/scripts/macos/sign.sh" debug vesper-proxy >/dev/null
+PROXY_BIN="$(vesper_proxy_path)"
 # Published ports (GH #28): host loopback -> vesper-proxy -> bridge -> guest vesper-port-relay (vsock 2400).
 PORT_ARGS=(--publish-ports --relay-port "${VESPER_PORT_RELAY:-2400}" --ports-status "${RUN_DIR}/ports.json")
 : > "${LOG_FILE}"
-nohup "${ROOT_DIR}/target/debug/vesper-proxy" \
+nohup "${PROXY_BIN}" \
   --listen "${SOCKET}" \
   --upstream "vsock://${CID}:${PORT}" \
   --vsock-socket-dir "${BRIDGE_DIR}" \
