@@ -33,7 +33,12 @@ class Vesper < Formula
            "--entitlements", "packaging/macos/vesper-proxy.entitlements",
            bin/"vesper-proxy"
 
-    pkgshare.install "scripts", "packaging", "docs/specs"
+    system "bash", "scripts/systemvm/build-shim.sh"
+    pkgshare.install "scripts", "packaging"
+    (pkgshare/"docs").install "docs/specs"
+    (pkgshare/"build").install "build/shim"
+    (pkgshare/"systemvm").install "systemvm/overlay"
+    (pkgshare/"third_party").install "third_party/unfs3"
   end
 
   service do
@@ -50,9 +55,14 @@ class Vesper < Formula
       Binaries installed from HEAD are ad-hoc signed with hardened runtime entitlements.
 
       Quick start:
+        vesper init
         vesper doctor
         vesper start
-        docker run --rm --runtime vesper alpine:3.22 true
+        docker run --rm alpine:3.22 true
+
+      Optional background service:
+        vesper install
+        vesper uninstall
     EOS
   end
 

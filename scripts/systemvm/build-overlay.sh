@@ -5,12 +5,14 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/systemvm/resolve-bin.sh
+source "${ROOT_DIR}/scripts/systemvm/resolve-bin.sh"
 LOCK_PATH="${1:-${ROOT_DIR}/docs/specs/systemvm-image.lock.yaml}"
 IMAGE_DIR="${ROOT_DIR}/build/systemvm"
 APKS_DIR="${IMAGE_DIR}/cache/apks"
 
 cd "${ROOT_DIR}"
-eval "$(cargo run -q --bin systemvmctl -- lock-env --lock "${LOCK_PATH}")"
+eval "$(vesper_systemvmctl lock-env --lock "${LOCK_PATH}")"
 
 if [ -z "${VESPER_IMAGE_OVERLAY_FILE}" ]; then
   echo "build-overlay: the image lock has no overlay section; nothing to build"
@@ -20,17 +22,26 @@ fi
 
 PACKAGES_LOCK="${ROOT_DIR}/${VESPER_IMAGE_OVERLAY_PACKAGES_LOCK}"
 ARCHIVES_DIR="${IMAGE_DIR}/cache/archives"
-cargo run -q --bin systemvmctl -- verify-packages --lock "${PACKAGES_LOCK}" --dir "${APKS_DIR}" --archives-dir "${ARCHIVES_DIR}" >/dev/null
+vesper_systemvmctl verify-packages --lock "${PACKAGES_LOCK}" --dir "${APKS_DIR}" --archives-dir "${ARCHIVES_DIR}" >/dev/null
 
 APK_ARGS=()
 while IFS=$'\t' read -r file url sha; do
   APK_ARGS+=(--apk "${APKS_DIR}/${file}")
-done < <(cargo run -q --bin systemvmctl -- package-list --lock "${PACKAGES_LOCK}")
+done < <(vesper_systemvmctl package-list --lock "${PACKAGES_LOCK}")
 while IFS=$'\t' read -r name url sha member file msha guest mode; do
   APK_ARGS+=(--file "${ARCHIVES_DIR}/${name}/${file}:${guest}:${mode}")
-done < <(cargo run -q --bin systemvmctl -- archive-list --lock "${PACKAGES_LOCK}")
+done < <(vesper_systemvmctl archive-list --lock "${PACKAGES_LOCK}")
 # The containerd shim v2 runtime (Go, static linux/arm64) goes where the OpenRC containerd PATH finds it (GH #22).
-bash "${ROOT_DIR}/scripts/systemvm/build-shim.sh" >/dev/null
+if [ -f "${ROOT_DIR}/shim/go.mod" ] && [ "${VESPER_SKIP_SHIM_BUILD:-0}" != 1 ]; then
+  bash "${ROOT_DIR}/scripts/systemvm/build-shim.sh" >/dev/null
+else
+  for bin in containerd-shim-vesper-v2 vesper-console vesper-authz vesper-runc vesper-unfs vesper-udp-relay vesper-stream-relay vesper-docker-ro vesper-dns vesper-warm; do
+    if [ ! -f "${ROOT_DIR}/build/shim/${bin}" ]; then
+      echo "build-overlay: missing prebuilt guest binary ${ROOT_DIR}/build/shim/${bin}" >&2
+      exit 2
+    fi
+  done
+fi
 APK_ARGS+=(--file "${ROOT_DIR}/build/shim/containerd-shim-vesper-v2:/usr/bin/containerd-shim-vesper-v2:0755")
 APK_ARGS+=(--file "${ROOT_DIR}/build/shim/vesper-console:/usr/bin/vesper-console:0755")
 # dockerd's authorisation plugin (ADR 0010); etc/init.d/vesper-authz runs it.
@@ -66,4 +77,4 @@ python3 -I "${ROOT_DIR}/scripts/systemvm/build-initramfs.py" \
   --out-apkovl "${IMAGE_DIR}/localhost.apkovl.tar.gz" \
   --out-initrd "${IMAGE_DIR}/${VESPER_IMAGE_OVERLAY_FILE}"
 
-cargo run -q --bin systemvmctl -- verify-image --require-overlay --lock "${LOCK_PATH}" --dir "${IMAGE_DIR}" --out "${IMAGE_DIR}/image-manifest.json"
+vesper_systemvmctl verify-image --require-overlay --lock "${LOCK_PATH}" --dir "${IMAGE_DIR}" --out "${IMAGE_DIR}/image-manifest.json"

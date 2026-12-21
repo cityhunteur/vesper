@@ -5,6 +5,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/systemvm/resolve-bin.sh
+source "${ROOT_DIR}/scripts/systemvm/resolve-bin.sh"
 LOCK_PATH="${1:-${ROOT_DIR}/docs/specs/systemvm-packages.lock.yaml}"
 APKS_DIR="${ROOT_DIR}/build/systemvm/cache/apks"
 
@@ -26,7 +28,7 @@ while IFS=$'\t' read -r file url sha; do
   curl -fsSL --retry 3 --retry-delay 5 --max-time 600 -o "${path}.part" "${url}"
   mv "${path}.part" "${path}"
   downloaded=$((downloaded + 1))
-done < <(cargo run -q --bin systemvmctl -- package-list --lock "${LOCK_PATH}")
+done < <(vesper_systemvmctl package-list --lock "${LOCK_PATH}")
 
 # Binary archives: download, verify, extract the pinned members under cache/archives/<name>/.
 ARCHIVES_DIR="${ROOT_DIR}/build/systemvm/cache/archives"
@@ -44,7 +46,7 @@ while IFS=$'\t' read -r name url sha member file msha guest mode; do
   mkdir -p "${ARCHIVES_DIR}/${name}/x"
   tar -xzf "${archive}" -C "${ARCHIVES_DIR}/${name}/x" "${member}"
   cp -f "${ARCHIVES_DIR}/${name}/x/${member}" "${ARCHIVES_DIR}/${name}/${file}"
-done < <(cargo run -q --bin systemvmctl -- archive-list --lock "${LOCK_PATH}")
+done < <(vesper_systemvmctl archive-list --lock "${LOCK_PATH}")
 
 echo "fetch-packages: ${downloaded} downloaded"
-cargo run -q --bin systemvmctl -- verify-packages --lock "${LOCK_PATH}" --dir "${APKS_DIR}" --archives-dir "${ARCHIVES_DIR}"
+vesper_systemvmctl verify-packages --lock "${LOCK_PATH}" --dir "${APKS_DIR}" --archives-dir "${ARCHIVES_DIR}"

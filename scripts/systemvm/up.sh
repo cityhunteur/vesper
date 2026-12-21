@@ -6,9 +6,13 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/systemvm/resolve-bin.sh
+source "${ROOT_DIR}/scripts/systemvm/resolve-bin.sh"
 LAUNCHER="${VESPER_VMLAUNCHER:-${ROOT_DIR}/build/vmlauncher/vesper-vmlauncher}"
 if [ ! -x "${LAUNCHER}" ] && [ -x "${ROOT_DIR}/../libexec/vesper-vmlauncher" ]; then
   LAUNCHER="${ROOT_DIR}/../libexec/vesper-vmlauncher"
+elif [ ! -x "${LAUNCHER}" ] && [ -x "${ROOT_DIR}/../../libexec/vesper-vmlauncher" ]; then
+  LAUNCHER="${ROOT_DIR}/../../libexec/vesper-vmlauncher"
 fi
 LAUNCH_CONFIG="${ROOT_DIR}/build/systemvm/launch-config.json"
 RUN_DIR="${ROOT_DIR}/run/systemvm"
@@ -61,7 +65,7 @@ for _ in $(seq 1 "${TIMEOUT}"); do
     python3 -c 'import json,sys
 for s in json.load(open(sys.argv[1])).get("shared_directories", []):
     print(s["tag"], s["host_path"], "ro" if s.get("read_only") else "rw")' "${LAUNCH_CONFIG}" | while read -r tag path mode; do
-      if out="$(cargo run -q --bin systemvmctl -- control share mount "${tag}" "${path}" "${mode}" 2>&1)"; then
+      if out="$((cd "${ROOT_DIR}" && vesper_systemvmctl control share mount "${tag}" "${path}" "${mode}") 2>&1)"; then
         echo "systemvm-up: ${out}"
       else
         echo "systemvm-up: share ${tag} -> ${path} failed: ${out}" >&2

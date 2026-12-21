@@ -41,13 +41,9 @@ Backend A Parity GA checklist before deciding whether to fund Backend B.
       in `harness/check_docs.py`.
 - [x] (2026-12-19) M1.1: Merged PR #352 (`docs/319-vesper-diagrams`) into `main` at `8ff51ea7`.
 - [x] (2026-12-19) M1.2 (Apple silicon): Ran `make nightly PUBLISH=1` at clean SHA `ba03049dcc4eda5ecb05afc4f0fa2d8c62141d67` (11/11 suites passed, including `systemvm-bounds-suite` 8/8 and `systemvm-docker-microvm-suite` 34/34; `nightly_evidence.py --check` exited 0 with 0 warnings) and committed refreshed `docs/generated/nightly/`.
-- [ ] M1.3 (owner-gated closure): Reconcile and close open epics #103 (Phase 3) and #53 (Phase 4) once M1.2
-      is green on `main`.
-- [ ] M2.1 (`TD-121`, `TD-046`): Add clean-install release-asset bootstrap (`vesper init` or auto-fetch in
-      `vesper start`) so users outside a git checkout obtain the pinned System VM image, initramfs overlay,
-      and shim without `make`.
-- [ ] M2.2 (`TD-046`, #59): Wire `vesper install` and `vesper uninstall` around
-      `packaging/macos/com.vesper.systemvm.plist` so services and data install and remove cleanly.
+- [x] (2026-12-19) M1.3: Closed open epics #103 (Phase 3) and #53 (Phase 4) as completed after `main` CI (`51e0815230b8787726e34f1e008573b5137bee01`) went 6/6 green.
+- [x] (2026-12-21) M2.1 (`TD-121`, `TD-046`): Implemented `vesper init` (`--from-bundle` directory/tarball or upstream scripts) and standalone binary resolution (`scripts/systemvm/resolve-bin.sh`, `build-overlay.sh` prebuilt `build/shim/` support, Homebrew `pkgshare` layout in `packaging/homebrew/vesper.rb`); live-proven from `/tmp/vesper-clean.OkPLcW` outside any git checkout (`docker run --rm alpine:3.22 true` passed on default `vesper` runtime, warm-pool hit `1`, miss `0`).
+- [x] (2026-12-21) M2.2 (`TD-046`, #59): Implemented `vesper install` and `vesper uninstall` around `com.vesper.systemvm.plist` (`plutil -lint` verified, idempotent uninstall, data preserved unless `--purge-data`, invalid labels rejected with exit `2`); tested in `tests/vesper_cli.rs` and live in `/tmp/vesper-clean.OkPLcW` (`NO_STRAY_PROCESSES=true`).
 - [ ] M2.3 (owner-gated release): Cut a tagged release, populate tarball URL and SHA-256 in
       `packaging/homebrew/vesper.rb`, and sign and notarise `vesper`, `vesperd`, `vesper-proxy`, and
       `vesper-vmlauncher` with an Apple Developer ID.
@@ -83,6 +79,11 @@ Backend A Parity GA checklist before deciding whether to fund Backend B.
   still omitted `systemvm-docker-microvm-suite` and `systemvm-bounds-suite`, so `make nightly` did not
   exercise either the default runtime or the memory-admission path patched in `#351`.
   Evidence: `scripts/systemvm/nightly.sh` before this plan's safeguard commit.
+- Observation: Running the clean-install E2E proof under minimal macOS `PATH` (resolving `/bin/bash` 3.2)
+  exposed an unbound empty-array expansion (`SHARE_ARGS[@]`, `DATA_ARGS[@]`) in
+  `scripts/systemvm/generate-launch-config.sh` under `set -u`. Fixed with `${arr[@]+"${arr[@]}"}` and
+  re-verified end to end in `/tmp/vesper-clean.OkPLcW`.
+  Evidence: `scripts/systemvm/generate-launch-config.sh` line 43 and clean-install transcript (43 s, exit 0).
 - Observation: `docs/exec-plans/active/2026-12-12-GH53-formal-verification.md` had every `Progress` box
   checked and completion recorded on `main`, yet remained under `docs/exec-plans/active/` because
   `harness/check_docs.py` only checked completed plans for unchecked boxes, not active plans for all-checked

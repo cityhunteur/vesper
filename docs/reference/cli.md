@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-21
 page_type: reference
 audience: operators
 ---
@@ -18,11 +18,14 @@ Global flags: `--root PATH` (repository or installation root, default `$VESPER_R
 
 | Subcommand | Flags | Behaviour |
 |---|---|---|
+| `init` | `--from-bundle PATH`, `--force` | Prepares and verifies the pinned System VM image and overlay (fetches upstream artifacts or imports a local directory or tarball), writing `build/systemvm/image-manifest.json` |
 | `start` | `--cpus N`, `--memory-mib N`, `--share PATH[:ro][:nowatch]` (repeatable), `--builder`, `--no-context`, `--context-name NAME` (default `vesper`), `--default-runtime vesper\|vesper-runc` (`VESPER_DEFAULT_RUNTIME`) | Generates launch config, boots the System VM, starts `vesper-proxy`, configures and selects the Docker context, and optionally starts `vesper-buildkit` |
 | `stop` | `--restore-context`, `--context-name NAME` | Stops `vesper-proxy` and powers off the System VM cleanly while preserving the data disk |
 | `status` | `--json` | Reports System VM and proxy PIDs, Docker socket, active Docker context, published ports, guest `HEALTH`, warm-pool status, and builder status |
 | `doctor` | `--json` | Checks macOS arm64 platform, `vesper-vmlauncher --host-capabilities`, image lock verification, entitlement plist file presence, Docker CLI/plugins, data disk, and live guest health |
 | `context` | `--name NAME`, `--select`, `--remove` | Creates, selects, or removes the Docker CLI context pointing at Vesper's Docker socket |
+| `install` | `--plist-dir PATH`, `--log-dir PATH`, `--label LABEL`, `--no-load` | Writes, lints (`plutil -lint`), and loads a macOS `launchd` `LaunchAgent` plist for `vesper start --no-context` |
+| `uninstall` | `--plist-dir PATH`, `--label LABEL`, `--no-unload`, `--keep-context`, `--context-name NAME`, `--purge-data` | Unloads and removes the `LaunchAgent` plist, stops running daemons, removes the Docker context unless kept, and optionally deletes `run/` and `build/systemvm/` |
 
 ## `vesperd`
 
