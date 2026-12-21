@@ -78,3 +78,34 @@ func TestMounted(t *testing.T) {
 		t.Fatalf("got %v, %v", got, err)
 	}
 }
+
+func TestSyncPathFDWorksOnOPathDescriptors(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "probe.txt")
+	if err := os.WriteFile(file, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name  string
+		path  string
+		flags int
+	}{
+		{"dir", dir, unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC},
+		{"file", file, unix.O_PATH | unix.O_CLOEXEC},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fd, err := unix.Open(tc.path, tc.flags, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unix.Close(fd)
+			if err := unix.Syncfs(fd); !errors.Is(err, unix.EBADF) {
+				t.Fatalf("expected EBADF calling Syncfs directly on O_PATH fd, got %v", err)
+			}
+			if err := syncPathFD(fd); err != nil {
+				t.Fatalf("syncPathFD failed on %s: %v", tc.name, err)
+			}
+		})
+	}
+}

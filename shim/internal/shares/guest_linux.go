@@ -525,6 +525,18 @@ func UnmountAll(sessionDir, root string) error {
 	return err
 }
 
+// syncPathFD reopens an O_PATH descriptor as O_RDONLY so syncfs(2) flushes the mount's
+// dirty pages instead of returning EBADF on the O_PATH descriptor itself.
+func syncPathFD(pathFD int) error {
+	sfd, err := unix.Open(fmt.Sprintf("/proc/self/fd/%d", pathFD), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	serr := unix.Syncfs(sfd)
+	unix.Close(sfd)
+	return serr
+}
+
 // unmountList unmounts the record's entries, last first: a file share's bind before its hidden mount.
 func unmountList(rfd int, dests []string) error {
 	var first error
@@ -546,7 +558,7 @@ func unmountList(rfd int, dests []string) error {
 		target := fmt.Sprintf("/proc/self/fd/%d", fd)
 		// Write back the client's dirty pages first, so a busy mount's lazy detach below loses nothing written
 		// before it; the workload has exited, so nothing writes after.
-		serr := unix.Syncfs(fd)
+		serr := syncPathFD(fd)
 		err = unix.Unmount(target, 0)
 		if errors.Is(err, unix.EBUSY) {
 			err = unix.Unmount(target, unix.MNT_DETACH)

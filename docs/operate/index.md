@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-21
 ---
 
 # Operate
@@ -16,4 +16,5 @@ Procedures, runbooks, reliability bounds, observability signals, and troubleshoo
 | [Observability](observability.md) | Host and guest signals, log destinations, report files, and current observability gaps |
 | [Nightly evidence](nightly-evidence.md) | Run, validate, and publish owner-hardware nightly evidence bundles (`TD-005`) |
 | [macOS packaging](macos-packaging.md) | Local macOS signing, entitlement plist validation, and hardened runtime workflow |
+| [MicroVM sandboxes](microvm-sandbox.md) | Hardened disposable microVM sandbox workflow and standalone external Firecracker API client |
 | [Troubleshooting](troubleshooting.md) | Symptom-to-remediation tables and the local agent diagnosis loop |

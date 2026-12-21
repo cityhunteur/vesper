@@ -536,3 +536,61 @@ fn vesper_install_and_uninstall_reject_invalid_label() {
         assert_eq!(out.status.code(), Some(2), "{sub} must reject ../evil");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn vesper_sandbox_dry_run_emits_hardened_defaults() {
+    let out = Command::new("bash")
+        .args([
+            "scripts/examples/vesper-sandbox.sh",
+            "--workspace",
+            "/tmp/repo",
+            "--dry-run",
+            "--",
+            "true",
+        ])
+        .output()
+        .expect("run vesper-sandbox.sh --dry-run");
+    assert!(
+        out.status.success(),
+        "dry-run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let line = String::from_utf8_lossy(&out.stdout);
+    for expected in [
+        "--rm",
+        "--init",
+        "--memory 512m",
+        "--cpus 1",
+        "--cap-drop ALL",
+        "--security-opt no-new-privileges",
+        "--tmpfs /tmp:rw\\,nosuid\\,nodev\\,size=128m",
+        "--user 65534:65534",
+        "--network none",
+        "/tmp/repo:/workspace:ro",
+        "-w /workspace",
+    ] {
+        assert!(line.contains(expected), "missing {expected:?} in: {line}");
+    }
+    assert!(
+        !line.contains("--read-only"),
+        "--read-only is refused by vesper-authz under ADR 0011: {line}"
+    );
+
+    let net_out = Command::new("bash")
+        .args([
+            "scripts/examples/vesper-sandbox.sh",
+            "--allow-net",
+            "--dry-run",
+            "--",
+            "true",
+        ])
+        .output()
+        .expect("run vesper-sandbox.sh --allow-net --dry-run");
+    assert!(net_out.status.success());
+    let net_line = String::from_utf8_lossy(&net_out.stdout);
+    assert!(
+        !net_line.contains("--network none"),
+        "--allow-net must omit --network none: {net_line}"
+    );
+}
