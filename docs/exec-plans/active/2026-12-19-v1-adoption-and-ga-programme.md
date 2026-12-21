@@ -47,11 +47,14 @@ Backend A Parity GA checklist before deciding whether to fund Backend B.
 - [ ] M2.3 (owner-gated release): Cut a tagged release, populate tarball URL and SHA-256 in
       `packaging/homebrew/vesper.rb`, and sign and notarise `vesper`, `vesperd`, `vesper-proxy`, and
       `vesper-vmlauncher` with an Apple Developer ID.
-- [ ] M2.4 (external consumer proof 1): Run one external Firecracker API client (outside Vesper's own
-      contract suites) against `vesperd` for a real microVM create, boot, exec/workload, snapshot, and stop
-      lifecycle.
-- [ ] M2.5 (external consumer proof 2): Package and document one turnkey disposable microVM sandbox workflow
-      for untrusted builds or AI coding agents using the default `vesper` runtime.
+- [x] (2026-12-21) M2.4 (external consumer proof 1): Added standalone stdlib Python client
+      `examples/firecracker-client/run_microvm.py` and CI test `tests/external_firecracker_client.rs`;
+      passed 11/11 steps against real jailed Firecracker v1.16.0 via `vesperd --backend systemvm`
+      (`GET /version` through `PUT /snapshot/create` and `PATCH /vm` `Resumed`).
+- [x] (2026-12-21) M2.5 (external consumer proof 2): Added `scripts/examples/vesper-sandbox.sh` and
+      [microvm-sandbox.md](../../operate/microvm-sandbox.md); live `--self-test` passed with exit `0` both
+      with and without a read-only host workspace bind after fixing `O_PATH` `syncfs` `EBADF` in
+      `shim/internal/shares/guest_linux.go` (`make systemvm-docker-microvm-suite` 34/34 pass).
 - [ ] M3.1 (owner-gated spend, ~$30): Execute
       [2026-11-12-CE0003-linux-reference-run.md](2026-11-12-CE0003-linux-reference-run.md) on GCP
       `c4a-highmem-96-metal` to produce the official Linux aarch64 KVM pass set and baseline (`CE-0003`,
@@ -79,6 +82,16 @@ Backend A Parity GA checklist before deciding whether to fund Backend B.
   still omitted `systemvm-docker-microvm-suite` and `systemvm-bounds-suite`, so `make nightly` did not
   exercise either the default runtime or the memory-admission path patched in `#351`.
   Evidence: `scripts/systemvm/nightly.sh` before this plan's safeguard commit.
+- Observation: Running `scripts/examples/vesper-sandbox.sh --workspace ... --self-test` exposed two real
+  findings: (1) `vesper-authz` refuses `--read-only` on the `vesper` runtime per ADR 0011, so the sandbox
+  wrapper omits it and relies on `--rm` disposal plus `--user 65534:65534`; (2) `shim/internal/shares/guest_linux.go`
+  called `unix.Syncfs(fd)` directly on an `O_PATH` descriptor in `unmountList`, which always returns `EBADF`
+  on Linux and made `vesper-console serve` report exit `137` after cleanly exiting bind-mounted containers.
+  Fixed via `syncPathFD` (reopen `/proc/self/fd/<fd>` as `O_RDONLY|O_NONBLOCK|O_CLOEXEC`) with Linux
+  regression test `TestSyncPathFDWorksOnOPathDescriptors`.
+  Evidence: `shim/internal/shares/guest_linux.go`, `shim/internal/shares/guest_linux_test.go`, live
+  `vesper-sandbox.sh --workspace ... --self-test` (exit `0`), and `make systemvm-docker-microvm-suite`
+  (34/34 pass).
 - Observation: Running the clean-install E2E proof under minimal macOS `PATH` (resolving `/bin/bash` 3.2)
   exposed an unbound empty-array expansion (`SHARE_ARGS[@]`, `DATA_ARGS[@]`) in
   `scripts/systemvm/generate-launch-config.sh` under `set -u`. Fixed with `${arr[@]+"${arr[@]}"}` and

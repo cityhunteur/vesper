@@ -13,7 +13,7 @@ Vesper has two goals, and the first leads (decision D-011).
 1. A Firecracker-compatible microVM runtime on macOS, for tools and tests that speak the Firecracker API. It uses Apple’s virtualisation frameworks and no kernel extension.
 2. A Docker Desktop replacement in which each container runs in one of those microVMs. It is the first workload and the proof of the runtime, not its definition.
 
-No consumer of the Firecracker API exists in this repository beyond the contract tests. The intended consumers are clients written for Firecracker’s API, such as tooling in the style of firecracker-containerd.
+A standalone example client (`examples/firecracker-client/run_microvm.py`) exercises `vesperd` through the upstream Firecracker API outside the contract tests, while third-party tooling such as `firecracker-containerd` remains the target consumer class.
 
 Both goals run on Backend A (Apple Silicon M3 or later, macOS 15+): `vesperd` drives a real jailed Firecracker microVM by default (ADR 0007, D-063; `--backend model` answers from memory for development and tests), and Docker containers run on the `vesper` microVM runtime by default (`D-140`, with `--runtime vesper-runc` available as an explicit fallback). Parity GA awaits a Linux Firecracker reference baseline (`CE-0003`) and upstream suite pass set (`CE-0001`); cross-hardware GA awaits Backend B (`GH #56`). [Implementation status](#implementation-status) says what exists and what comes next.
 
