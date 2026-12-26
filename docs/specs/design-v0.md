@@ -536,8 +536,8 @@ End to end, from macOS against a running Vesper:
 
 The measurements track Firecracker’s published targets for boot latency, microVM create rate and overhead. ([GitHub][8]) The thresholds are initial values.
 
-* Backend A p95 boot latency is within 20% of the Linux Firecracker baseline on the same host class. **Provisional** (CE-0003): the threshold stands only if a Linux baseline on the same host class can be obtained; nothing is measured against one yet.
-* Backend A create rate is within 20% of the Linux baseline at the same vCPU and memory shape. **Provisional** (CE-0003): as above.
+* Backend A p95 boot latency is within 20% of the Linux Firecracker baseline on the same host class. **Not met on nested KVM** (`CE-0003`, [linux-vs-backend-a-comparison.md](linux-vs-backend-a-comparison.md)): bare-metal Linux aarch64 KVM (`c4a-highmem-96-metal`, `d83d72b`, 2026-12-26) measures `3.27–3.39 ms` `InstanceStart` p95 vs `260–270 ms` jailed initramfs boot on Backend A; interactive Docker workloads meet `< 600 ms` p50 via the warm standby pool (`D-133`, `D-140`).
+* Backend A create rate is within 20% of the Linux baseline at the same vCPU and memory shape. **Not met on nested KVM** (`CE-0003`): bare-metal Linux aarch64 KVM measures `6,055–6,108 / min` vs `183 / min` on Backend A.
 * Idle System VM memory is at most 1.5 GiB. **Meets the requirement** (`make systemvm-ga-suite`: `1.31 GiB` total including 2 warm standby microVMs, `1.10 GiB` excluding standby Firecrackers, on 2026-12-26).
 * Firecracker’s published overhead target for a microVM. **Not yet measured** (TD-033).
 * The macOS CPU cost per microVM, and I/O throughput against the baseline. **Not yet measured** (TD-033).

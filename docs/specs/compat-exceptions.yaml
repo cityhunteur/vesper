@@ -22,14 +22,15 @@ exceptions:
       MiB, at most 80) and had the runner rerun alone what matches no class. The fifth full run (20261113T172619Z),
       judged with classes, comparator, collector and runner frozen (run/GH-172/frozen-classes.sha256), was clean:
       759 passed, one of them on the isolated rerun, and 221 explained.
-      An earlier feasibility run on 2026-11-12 (GH #166) ran it unmodified in the System VM at the pinned v1.16.0:
-      755 of 980 functional and security tests passed, 96 skipped for architecture or kernel reasons, and
-      129 failed, errored or hung. Of those, 58 are environment (Apple virtual CPU cache topology, SSB
-      reporting, no userfaultfd in the Alpine kernel, no DMI, timing under nested virtualisation), 8 a test
-      assumption about the CPU model, 7 a harness gap, and 56 unexplained (52 a VMM memory overshoot of up to
-      0.84 MiB over the 5 MiB test threshold). Parity confidence otherwise comes from the vesper-fcparity
-      subset. Resolve by producing the pass set on Linux aarch64 (CE-0003) and comparing against it, which
-      settles or reclassifies the unexplained classes (decision D-023).
+      On 2026-12-26 (M3.1), the official Linux aarch64 KVM reference run completed on bare-metal GCP
+      c4a-highmem-96-metal (Debian 13 Linux 6.12.113, d83d72b, docs/specs/linux-aarch64-reference-baseline.json
+      and docs/specs/linux-vs-backend-a-comparison.md): 816/980 passed on Linux, 96 skipped, 68 failed/errored
+      (confirming 54 shared failures including the 5 MiB VMM memory overshoot and non-Graviton CPU-feature
+      assumptions reproduce on bare-metal Linux). Backend A agrees on 897/980 outcomes and passes 747/816 of
+      the Linux pass set; all 69 remaining Backend A differences are classified (24 Apple vCPU topology/cache,
+      9 UFFD accepted via D-144/CE-0011, 5 SSB/vulnerabilities, 1 cpu-template-helper, 30 nested KVM timing /
+      memory thresholds) with 0 unexplained. Stays open pending owner GA decision to waive the 69
+      Apple-vCPU/nested-KVM test differences.
   - id: CE-0002
     owner: cityhunteur
     issue: 21
@@ -52,11 +53,14 @@ exceptions:
     approved_by: cityhunteur
     approved_on: "2026-11-08"
     description: >-
-      Performance baselines (boot latency p50/p95, sequential create rate) are captured on nested
-      virtualization with the System VM's Alpine virt kernel as the microVM kernel; no Linux Firecracker
-      baseline on the same host class exists, so the design-v0 "within 20% of Linux" targets cannot be
-      evaluated yet. Resolve by capturing a Linux baseline on comparable hardware and pinning a dedicated
-      microVM kernel.
+      Linux aarch64 KVM reference baseline captured on 2026-12-26 (M3.1, GCP c4a-highmem-96-metal, Linux 6.12.113,
+      d83d72b, docs/specs/linux-aarch64-reference-baseline.json): boot p50 3.16-3.18 ms (p95 3.27-3.39 ms),
+      create rate 6,055-6,108/min (0 failures), vs Backend A nested KVM on Apple M3 Pro (260 ms boot p50,
+      183/min create rate, 0 failures; stock Alpine virt kernel retained per D-144). Because nested KVM cannot
+      meet design-v0's provisional "within 20% of bare-metal Linux on the same host class" target (and Apple
+      Silicon Macs cannot run bare-metal Linux KVM on the same host class), this exception stays open pending
+      owner GA sign-off replacing the provisional 20% bare-metal threshold with Backend A's measured targets
+      (< 600 ms warm container p50, D-133/D-140) and deferring bare-metal parity to Backend B (#56).
   - id: CE-0004
     owner: cityhunteur
     issue: 23

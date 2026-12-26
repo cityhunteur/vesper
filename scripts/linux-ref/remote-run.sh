@@ -24,6 +24,20 @@ WORKERS="${LINUX_REF_WORKERS:-8}"
 
 say() { echo "[linux-ref $(date -u +%H:%M:%S)] $*"; }
 
+on_err() {
+  local rc=$?
+  say "ERROR exit=${rc}; tailing build/setup logs:"
+  for lf in "${OUT}/setup-ci-artifacts.log" "${OUT}/build-examples.log"; do
+    if [ -f "${lf}" ]; then
+      echo "--- tail ${lf} ---"
+      tail -n 60 "${lf}" || true
+    fi
+  done
+  tar -czf /tmp/linux-ref-evidence.tar.gz -C "${OUT}" . 2>/dev/null || true
+  exit "${rc}"
+}
+trap on_err ERR
+
 say "=== Step D: Host & KVM verification ==="
 {
   echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -57,14 +71,18 @@ say "=== Step E: Dependencies, pinned Firecracker checkout (${FC_SHA}), artefact
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq git curl docker.io python3 squashfs-tools >/dev/null
-systemctl start docker
+# Match GCP VPC MTU (1460) so TLS / git fetches inside containers never stall or RST on path MTU.
+mkdir -p /etc/docker
+printf '{"mtu": 1460}\n' > /etc/docker/daemon.json
+systemctl restart docker
 
 # Keep /srv/firecracker and /srv/binaries on the same ext4 mount so jailer link(2) never hits EXDEV.
 WORK="/srv/firecracker"
 rm -rf /srv/firecracker /srv/binaries
 mkdir -p "${WORK}" /srv/binaries/examples
 git init -q "${WORK}"
-git -C "${WORK}" fetch -q --depth 1 "${FC_REPO}" "${FC_SHA}"
+git -C "${WORK}" remote add origin "${FC_REPO}"
+git -C "${WORK}" fetch -q --depth 1 origin "${FC_SHA}"
 git -C "${WORK}" -c advice.detachedHead=false checkout -q FETCH_HEAD
 [ "$(git -C "${WORK}" rev-parse HEAD)" = "${FC_SHA}" ]
 git -C "${WORK}" status --short > "${OUT}/git-status.txt"
@@ -110,29 +128,36 @@ chmod 755 /srv/binaries/*
 ls -la /srv/binaries | tee "${OUT}/release-binaries.txt"
 
 say "Pulling pinned ${FCUVM_IMG}..."
-docker pull -q "${FCUVM_IMG}"
+for attempt in 1 2 3 4 5; do
+  docker pull -q "${FCUVM_IMG}" && break
+  say "docker pull attempt ${attempt} failed; sleeping 20s..."
+  sleep 20
+done
 docker inspect --format='{{index .RepoDigests 0}}' "${FCUVM_IMG}" | tee "${OUT}/fcuvm-digest.txt"
 
-say "Running setup-ci-artifacts.sh and building upstream test examples..."
-docker run --rm -v "${WORK}:/firecracker" -w /firecracker "${FCUVM_IMG}" \
+say "Running setup-ci-artifacts.sh..."
+docker run --rm --ulimit nofile=65536:65536 -v "${WORK}:/firecracker" -w /firecracker "${FCUVM_IMG}" \
   ./tools/setup-ci-artifacts.sh "${ART_DIR}" > "${OUT}/setup-ci-artifacts.log" 2>&1
 
-docker run --rm -v "${WORK}:/firecracker" -w /firecracker \
+say "Building upstream test examples (cargo -j 16)..."
+docker run --rm --network=host --ulimit nofile=65536:65536 -v "${WORK}:/firecracker" -w /firecracker \
   -e CARGO_TARGET_DIR=/firecracker/build/cargo_target "${FCUVM_IMG}" bash -c "
-  set -e
-  cargo build -q --release --target ${FC_ARCH}-unknown-linux-musl --examples
-  cargo build -q --release --target ${FC_ARCH}-unknown-linux-musl -p clippy-tracing
-  cargo build -q --release --target ${FC_ARCH}-unknown-linux-musl -p log-instrument --examples
+  set -euo pipefail
+  cargo build -j 16 --release --target ${FC_ARCH}-unknown-linux-musl --examples
+  cargo build -j 16 --release --target ${FC_ARCH}-unknown-linux-musl -p clippy-tracing
+  cargo build -j 16 --release --target ${FC_ARCH}-unknown-linux-musl -p log-instrument --examples
 " > "${OUT}/build-examples.log" 2>&1
 
 TARGET="${WORK}/build/cargo_target/${FC_ARCH}-unknown-linux-musl/release"
+mkdir -p "${TARGET}/examples"
+for f in /srv/binaries/*; do [ -f "$f" ] && cp -n "$f" "${TARGET}/" || true; done
 for f in "${TARGET}"/*; do [ -f "$f" ] && [ -x "$f" ] && cp "$f" /srv/binaries/ || true; done
 for f in "${TARGET}"/examples/*; do [ -f "$f" ] && [ -x "$f" ] && cp "$f" /srv/binaries/examples/ || true; done
 ls /srv/binaries /srv/binaries/examples | tee "${OUT}/staged-binaries.txt"
 
 say "=== Step F1: Linux aarch64 KVM stock Firecracker boot/create perf baseline (CE-0003) ==="
-KERNEL_IMG="$(find "${WORK}/${ART_DIR}" -name 'vmlinux-*' | head -1)"
-ROOTFS_IMG="$(find "${WORK}/${ART_DIR}" -name 'ubuntu-*.ext4' | head -1)"
+KERNEL_IMG="${WORK}/${ART_DIR}/vmlinux-6.1.172"
+ROOTFS_IMG="${WORK}/${ART_DIR}/ubuntu-24.04.ext4"
 python3 - "/srv/binaries/firecracker" "${KERNEL_IMG}" "${ROOTFS_IMG}" "${OUT}/linux-perf-baseline.json" <<'PY'
 import datetime, http.client, json, math, os, socket, subprocess, sys, tempfile, time
 
@@ -216,7 +241,9 @@ docker run --rm "${COMMON[@]}" "${FCUVM_IMG}" "${INSRV[@]}" \
   integration_tests/functional integration_tests/security > "${OUT}/collected.txt" 2>&1 || true
 COLLECTED="$(grep -c '::' "${OUT}/collected.txt" || true)"
 say "Collected ${COLLECTED} tests"
+[ "${COLLECTED}" -gt 0 ] || { say "FATAL: collected 0 tests (see ${OUT}/collected.txt)"; cat "${OUT}/collected.txt"; exit 2; }
 
+trap - ERR
 set +e
 START=$(date +%s)
 timeout 10800 docker run --rm "${COMMON[@]}" "${FCUVM_IMG}" "${INSRV[@]}" \
@@ -228,6 +255,7 @@ timeout 10800 docker run --rm "${COMMON[@]}" "${FCUVM_IMG}" "${INSRV[@]}" \
 PYTEST_RC=${PIPESTATUS[0]}
 WALL_S=$(( $(date +%s) - START ))
 set -e
+trap on_err ERR
 echo "rc=${PYTEST_RC} wall_s=${WALL_S} collected=${COLLECTED}" | tee "${OUT}/run.txt"
 
 [ -f "${RES}/junit.xml" ] && gzip -9 -c "${RES}/junit.xml" > "${OUT}/junit.xml.gz"

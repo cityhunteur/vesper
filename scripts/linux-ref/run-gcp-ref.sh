@@ -24,8 +24,11 @@ SA="${GCP_SA:-vesper-parity@${PROJECT}.iam.gserviceaccount.com}"
 ZONE="${GCP_ZONE:-europe-west4-a}"
 REGION="${GCP_REGION:-europe-west4}"
 MACHINE="c4a-highmem-96-metal"
-IMAGE_FAMILY="ubuntu-2404-lts-arm64"
-IMAGE_PROJECT="ubuntu-os-cloud"
+# Pin pre-6.12.117 Debian 13 (Linux 6.12 LTS with IDPF) so unmodified Firecracker v1.16.0 tests
+# (which create ownerless TAPs via `ip tuntap add` for jailer uid 1234) are not blocked by the
+# CVE-2026-99281 `tun_not_capable()` change backported in Linux >= 6.12.117.
+IMAGE_NAME="${GCP_IMAGE:-debian-13-trixie-arm64-v20261027}"
+IMAGE_PROJECT="${GCP_IMAGE_PROJECT:-debian-cloud}"
 MODE="${1:---check}"
 
 export CLOUDSDK_PYTHON="${CLOUDSDK_PYTHON:-/usr/bin/python3}"
@@ -46,9 +49,9 @@ for q in json.load(sys.stdin).get("quotas", []):
         break
 ')"
   local img
-  img="$(g compute images list --project="${IMAGE_PROJECT}" --filter="family=${IMAGE_FAMILY}" --format='value(name)' --limit=1)"
+  img="$(g compute images describe "${IMAGE_NAME}" --project="${IMAGE_PROJECT}" --format='value(name)')"
   echo "CPUS_ALL_REGIONS limit: ${cpus_limit:-unknown} (required: 96)"
-  echo "Candidate IDPF arm64 image: ${img:-unknown}"
+  echo "Pinned IDPF arm64 image: ${img:-unknown}"
   echo "Estimated cost (4h max-run-duration): ~\$24.50 ex-VAT (~\$29.50 inc 20% VAT) at ~\$5.94/h"
   if [ "${cpus_limit:-0}" -lt 96 ]; then
     echo "BLOCKED: CPUS_ALL_REGIONS=${cpus_limit:-0} < 96."
@@ -76,7 +79,7 @@ case "${MODE}" in
      --zone=${ZONE} --machine-type=${MACHINE} --maintenance-policy=TERMINATE \\
      --provisioning-model=STANDARD --max-run-duration=4h --instance-termination-action=DELETE \\
      --no-restart-on-failure --no-service-account --no-scopes \\
-     --create-disk=boot=yes,auto-delete=yes,type=hyperdisk-balanced,size=250GB,image-family=${IMAGE_FAMILY},image-project=${IMAGE_PROJECT}
+     --create-disk=boot=yes,auto-delete=yes,type=hyperdisk-balanced,size=250GB,image=${IMAGE_NAME},image-project=${IMAGE_PROJECT}
 2. Verify scheduling.maxRunDuration & autoDelete=true via instances describe.
 3. SCP scripts/linux-ref/remote-run.sh + docs/specs/upstream-suite-artifacts.sha256 and run under timeout 3h.
 4. Retrieve evidence tarball to ${OUT_DIR}/.
@@ -115,7 +118,7 @@ EOF
       --no-scopes \
       --metadata="block-project-ssh-keys=TRUE" \
       --metadata-from-file="ssh-keys=${OUT_DIR}/ssh-keys.txt" \
-      --create-disk="boot=yes,auto-delete=yes,type=hyperdisk-balanced,size=250GB,image-family=${IMAGE_FAMILY},image-project=${IMAGE_PROJECT}"
+      --create-disk="boot=yes,auto-delete=yes,type=hyperdisk-balanced,size=250GB,image=${IMAGE_NAME},image-project=${IMAGE_PROJECT}"
 
     # Verify deadline & auto-delete immediately (delete at once if missing)
     g compute instances describe "${INSTANCE}" --zone="${ZONE}" --format='yaml(scheduling,disks)' | tee "${OUT_DIR}/instance-describe.yaml"
@@ -146,18 +149,24 @@ EOF
       "vesper@${EXT_IP}:/tmp/"
 
     echo "=== Running Steps D-F on ${INSTANCE} (outer timeout 3h) ==="
+    set +e
     ssh "${SSH_OPTS[@]}" "vesper@${EXT_IP}" "sudo bash /tmp/remote-run.sh" | tee "${OUT_DIR}/remote-console.log"
+    REMOTE_RC=${PIPESTATUS[0]}
+    set -e
 
-    echo "=== Retrieving evidence to ${OUT_DIR} ==="
-    scp "${SSH_OPTS[@]}" "vesper@${EXT_IP}:/tmp/linux-ref-evidence.tar.gz" "${OUT_DIR}/linux-ref-evidence.tar.gz"
+    echo "=== Retrieving evidence to ${OUT_DIR} (remote_rc=${REMOTE_RC}) ==="
+    scp "${SSH_OPTS[@]}" "vesper@${EXT_IP}:/tmp/linux-ref-evidence.tar.gz" "${OUT_DIR}/linux-ref-evidence.tar.gz" || true
     rm -f "${SSH_KEY}" "${SSH_KEY}.pub" "${OUT_DIR}/ssh-keys.txt"
-    tar -xzf "${OUT_DIR}/linux-ref-evidence.tar.gz" -C "${OUT_DIR}"
+    [ -f "${OUT_DIR}/linux-ref-evidence.tar.gz" ] && tar -xzf "${OUT_DIR}/linux-ref-evidence.tar.gz" -C "${OUT_DIR}"
+    [ "${REMOTE_RC}" -eq 0 ] || { echo "FATAL: remote-run.sh exited ${REMOTE_RC}"; exit "${REMOTE_RC}"; }
     echo "Evidence extracted to ${OUT_DIR}"
 
-    if [ -f "${OUT_DIR}/linux-outcomes.tsv" ] && [ -f "${ROOT}/run/GH-166/results/combined-classified.tsv" ]; then
+    BA_RESULTS="${ROOT}/run/GH-172/20261117T110730Z/results.json"
+    [ -f "${BA_RESULTS}" ] || BA_RESULTS="${ROOT}/run/GH-166/results/combined-classified.tsv"
+    if [ -f "${OUT_DIR}/results.json" ] && [ -f "${BA_RESULTS}" ]; then
       python3 "${ROOT}/scripts/linux-ref/compare-linux-ref.py" \
-        --linux "${OUT_DIR}/linux-outcomes.tsv" \
-        --backend-a "${ROOT}/run/GH-166/results/combined-classified.tsv" \
+        --linux "${OUT_DIR}/results.json" \
+        --backend-a "${BA_RESULTS}" \
         --out "${OUT_DIR}/comparison.json" \
         --markdown-out "${OUT_DIR}/comparison.md"
     fi

@@ -55,10 +55,15 @@ Backend A Parity GA checklist before deciding whether to fund Backend B.
       [microvm-sandbox.md](../../operate/microvm-sandbox.md); live `--self-test` passed with exit `0` both
       with and without a read-only host workspace bind after fixing `O_PATH` `syncfs` `EBADF` in
       `shim/internal/shares/guest_linux.go` (`make systemvm-docker-microvm-suite` 34/34 pass).
-- [ ] M3.1 (owner-gated spend, ~$30): Execute
-      [2026-11-12-CE0003-linux-reference-run.md](2026-11-12-CE0003-linux-reference-run.md) on GCP
-      `c4a-highmem-96-metal` to produce the official Linux aarch64 KVM pass set and baseline (`CE-0003`,
-      `CE-0001`).
+- [x] (2026-12-26) M3.1 (owner-approved spend): Executed
+      [2026-11-12-CE0003-linux-reference-run.md](../completed/2026-11-12-CE0003-linux-reference-run.md) on bare-metal
+      GCP `c4a-highmem-96-metal` (`debian-13-trixie-arm64-v20261027`, Linux `6.12.113`, `d83d72b`), producing the
+      official 816-test Linux aarch64 KVM pass set, `3.16–3.18 ms` boot p50 / `6,055–6,108/min` create-rate perf
+      baseline, and 980-test comparison (`897/980` match, `747/816` pass-set agreement, `0` unexplained) committed in
+      [linux-aarch64-reference-baseline.json](../../specs/linux-aarch64-reference-baseline.json) and
+      [linux-vs-backend-a-comparison.md](../../specs/linux-vs-backend-a-comparison.md); host and disk deleted (`0`
+      leftovers). `CE-0001` and `CE-0003` remain open only for owner GA waiver of the 69 Apple-vCPU/nested-KVM diffs
+      and provisional 20% bare-metal perf threshold.
 - [x] (2026-12-26) M3.2 (owner decision `D-144`): Accepted `CE-0007`, `CE-0008`, `CE-0009`, `CE-0011`, `CE-0012`,
       and `CE-0013` as permanent documented Backend A GA semantics (keeping the stock pinned Alpine `virt`
       kernel, `TD-054` resolved), closed all six in `docs/specs/compat-exceptions.yaml`, and re-captured

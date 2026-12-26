@@ -24,10 +24,17 @@ repository holds a per-test `{nodeid: outcome}` list from Linux and a comparison
 
 - [x] (2026-11-12) Host options checked against Google's documentation; Free Tier blocker recorded; region and
       timing chosen by the owner (D-024).
-- [ ] Code-complete gate met (ADR 0007 slices 1 to 6, GH #172).
-- [ ] Owner approves the quote and the quota increase; read-only checks in step A done.
-- [ ] Host created, checked (step D), suites run, evidence retrieved, host deleted.
-- [ ] Comparison written; CE-0001, CE-0003, D-023 consequences and GH #172 updated.
+- [x] (2026-12-26) Code-complete gate met (ADR 0007 slices 1 to 6, GH #172).
+- [x] (2026-12-26) Owner approved spend and quota increases (`CPUS_ALL_REGIONS` and `C4A` in `europe-west4`
+      auto-approved to `96` via Cloud Quotas API); read-only checks in step A done.
+- [x] (2026-12-26) Host `vesper-ref-20261226t123628z` (`c4a-highmem-96-metal`, `europe-west4-b`,
+      `debian-13-trixie-arm64-v20261027`, Linux `6.12.113+deb13-cloud-arm64`) created, KVM/UFFD verified,
+      perf baseline + 980-test upstream suite run (`464 s`, `8` workers), evidence retrieved to
+      `run/GH-166/linux-ref-20261226T123628Z/`, host and disk deleted (`0` leftovers).
+- [x] (2026-12-26) Comparison and reference baseline committed in
+      [linux-aarch64-reference-baseline.json](../../specs/linux-aarch64-reference-baseline.json) and
+      [linux-vs-backend-a-comparison.md](../../specs/linux-vs-backend-a-comparison.md); `CE-0001` and
+      `CE-0003` updated with the measured findings.
 
 ## Surprises & Discoveries
 
@@ -40,6 +47,10 @@ repository holds a per-test `{nodeid: outcome}` list from Linux and a comparison
   europe-west3 a/b/c are the European zones. Third-party listings disagree; `machine-types list` in the project settles it.
 - Observation: the project's `CPUS_ALL_REGIONS` quota was 32; the host needs 96.
 - Observation: Google's runtime-limit page does not say whether `--max-run-duration` applies to bare metal.
+  Confirmed on 2026-12-26: `instances describe` reported `maxRunDuration: 14400s` and `instanceTerminationAction: DELETE` on `c4a-highmem-96-metal`.
+- Observation: Docker's default 1500 MTU bridge caused `git fetch` TLS resets against GCP VPC's 1460 MTU until Docker was configured with `{"mtu": 1460}`.
+- Observation: Linux `>= 6.12.117` (including Debian 13 `6.12.121` and Ubuntu 24.04 `7.0.0`) backported `CVE-2026-99281` hardening in `tun_not_capable()`, causing `TUNSETIFF` `EPERM` on 660/980 tests where unmodified Firecracker `v1.16.0` `Tap.__init__` creates ownerless TAPs for jailer `uid 1234`. Pinning `debian-13-trixie-arm64-v20261027` (`6.12.113`) matched the System VM's `6.12.115` kernel era and ran all 980 tests unmodified.
+- Observation: 54 failures (including the November GH #166 5 MiB VMM memory overshoot and 8 non-Graviton `test_cpu_features_aarch64` tests) reproduced identically on bare-metal Linux aarch64 KVM.
 
 ## Decision Log
 
@@ -48,13 +59,13 @@ repository holds a per-test `{nodeid: outcome}` list from Linux and a comparison
 
 ## Outcomes & Retrospective
 
-Not started.
+Completed on 2026-12-26 via `scripts/linux-ref/run-gcp-ref.sh --execute` on `c4a-highmem-96-metal` (`europe-west4-b`, Linux `6.12.113+deb13-cloud-arm64`, Firecracker `v1.16.0` `d83d72b710361a10294480131377b1b00b163af8`). Captured 20-cycle × 2 perf runs (`3.16–3.18 ms` boot p50, `6,055–6,108 / min` create rate, `0` failures) and the official 816/980 Linux pass set (`897/980` agreement with Backend A, `747/816` pass-set agreement, `0` unexplained failures). All GCP instances and disks were deleted cleanly on exit. See [linux-vs-backend-a-comparison.md](../../specs/linux-vs-backend-a-comparison.md) and [linux-aarch64-reference-baseline.json](../../specs/linux-aarch64-reference-baseline.json).
 
 ## Context and Orientation
 
 - Pinned revision: [design-v0.baselines.lock.yaml](../../specs/design-v0.baselines.lock.yaml) (Firecracker v1.16.0,
   `d83d72b`). Re-read it at run time; if it changed, re-pin everything below first.
-- Prior run: [GH #166 plan](../completed/2026-11-12-GH166-upstream-suite-trial.md), failure classes and the harness
+- Prior run: [GH #166 plan](2026-11-12-GH166-upstream-suite-trial.md), failure classes and the harness
   deviations. Its local helpers in `run/GH-166/` hold macOS paths and System VM workarounds and must not run on Linux.
 - Upstream: `tools/devtool`, `tests/README.md`, `tests/pytest.ini`, `.buildkite/pipeline_release_qa.py` at `d83d72b`.
 - Cloud: the owner's lab project. Compute calls use short-lived impersonation of a dedicated service account

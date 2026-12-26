@@ -8,7 +8,7 @@ last_reviewed: 2026-12-02
 
 Snapshot grounded in `main` at `c4ed7454` (2026-12-02): [design-v0.md](../specs/design-v0.md),
 [2026-11-22-remaining-work-programme.md](../exec-plans/completed/2026-11-22-remaining-work-programme.md),
-[2026-11-12-CE0003-linux-reference-run.md](../exec-plans/active/2026-11-12-CE0003-linux-reference-run.md),
+[2026-11-12-CE0003-linux-reference-run.md](../exec-plans/completed/2026-11-12-CE0003-linux-reference-run.md),
 [tech-debt-tracker.md](../exec-plans/tech-debt-tracker.md), [decision-log.md](decision-log.md),
 [compat-exceptions.yaml](../specs/compat-exceptions.yaml), and the 10 open GitHub issues (`#53`, `#56`, `#59`, `#82`,
 `#83`, `#84`, `#86`, `#87`, `#91`, `#103`).
@@ -89,7 +89,7 @@ runtime CI second, and earn every subsequent investment from observed workload d
   (`TD-090`).
 - **Irreducible wall-clock execution**: The 24-hour soak (`TD-047`) takes 24 real hours; the GCP `c4a-highmem-96-metal`
   upstream pytest run takes 3–4 hours of execution plus `CPUS_ALL_REGIONS` quota approval (32 -> 96,
-  [2026-11-12-CE0003-linux-reference-run.md](../exec-plans/active/2026-11-12-CE0003-linux-reference-run.md)).
+  [2026-11-12-CE0003-linux-reference-run.md](../exec-plans/completed/2026-11-12-CE0003-linux-reference-run.md)).
 - **Fixed human review and decision bandwidth**: One owner reviewing every ADR, council report, and security finding
   cannot scale 30x. Hitting divide-by-30 timelines requires cutting the *number of PRs needing human review* by ~10x via
   narrower scope and mechanical invariants.

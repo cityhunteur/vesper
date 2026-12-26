@@ -20,18 +20,34 @@ from pathlib import Path
 PINNED_FC_REV = "d83d72b710361a10294480131377b1b00b163af8"
 
 
-def load_tsv(path: Path) -> dict[str, tuple[str, str]]:
-    out: dict[str, tuple[str, str]] = {}
+def load_outcomes(path: Path) -> dict[str, tuple[str, str]]:
+    if path.suffix.lower() == ".json":
+        raw_doc = json.loads(path.read_text(encoding="utf-8"))
+        tests = raw_doc.get("tests", raw_doc) if isinstance(raw_doc, dict) else {}
+        out: dict[str, tuple[str, str]] = {}
+        for nid, val in tests.items():
+            if isinstance(val, dict):
+                out[nid] = (str(val.get("outcome", "")).strip().lower(), str(val.get("message", "") or "").strip())
+            else:
+                out[nid] = (str(val).strip().lower(), "")
+        return out
+    out = {}
+    nid_idx, out_idx, msg_idx = 0, 1, 2
     for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
-        if not line or line.startswith("#") or line.startswith("nodeid\t"):
+        if not line or line.startswith("#"):
             continue
         parts = line.split("\t")
-        if len(parts) < 2:
+        if "nodeid" in parts and "outcome" in parts:
+            nid_idx = parts.index("nodeid")
+            out_idx = parts.index("outcome")
+            msg_idx = parts.index("message") if "message" in parts else len(parts)
             continue
-        nodeid = parts[0].strip()
-        outcome = parts[1].strip().lower()
-        msg = parts[2].strip() if len(parts) > 2 else ""
+        if len(parts) <= max(nid_idx, out_idx):
+            continue
+        nodeid = parts[nid_idx].strip()
+        outcome = parts[out_idx].strip().lower()
+        msg = parts[msg_idx].strip() if msg_idx < len(parts) else ""
         out[nodeid] = (outcome, msg)
     return out
 
@@ -141,7 +157,7 @@ class SelfTests(unittest.TestCase):
                 "t::ba_extra\tskipped\t\n",
                 encoding="utf-8",
             )
-            doc = compare(load_tsv(lp), load_tsv(bp))
+            doc = compare(load_outcomes(lp), load_outcomes(bp))
             self.assertEqual(doc["linux_passed"], 5)
             self.assertEqual(doc["backend_a_passed_within_linux_pass_set"], 1)
             cats = doc["categories"]
@@ -169,7 +185,7 @@ def main() -> int:
         return 0 if res.wasSuccessful() else 1
     if not (args.linux and args.backend_a and args.out):
         ap.error("--linux, --backend-a, and --out are required unless --self-test is set")
-    doc = compare(load_tsv(args.linux), load_tsv(args.backend_a))
+    doc = compare(load_outcomes(args.linux), load_outcomes(args.backend_a))
     args.out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     if args.markdown_out:
         args.markdown_out.write_text(render_markdown(doc), encoding="utf-8")

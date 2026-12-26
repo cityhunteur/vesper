@@ -4,6 +4,7 @@ Finished plans. Keep them: their Decision Logs and retrospectives explain why th
 
 | Plan | Outcome | Completed |
 |---|---|---|
+| [2026-11-12-CE0003-linux-reference-run.md](2026-11-12-CE0003-linux-reference-run.md) | Bare-metal GCP `c4a-highmem-96-metal` (`debian-13-trixie-arm64-v20261027`, Linux `6.12.113`) Linux aarch64 KVM reference run at `d83d72b`: 816/980 pass set, `3.16–3.18 ms` boot p50 / `6,055–6,108/min` create rate, `897/980` agreement with Backend A (`0` unexplained), host deleted cleanly (`CE-0001`, `CE-0003`) | 2026-12-26 |
 | [2026-12-12-GH53-formal-verification.md](2026-12-12-GH53-formal-verification.md) | Phases 1 to 4 complete on `main` (`5a7de82a`, PRs `#344` to `#351`): 31/31 targets, 16/16 bound dispositions, 10/10 non-circular compositions, 31/31 diagnostic-matched mutants, TLA+ progress/deadline proofs, and green `Anneal/formal` CI run `49610829193` (GH #53) | 2026-12-15 |
 | [2026-12-11-GH53-anneal.md](2026-12-11-GH53-anneal.md) | Anneal verified UDP kind and length admission and rejected a one-byte relaxation (GH #53) | 2026-12-11 |
 | [2026-12-05-TD100-warm-snapshot-pool.md](2026-12-05-TD100-warm-snapshot-pool.md) | Roadmap Test 4 (`TD-100`, `< 600 ms` p50) met via live standby microVM warm pool, Create-time rootfs pre-staging, lower-layer ext4 sparse-copy drive cache, persistent Go `vesper-console serve` daemon, and in-process `FastDeleteDocker` (D-133): `vesper` warm p50 `585 ms` spaced / `594 ms` back-to-back vs `runc` `493 ms`, `make systemvm-docker-microvm-suite` `33/33` pass | 2026-12-05 |
