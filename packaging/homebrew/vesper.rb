@@ -1,8 +1,11 @@
-# Pre-release Homebrew formula template for Vesper (TD-046).
-# Release tarball URL, sha256, and Apple Developer ID signing are populated when the owner cuts a tagged release.
+# Homebrew formula for Vesper (TD-046, TD-121).
+# v0.1.0-rc.1 is an ad-hoc hardened-runtime pre-release; Apple Developer ID signing and notarisation
+# are supported via scripts/release/build-release.sh once a Developer ID Application certificate is installed.
 class Vesper < Formula
   desc "Firecracker-compatible microVM control plane and isolated Docker runtime for Apple silicon"
   homepage "https://github.com/cityhunteur/vesper"
+  url "https://github.com/cityhunteur/vesper/archive/refs/tags/v0.1.0-rc.1.tar.gz"
+  sha256 "f8bbd50ed7e7b113251254ec0d3ee8ecbd440f652667ed26c5c760e40dc662ff"
   license "BUSL-1.1"
   head "https://github.com/cityhunteur/vesper.git", branch: "main"
 
@@ -52,7 +55,7 @@ class Vesper < Formula
   def caveats
     <<~EOS
       Vesper Backend A requires an Apple M3+ Mac running macOS 15+ (nested virtualization).
-      Binaries installed from HEAD are ad-hoc signed with hardened runtime entitlements.
+      Binaries in v0.1.0-rc.1 are ad-hoc signed with hardened runtime entitlements.
 
       Quick start:
         vesper init

@@ -1,4 +1,5 @@
 /artifacts/
+/dist/
 /target/
 /build/
 /launcher/.build/

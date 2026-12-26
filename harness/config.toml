@@ -136,7 +136,7 @@ pointers = [
   "harness/README.md",
 ]
 max_lines = 60
-ignore_dirs = ["third_party", "run", "build", "target"]
+ignore_dirs = ["third_party", "run", "build", "target", "dist"]
 
 [threat_model]
 path = "docs/security/threat-model.md"

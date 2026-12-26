@@ -44,9 +44,13 @@ Backend A Parity GA checklist before deciding whether to fund Backend B.
 - [x] (2026-12-19) M1.3: Closed open epics #103 (Phase 3) and #53 (Phase 4) as completed after `main` CI (`51e0815230b8787726e34f1e008573b5137bee01`) went 6/6 green.
 - [x] (2026-12-21) M2.1 (`TD-121`, `TD-046`): Implemented `vesper init` (`--from-bundle` directory/tarball or upstream scripts) and standalone binary resolution (`scripts/systemvm/resolve-bin.sh`, `build-overlay.sh` prebuilt `build/shim/` support, Homebrew `pkgshare` layout in `packaging/homebrew/vesper.rb`); live-proven from `/tmp/vesper-clean.OkPLcW` outside any git checkout (`docker run --rm alpine:3.22 true` passed on default `vesper` runtime, warm-pool hit `1`, miss `0`).
 - [x] (2026-12-21) M2.2 (`TD-046`, #59): Implemented `vesper install` and `vesper uninstall` around `com.vesper.systemvm.plist` (`plutil -lint` verified, idempotent uninstall, data preserved unless `--purge-data`, invalid labels rejected with exit `2`); tested in `tests/vesper_cli.rs` and live in `/tmp/vesper-clean.OkPLcW` (`NO_STRAY_PROCESSES=true`).
-- [ ] M2.3 (owner-gated release): Cut a tagged release, populate tarball URL and SHA-256 in
-      `packaging/homebrew/vesper.rb`, and sign and notarise `vesper`, `vesperd`, `vesper-proxy`, and
-      `vesper-vmlauncher` with an Apple Developer ID.
+- [x] (2026-12-26) M2.3 (owner-approved ad-hoc pre-release): Cut tag `v0.1.0-rc.1` on `ea896373`, published
+      GitHub pre-release with ad-hoc hardened-runtime `vesper-v0.1.0-rc.1-darwin-arm64.tar.gz`
+      (`sha256=fd3f0027b93765a766637b5d2ea28e1e04913c05af92e72a883a4e83fb9b713f`), wired tag archive `url` +
+      `sha256` (`f8bbd50ed7e7b113251254ec0d3ee8ecbd440f652667ed26c5c760e40dc662ff`) into
+      `packaging/homebrew/vesper.rb`, and added `scripts/release/build-release.sh` with Developer ID +
+      `notarytool` automation ready for when a `Developer ID Application` cert is installed (`TD-046` stays open
+      for Developer ID signing/notarisation; `TD-121` resolved).
 - [x] (2026-12-21) M2.4 (external consumer proof 1): Added standalone stdlib Python client
       `examples/firecracker-client/run_microvm.py` and CI test `tests/external_firecracker_client.rs`;
       passed 11/11 steps against real jailed Firecracker v1.16.0 via `vesperd --backend systemvm`

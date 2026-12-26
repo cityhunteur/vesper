@@ -98,6 +98,7 @@ fi
 TARBALL="${OUT_DIR}/vesper-${VERSION}-darwin-arm64.tar.gz"
 rm -f "${TARBALL}" "${TARBALL}.sha256"
 COPYFILE_DISABLE=1 tar -czf "${TARBALL}" -C "${OUT_DIR}/stage" "vesper-${VERSION}-darwin-arm64"
+rm -rf "${OUT_DIR}/stage"
 SHA256="$(shasum -a 256 "${TARBALL}" | awk '{print $1}')"
 printf '%s  %s\n' "${SHA256}" "$(basename "${TARBALL}")" > "${TARBALL}.sha256"
 
