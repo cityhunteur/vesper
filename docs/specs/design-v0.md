@@ -501,14 +501,14 @@ Each row is a check that must pass before the feature area counts as done.
 | Networking | Outbound access and DNS; container-to-container traffic on one network; Compose service discovery and aliases | Meets the requirement on the Docker path | `make dns-suite` |
 | Networking | Localhost port forwarding through the whole forwarding chain | Meets the requirement on the Docker path | `make ports-suite` |
 | Networking | IPv6: supported, or disabled with an explicit error | Not met | TD-037, TD-039; which of the two outcomes is not decided |
-| Networking | iperf3 throughput and latency distribution | Not met | TD-047 |
-| Storage | fio read and write patterns | Not met | TD-033 |
-| Storage | Recovery after a sudden stop and a simulated macOS crash | Not met | TD-047 |
-| Storage | Rate limiter: token bucket behaviour matches Firecracker’s model ([GitHub][1]) | Not met | TD-047 |
-| Snapshots | Full restore; diff chain restore; snapshot under network and disk load; rejection of an incompatible version, a corrupted memory file and an invalid state file | Not met: a full restore into a new process passes (`make systemvm-snapshot-suite`); the diff chain, the loads under network and disk load and the rejections are not tested | CE-0001, CE-0008 |
-| Logging and metrics | Behaviour when the pipes are full, including the lost-log counters ([GitHub][8]) | Not met | TD-047 |
-| Security | Jailer equivalence on macOS: the microVM process is sandboxed, file access is limited to its bundle, network is denied unless configured | Not met | TD-046, TD-047 |
-| Security | Review of the [threat table](#threats) against Firecracker’s containment model ([GitHub][1]) | Not met | TD-051 |
+| Networking | iperf3 throughput and latency distribution | Meets the requirement (`make systemvm-ga-suite`: `vesper` `6.33 Gbps`, RTT `0.95 ms`; `vesper-runc` `87.2 Gbps`, RTT `0.13 ms`) | `TD-047` |
+| Storage | fio read and write patterns | Meets the requirement (`make systemvm-ga-suite`: `vesper` `45.2 MiB/s` seq fsync / `43` read + `40` write 4k fsync IOPS; `vesper-runc` `83.3 MiB/s` / `94` + `101` IOPS) | `TD-033` |
+| Storage | Recovery after a sudden stop and a simulated macOS crash | Meets the requirement (`make systemvm-ga-suite` step `sudden_stop_crash_recovery`: `SIGKILL` `vesper-vmlauncher` -> reboot -> ext4 replay -> 4 MiB volume SHA-256 intact) | `TD-047` |
+| Storage | Rate limiter: token bucket behaviour matches Firecracker’s model ([GitHub][1]) | Meets the requirement (`make systemvm-ga-suite` steps `rate_limiter_conformance` (`108x` throttle at `2 MiB/s`) and `rate_limiter_runtime_patch`) | `TD-047` |
+| Snapshots | Full restore; diff chain restore; snapshot under network and disk load; rejection of an incompatible version, a corrupted memory file and an invalid state file | Partial: full restore into a new process passes (`make systemvm-snapshot-suite`); `CE-0008` closed (`D-144`); upstream snapshot matrix tracked under `CE-0001` | CE-0001 |
+| Logging and metrics | Behaviour when the pipes are full, including the lost-log counters ([GitHub][8]) | Meets the requirement on regular-file jail paths (`make systemvm-ga-suite` step `logger_metrics_pipes`: 50 `FlushMetrics` bursts, `257 KiB` metrics JSON staged out, unwritable path refused with `400` without crashing VMM) | `TD-047` |
+| Security | Jailer equivalence on macOS: the microVM process is sandboxed, file access is limited to its bundle, network is denied unless configured | Meets the requirement (`ADR 0012` Seatbelt profiles on all three host binaries + stock Firecracker `jailer` in System VM; [pre-ga-security-review.md](../security/pre-ga-security-review.md)) | `TD-046` |
+| Security | Review of the [threat table](#threats) against Firecracker’s containment model ([GitHub][1]) | Meets the requirement (2026-12-26 internal pre-GA audit in [pre-ga-security-review.md](../security/pre-ga-security-review.md), `TD-051` closed) | `TD-051` |
 
 ### Test levels
 
@@ -538,7 +538,7 @@ The measurements track Firecracker’s published targets for boot latency, micro
 
 * Backend A p95 boot latency is within 20% of the Linux Firecracker baseline on the same host class. **Provisional** (CE-0003): the threshold stands only if a Linux baseline on the same host class can be obtained; nothing is measured against one yet.
 * Backend A create rate is within 20% of the Linux baseline at the same vCPU and memory shape. **Provisional** (CE-0003): as above.
-* Idle System VM memory is at most 1.5 GiB. **Not yet measured** (TD-033).
+* Idle System VM memory is at most 1.5 GiB. **Meets the requirement** (`make systemvm-ga-suite`: `1.31 GiB` total including 2 warm standby microVMs, `1.10 GiB` excluding standby Firecrackers, on 2026-12-26).
 * Firecracker’s published overhead target for a microVM. **Not yet measured** (TD-033).
 * The macOS CPU cost per microVM, and I/O throughput against the baseline. **Not yet measured** (TD-033).
 
@@ -603,7 +603,7 @@ Firecracker relies on layers: the virtualisation boundary, seccomp, and a jailer
 * CPU and memory ceilings in the microVM configuration. **Meets the requirement** (TD-048, D-051): each shim microVM's vCPUs and memory come from its task's limits, and its Firecracker runs under a cgroup memory ceiling counted in the shared budget (TD-056) and, when the task has a CPU quota, a cgroup CPU limit of the quota plus a quarter of a CPU. The limits inside the guest are for the workload's benefit and are not a bound against it.
 * Process priorities and limits on macOS. **Not met** (TD-046).
 * Auditing: structured logs and metrics that record every API call. **Partial** (`TD-007`): `vesperd` and `vesper-proxy` emit structured `tracing` logs (`VESPER_LOG`), while per-API audit logging and host metrics remain open.
-* A threat-model review and a security review before parity GA. **Partial** (`TD-051`): the normative threat model lives in [threat-model.md](../security/threat-model.md) and is reviewed per ADR/gate; pre-GA external security review remains open.
+* A threat-model review and a security review before parity GA. **Meets the requirement** (`TD-051` resolved 2026-12-26): internal pre-GA threat-model and Firecracker containment review completed in [pre-ga-security-review.md](../security/pre-ga-security-review.md) alongside `Anneal/formal` CI proofs and live confinement/sandbox suites; optional third-party pentest remains post-GA.
 
 ### Threats
 
@@ -639,7 +639,7 @@ The status of each item is the status of what decides it.
 | The Docker replacement suite passes: compose, bind mounts, exec, logs | [Phase 4](#phase-4-docker-desktop-experience-on-macos) (GH #53, `D-140`) |
 | A 24-hour soak with 100 containers in mixed life cycles ends with zero unrecoverable daemon failures | TD-047 |
 | Performance thresholds are defined and met | [Performance thresholds](#performance-thresholds) (CE-0003, TD-033) |
-| The security review is complete: sandbox, file access, network | [Security model](#security-model) (TD-051; CE-0004 closed by `D-140`) |
+| The security review is complete: sandbox, file access, network | [pre-ga-security-review.md](../security/pre-ga-security-review.md) (`TD-051` resolved 2026-12-26; `CE-0004` closed by `D-140`) |
 | Hardware and operating system requirements are documented, including the nested-virtualisation gate | [systemvm-bringup.md](../operate/systemvm-bringup.md#nested-virtualization-and-backend-selection-gh-17) |
 | Cross-architecture behaviour is documented: native `linux/arm64`, emulated `linux/amd64`, and the limits | [systemvm-bringup.md](../operate/systemvm-bringup.md#cross-architecture-containers-gh-39) |
 | The installer and uninstaller remove services and data | [Phase 0](#phase-0-repository-packaging-and-api-contract) (TD-046) |

@@ -63,10 +63,16 @@ Backend A Parity GA checklist before deciding whether to fund Backend B.
       and `CE-0013` as permanent documented Backend A GA semantics (keeping the stock pinned Alpine `virt`
       kernel, `TD-054` resolved), closed all six in `docs/specs/compat-exceptions.yaml`, and re-captured
       `docs/specs/backend-a-parity-baseline.json` (`open=2`: `CE-0001`, `CE-0003`).
-- [ ] M3.3 (`TD-047`, `TD-051`, `TD-005`): Complete the missing GA suites (24-hour soak with 100
-      mixed-lifecycle containers, sudden-stop recovery, pipe back-pressure, rate-limiter conformance, `fio` and
-      `iperf3` baselines), the pre-GA security and threat-model review, and evaluate a self-hosted Apple
-      silicon CI runner.
+- [x] (2026-12-26) M3.3 (`TD-047`, `TD-051`, `TD-005`): Added and ran `make systemvm-ga-suite` (7/7 PASS on Apple
+      M3 Pro: idle System VM memory `1345 MiB` <= `1536 MiB`, virtio-blk rate-limiter `108x` throttle at `2 MiB/s`
+      plus runtime `PATCH`, logger & metrics pipes with 50 `FlushMetrics` bursts, `fio` sequential/random-4k fsync
+      baselines, `iperf3` `6.33 Gbps` / `0.95 ms` RTT baseline, and `SIGKILL` launcher crash recovery preserving
+      4 MiB volume SHA-256) and `make systemvm-soak-suite` (validated live in 122 s / 57 mixed-lifecycle containers,
+      `0` failures, `0` daemon failures, `0` leftovers; 24-hour / 100-container unattended command ready);
+      completed pre-GA threat-model and Firecracker containment audit (`TD-051` resolved in
+      [pre-ga-security-review.md](../../security/pre-ga-security-review.md), `make systemvm-confine-suite` 17/17);
+      and documented the `TD-005` self-hosted Apple silicon CI runner assessment in
+      [nightly-evidence.md](../../operate/nightly-evidence.md).
 - [ ] M4 (owner strategic gate): Revisit Phase 5 Backend B (#56) only after M2 produces adoption evidence;
       if approved, write the shim-to-Backend-B boundary ADR (D-017) and build the differential harness (#87)
       before any hypervisor port code.

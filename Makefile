@@ -5,7 +5,7 @@ CYCLES ?= 50
 .PHONY: lint build systemvm-upstream-suite third-party-notices third-party-notices-check test contract-generate contract-check contract-test surface-matrix-generate \
 	surface-matrix-check behavior-matrix-generate behavior-matrix-check \
 	validate-entitlements dev-up dev-down vmlauncher-build systemvm-fetch systemvm-overlay systemvm-prepare systemvm-build systemvm-launch-config \
-	systemvm-boot-smoke systemvm-up systemvm-down systemvm-control-suite systemvm-services-suite systemvm-trivial-image docker-up docker-down docker-builder-up docker-builder-down systemvm-builder-suite docker-smoke docker-conformance ports-suite binds-suite data-disk-suite share-notify-selftest share-watch-selftest systemvm-up-shares dns-suite workflow-suite crossarch-suite ctr-conformance ctr-conformance-check ctr-conformance-loop systemvm-reliability systemvm-microvm-suite systemvm-rootfs-suite systemvm-workload-suite systemvm-parity-baseline parity-baseline-check shim-build shim-test systemvm-exec-suite systemvm-shim-suite systemvm-bundle-suite systemvm-restart-suite systemvm-launchapi-suite systemvm-vesperd-suite systemvm-up-snapshot systemvm-snapshot-suite systemvm-replay-suite systemvm-replay-publish behavior-replay-check systemvm-egress-suite systemvm-bounds-suite systemvm-sharenet-suite systemvm-confine-suite systemvm-unfs-suite systemvm-microvm-shares-suite systemvm-microvm-binds-suite systemvm-microvm-size-suite systemvm-docker-microvm-suite launcher-config-contract sign nightly phase4-vesper docker-microvm-measure vesper-default-gate vesper-overcommit-check compose-corpus
+	systemvm-boot-smoke systemvm-up systemvm-down systemvm-control-suite systemvm-services-suite systemvm-trivial-image docker-up docker-down docker-builder-up docker-builder-down systemvm-builder-suite docker-smoke docker-conformance ports-suite binds-suite data-disk-suite share-notify-selftest share-watch-selftest systemvm-up-shares dns-suite workflow-suite crossarch-suite ctr-conformance ctr-conformance-check ctr-conformance-loop systemvm-reliability systemvm-microvm-suite systemvm-rootfs-suite systemvm-workload-suite systemvm-parity-baseline parity-baseline-check shim-build shim-test systemvm-exec-suite systemvm-shim-suite systemvm-bundle-suite systemvm-restart-suite systemvm-launchapi-suite systemvm-vesperd-suite systemvm-up-snapshot systemvm-snapshot-suite systemvm-replay-suite systemvm-replay-publish behavior-replay-check systemvm-egress-suite systemvm-bounds-suite systemvm-sharenet-suite systemvm-confine-suite systemvm-unfs-suite systemvm-microvm-shares-suite systemvm-microvm-binds-suite systemvm-microvm-size-suite systemvm-docker-microvm-suite systemvm-ga-suite systemvm-soak-suite launcher-config-contract sign nightly phase4-vesper docker-microvm-measure vesper-default-gate vesper-overcommit-check compose-corpus
 
 build:
 	$(CARGO) build --bins
@@ -361,6 +361,15 @@ systemvm-microvm-size-suite:
 # ADR 0011 slice 2: docker run --runtime vesper on the default bridge (needs make systemvm-up && make docker-up).
 systemvm-docker-microvm-suite:
 	bash scripts/systemvm/docker-microvm-suite.sh
+
+# M3.3 / TD-047: rate-limiter conformance, logger/metrics pipes, idle System VM memory, fio & iperf3 baselines,
+# and sudden-stop crash recovery (needs make systemvm-up-snapshot && make docker-up).
+systemvm-ga-suite:
+	bash scripts/systemvm/ga-verify-suite.sh
+
+# M3.3 / TD-047: mixed-lifecycle soak harness (defaults: SOAK_DURATION_S=86400, SOAK_CONTAINERS=100).
+systemvm-soak-suite:
+	bash scripts/systemvm/soak-suite.sh
 
 # Path policy of the guest's share notification sink (GH #150); runs without a System VM.
 share-notify-selftest:

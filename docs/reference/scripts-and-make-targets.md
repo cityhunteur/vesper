@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-26
 page_type: reference
 audience: contributors
 ---
@@ -57,7 +57,7 @@ Lookup table for `Makefile` targets and operational scripts under `scripts/`. No
 | `make systemvm-shim-suite`, `make systemvm-bundle-suite`, `make systemvm-restart-suite`, `make systemvm-exec-suite`, `make ctr-conformance` | `containerd-shim-vesper-v2` task lifecycle, layer cache, restart resilience, exec/TTY, and ctr conformance |
 | `make docker-smoke`, `make docker-conformance`, `make ports-suite`, `make binds-suite`, `make data-disk-suite`, `make dns-suite`, `make workflow-suite`, `make crossarch-suite` | macOS Docker UX, published ports, virtio-fs binds, persistent data disk, DNS, workflows, and amd64 emulation |
 | `make systemvm-confine-suite`, `make systemvm-unfs-suite`, `make systemvm-microvm-shares-suite`, `make systemvm-microvm-binds-suite`, `make systemvm-microvm-size-suite` | Container confinement (`ADR 0010`), `vesper-unfs` sandbox escapes, microVM shares, and guest sizing |
-| `make systemvm-docker-microvm-suite`, `make systemvm-builder-suite`, `make vesper-overcommit-check`, `make vesper-default-gate`, `make systemvm-upstream-suite`, `make nightly` | Docker `--runtime vesper` suite (34 steps), BuildKit builder suite, overcommit protection, G1–G3 gate, upstream Firecracker suite, and nightly bundle |
+| `make systemvm-docker-microvm-suite`, `make systemvm-builder-suite`, `make vesper-overcommit-check`, `make vesper-default-gate`, `make systemvm-ga-suite`, `make systemvm-soak-suite`, `make systemvm-upstream-suite`, `make nightly` | Docker `--runtime vesper` suite (34 steps), BuildKit builder suite, overcommit protection, G1–G3 gate, pre-GA rate-limiter/pipes/crash/fio/iperf3 suite, mixed-lifecycle soak harness, upstream Firecracker suite, and nightly bundle |
 
 ## Scripts directory map
 
@@ -66,6 +66,8 @@ Lookup table for `Makefile` targets and operational scripts under `scripts/`. No
 | `scripts/ci/` | `validate-entitlements.sh` (plist syntax via `plutil` or key validation via Python `plistlib`), `nightly_evidence.py` (`--self-test` in CI) |
 | `scripts/harness/` | Python sensors (`check_structure.py`, `compute_quality_score.py`, `janitor_scan.py`) and Bash bundle helpers (`init_issue_run.sh`, `collect_verification_bundle.sh`). Note: documentation link and front-matter checks live solely in `harness/check_docs.py` (`TD-012`). |
 | `scripts/licenses/` | `third_party_notices.py` (Python 3.11+ stdlib; reads `cargo tree` and `go list -deps` in `shim/`) |
+| `scripts/linux-ref/` | GCP `c4a-highmem-96-metal` Linux aarch64 KVM reference runner (`run-gcp-ref.sh`, `remote-run.sh`) and outcome comparator (`compare-linux-ref.py`, `--self-test`) for `CE-0001`/`CE-0003` |
 | `scripts/macos/` | `dev-up.sh`, `dev-down.sh`, `build-vmlauncher.sh`, `sign.sh`, `share-watch-selftest.sh`, `launcher-config-contract.sh`, `launcher-sandbox-probe.sh`, `sandbox-spike/run.sh` |
+| `scripts/release/` | Release tarball builder with hardened-runtime ad-hoc or Apple Developer ID signing and optional `notarytool` notarisation (`build-release.sh`) |
 | `scripts/systemvm/` | Image/package fetchers (`fetch-image.sh`, `fetch-packages.sh`, `unpack-zboot.py`, `resolve-apks.py`), overlay builder (`build-overlay.sh`, `build-initramfs.py`, `build-shim.sh`, `build-unfs3.sh`), VM/Docker lifecycle (`up.sh`, `down.sh`, `docker-up.sh`, `docker-down.sh`, `builder-up.sh`, `builder-down.sh`), suites, and `upstream-suite/` (`run.sh`, `collect.py`) |
 | `scripts/update-issue-checklists.sh` | One-shot GitHub issue checklist appender (no dry-run; mutates GitHub issues via `gh`) |

@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-26
 page_type: how-to
 audience: operators
 ---
@@ -78,6 +78,13 @@ with the paths changed, in `~/Library/LaunchAgents/dev.vesper.nightly.plist`, an
 A scheduled run does not publish: a person reviews `run/nightly/<time>/bundle` and publishes with `PUBLISH=1`. The
 host binaries refuse to start under a sandboxed parent (ADR 0012); a launchd agent is not sandboxed. The Mac must be
 awake at that time, and the System VM and Docker socket are restarted by the run.
+
+## Self-hosted Apple silicon CI runner assessment (TD-005)
+
+GitHub-hosted macOS runners run inside nested-virtualisation-disabled VMs, so remote CI cannot boot the System VM. Moving runtime verification from developer-hardware nightly bundles to remote CI requires a self-hosted Apple M3+ macOS runner.
+
+- **Security boundary on a public repository**: never attach a persistent self-hosted runner to `pull_request` triggers from forks, because untrusted PR code executes with the runner's macOS user privileges. Restrict any self-hosted macOS workflow to `push` on `main`, `schedule`, and `workflow_dispatch`, and run the runner under a dedicated unprivileged macOS user with no Developer ID certificates, SSH keys, or cloud credentials in its keychain.
+- **Recommended operating model**: until dedicated ephemeral Apple silicon runner hardware (e.g. Tart/Orka or a dedicated M3+ Mac mini) is provisioned, keep the `make nightly PUBLISH=1` workflow with `scripts/ci/nightly_evidence.py` freshness and runtime-commit drift checks as the primary System VM verification gate, and treat self-hosted remote CI as an optional post-GA operational upgrade.
 
 ## Limits
 
