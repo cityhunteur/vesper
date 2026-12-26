@@ -96,11 +96,12 @@ exceptions:
     issue: 156
     expiry_date: "2027-03-31"
     target_release: parity-ga
-    status: open
+    status: closed
     approved_by: cityhunteur
-    approved_on: "2026-11-12"
+    approved_on: "2026-12-26"
     description: >-
-      vesperd --backend systemvm (ADR 0007 slice 4) relays bytes to Firecracker v1.16.0 under bounds that
+      Closed (2026-12-26, owner M3.2 GA sign-off D-144): accepted as permanent documented Backend A GA
+      semantics. vesperd --backend systemvm (ADR 0007 slice 4) relays bytes to Firecracker v1.16.0 under bounds that
       Firecracker itself does not have, and a client can observe them. (1) A connection with no request
       waiting is closed, with no bytes, after 120 s without a byte; Firecracker keeps an idle connection
       open (micro_http has no idle timeout; measured: a direct connection still answered after 125 s).
@@ -112,18 +113,18 @@ exceptions:
       Firecracker accepts 10 and answers the 11th to 16th with its own 503 "Too many open connections",
       which vesperd passes through. (4) vesperd's own failures are connection-level: when the bridge, the
       agent or FCAPI fails or does not answer within 5 s, the client connection is closed with no bytes
-      where Firecracker would have answered. Every HTTP byte on the socket is Firecracker's own. Resolve
-      by confirming or removing each bound at the parity-GA review; the 120 s ceiling is about 50 times
-      the slowest create measured at the default memory ceiling.
+      where Firecracker would have answered. Every HTTP byte on the socket is Firecracker's own.
   - id: CE-0008
     owner: cityhunteur
     issue: 156
     expiry_date: "2027-03-31"
     target_release: parity-ga
-    status: open
+    status: closed
     approved_by: cityhunteur
-    approved_on: "2026-11-12"
+    approved_on: "2026-12-26"
     description: >-
+      Closed (2026-12-26, owner M3.2 GA sign-off D-144): accepted as permanent documented Backend A GA
+      semantics (clients write new snapshots to fresh jail paths; hard-linked store files stay immutable).
       vesperd --stage (ADR 0007 section 5, slice 5) hard-links a snapshot memory or vmstate file from the
       store into a fresh jail, owned by root and read-only, so that one store copy serves several restores
       and a microVM cannot change it. Firecracker's PUT /snapshot/create opens its targets for writing with
@@ -131,18 +132,19 @@ exceptions:
       with Firecracker's own 400 "Cannot perform open on the snapshot backing file: Permission denied (os
       error 13)" (or "memory backing file"), where upstream would overwrite the file. A create onto any other
       path in the jail behaves as upstream. Measured by make systemvm-snapshot-suite, step
-      create_onto_linked_file_fails. Resolve by accepting it at the parity-GA review (a client writes a new
-      snapshot to new paths), or by copying instead of linking.
+      create_onto_linked_file_fails.
   - id: CE-0009
     owner: cityhunteur
     issue: 156
     expiry_date: "2027-03-31"
     target_release: parity-ga
-    status: open
+    status: closed
     approved_by: cityhunteur
-    approved_on: "2026-11-12"
+    approved_on: "2026-12-26"
     description: >-
-      On vesperd --backend systemvm (ADR 0007), every path in an API request (kernel_image_path, initrd_path,
+      Closed (2026-12-26, owner M3.2 GA sign-off D-144): accepted as permanent documented Backend A GA
+      semantics (matching upstream jailer chroot-relative path contracts). On vesperd --backend systemvm
+      (ADR 0007), every path in an API request (kernel_image_path, initrd_path,
       path_on_host, snapshot_path, mem_backend.backend_path, mem_file_path, log_path, metrics_path,
       serial_out_path, uds_path, vsock_override.uds_path) names a file in the microVM's jail, not on the macOS
       host, because Firecracker runs under the jailer inside the System VM. The kernel is /Image and the
@@ -150,8 +152,7 @@ exceptions:
       Firecracker itself (sockets, snapshots, logs). Responses that echo a path echo the jail path. Measured
       by make systemvm-replay-suite (ADR 0007 slice 6): the 173 behaviour-matrix scripts run with {root}
       empty, so every path is a jail path, and the paths in GET /vm/config and in error messages match the
-      matrix with the root removed. Resolve by accepting it at the parity-GA review (a Firecracker client
-      that uses the jailer already sends chroot-relative paths), or by translating host paths in vesperd.
+      matrix with the root removed.
   - id: CE-0010
     owner: cityhunteur
     issue: 156
@@ -174,10 +175,13 @@ exceptions:
     issue: 156
     expiry_date: "2027-03-31"
     target_release: parity-ga
-    status: open
+    status: closed
     approved_by: cityhunteur
-    approved_on: "2026-11-22"
+    approved_on: "2026-12-26"
     description: >-
+      Closed (2026-12-26, owner M3.2 GA sign-off D-144): accepted as permanent documented Backend A GA
+      semantics; Backend A keeps the stock pinned Alpine virt kernel (no custom microVM kernel) and supports
+      the File snapshot memory backend while Uffd returns Firecracker's own 400 error.
       PUT /snapshot/load with mem_backend.backend_type Uffd cannot work on Backend A: the System VM's Alpine virt
       kernel (6.12.115-0-virt, boot/config in the pinned ISO) has CONFIG_USERFAULTFD unset, and Alpine's linux-lts
       for aarch64 (3.22-stable, 6.12.118) does not enable it either, so Firecracker cannot create the userfaultfd.
@@ -185,38 +189,38 @@ exceptions:
       snapshot: Failed to load guest memory: Error creating guest memory from uffd: Failed to UFFD object: System
       error"}, and the Firecracker process then ends, as upstream after a failed load, so vesperd exits. Measured by
       make systemvm-snapshot-suite step uffd_load_refused (2026-11-22). The File backend works (load_and_resume).
-      The owner approved this exception in D-066. Resolve by a System VM kernel with userfaultfd (a kernel or
-      packaging change, which the owner must approve), or by accepting it at the parity-GA review.
   - id: CE-0012
     owner: cityhunteur
     issue: 156
     expiry_date: "2027-03-31"
     target_release: parity-ga
-    status: open
+    status: closed
     approved_by: cityhunteur
-    approved_on: "2026-11-22"
+    approved_on: "2026-12-26"
     description: >-
+      Closed (2026-12-26, owner M3.2 GA sign-off D-144): accepted as permanent documented Backend A GA
+      semantics (lease-scoped vesperd microVM lifecycle without reattach).
       On vesperd --backend systemvm (ADR 0007 section 4) a microVM ends when its vesperd ends, SIGKILL included,
       and when the System VM stops, because its lease is vesperd's connection to the agent; upstream a microVM
       ends only with its own Firecracker process. Neither side has reattach: a new vesperd cannot take over a
       running microVM, and at boot vesper-services removes every vesperd jail. A client that keeps a microVM
       through a restart of its control process, or of the System VM, cannot do so here. Measured by make
-      systemvm-vesperd-suite step sigkill_removes_microvm. The owner approved this exception in D-066. Resolve by
-      accepting it at the parity-GA review, or by a detached lease that a later vesperd can claim.
+      systemvm-vesperd-suite step sigkill_removes_microvm.
   - id: CE-0013
     owner: cityhunteur
     issue: 156
     expiry_date: "2027-03-31"
     target_release: parity-ga
-    status: open
+    status: closed
     approved_by: cityhunteur
-    approved_on: "2026-11-23"
+    approved_on: "2026-12-26"
     description: >-
+      Closed (2026-12-26, owner M3.2 GA sign-off D-144): accepted as permanent documented semantics for the
+      non-GA --backend model development surface (ADR 0012 Seatbelt sandbox).
       On vesperd --backend model (the in-memory development surface, ADR 0007 item 9) a request opens host paths
       (kernel, initrd, drives, pmem, logger and metrics files) only under the --host-root directories, by default
       the working directory and the per-user temporary directory macOS assigns, because vesperd runs under its own seatbelt profile (ADR 0012). A path
       outside them gets the error envelope Firecracker gives for a path it cannot open, with "Operation not
       permitted (os error 1)"; upstream Firecracker opens any path its process may open. Measured by cargo test
       --test vesperd_sandbox (the_model_backend_opens_host_paths_only_under_its_host_roots). The System VM backend
-      is not changed: its paths name files in the microVM's jail (CE-0009). This follows from the owner's approval
-      of the sandbox in D-066 (D-081). Resolve by accepting it at the parity-GA review.
+      is not changed: its paths name files in the microVM's jail (CE-0009).

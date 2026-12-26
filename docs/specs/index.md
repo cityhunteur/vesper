@@ -1,7 +1,7 @@
 ---
 status: verified
 owner: cityhunteur
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-26
 ---
 
 # Specifications and baselines
@@ -18,9 +18,9 @@ Both Markdown documents are `status: draft`. The design states requirements and 
 | [formal/](formal/index.md) | Self-contained, proof-ready formal specifications (Tier 1 to Tier 4: `docker-ro`, `memadmit`, `authz`, `volumes`, `ports-and-proxy`, `vesperd-api`, `unfs-shares`, `shim-and-warmpool`) for TLA+, Lean 4, Kani, and Verus | formal verification engineers, auditors |
 | [firecracker-feature-parity.md](firecracker-feature-parity.md) | Parity matrix (draft; route and field level) and the GitHub issue eval audit with successor issues | humans, milestone reports |
 | [design-v0.baselines.lock.yaml](design-v0.baselines.lock.yaml) | Pinned upstream revisions for Firecracker, containerd and Apple Containerization, plus required parity metadata keys | `vesperd`, `baselinectl` (`src/baseline.rs`) |
-| [backend-a-parity-baseline.json](backend-a-parity-baseline.json) | Committed Backend A parity and performance capture (GH #21): lock revisions, Firecracker release and API version, compat exception summary, 19 conformance checks, two performance runs. Re-captured on 2026-12-11 at the v1.16.0 pin `d83d72b` (`517dd90`, boot p50 260 ms, `CE-0002` and `CE-0004` closed). | `make parity-baseline-check`; `Parity Baseline` workflow validates and publishes it |
+| [backend-a-parity-baseline.json](backend-a-parity-baseline.json) | Committed Backend A parity and performance capture (GH #21): lock revisions, Firecracker release and API version, compat exception summary, 19 conformance checks, two performance runs. Re-captured on 2026-12-26 at the v1.16.0 pin `d83d72b` (`CE-0007`..`CE-0009`, `CE-0011`..`CE-0013` closed by `D-144`). | `make parity-baseline-check`; `Parity Baseline` workflow validates and publishes it |
 | [ctr-conformance-baseline.json](ctr-conformance-baseline.json) | Committed ctr conformance capture for the Vesper runtime (GH #26): lock revisions, 75 steps in four suites (`shim` 22, `bundle` 15, `restart` 18, `exec` 20), checklist mapping (14 items including `exec_ports_reused`); re-captured on 2026-12-11 at the v1.16.0 pin `d83d72b`. | `make ctr-conformance-check`; `ctr Conformance` workflow validates and publishes it |
-| [compat-exceptions.yaml](compat-exceptions.yaml) | Registry of allowed behaviour deviations before GA (`CE-0001`, `CE-0003`, `CE-0007`, `CE-0008`, `CE-0009`, `CE-0011`, `CE-0012`, `CE-0013` open, expiry 2027-03-31; `CE-0002` closed by GH #162, `CE-0004` closed by `D-140`, `CE-0006` closed by `D-063`, `CE-0010` closed by `D-027`) | `compatexctl` (`src/compat.rs`) |
+| [compat-exceptions.yaml](compat-exceptions.yaml) | Registry of allowed behaviour deviations before GA (`CE-0001`, `CE-0003` open, expiry 2027-03-31; `CE-0002` closed by GH #162, `CE-0004` closed by `D-140`, `CE-0006` closed by `D-063`, `CE-0010` closed by `D-027`, `CE-0007`..`CE-0009` and `CE-0011`..`CE-0013` closed as permanent Backend A GA semantics by `D-144`) | `compatexctl` (`src/compat.rs`) |
 | [firecracker-api-baseline-captures.yaml](firecracker-api-baseline-captures.yaml) | Empty placeholder (`captures: []`) for matrix-backed placeholder routes; no route uses it and generation requires it to stay empty | `baselinectl` (`src/api_matrix.rs`) |
 | [firecracker-api-behavior-captures.yaml](firecracker-api-behavior-captures.yaml) | Upstream evidence for route-level status and error behaviour (173 cases across 38 operations) | `baselinectl` (`src/api_behavior_matrix.rs`) |
 | [firecracker-api-behavior-replay.yaml](firecracker-api-behavior-replay.yaml) | Executable request scripts for all 173 behaviour-matrix cases (`tests/api_replay.rs`, `make systemvm-replay-suite`) | `src/api_replay.rs`, `systemvmctl control replay-suite` |

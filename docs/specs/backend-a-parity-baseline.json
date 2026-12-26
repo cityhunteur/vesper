@@ -1,9 +1,9 @@
 {
  "schema_version": 1,
- "generated_at": "2026-12-11T15:23:44Z",
+ "generated_at": "2026-12-26T11:19:10Z",
  "host": {
   "description": "macOS 27.2.1 / Apple M3 Pro",
-  "commit": "517dd90"
+  "commit": "29f59a9"
  },
  "baseline": {
   "firecracker": {
@@ -51,17 +51,11 @@
   }
  ],
  "compat_exceptions": {
-  "open": 8,
-  "closed": 4,
+  "open": 2,
+  "closed": 10,
   "open_ids": [
    "CE-0001",
-   "CE-0003",
-   "CE-0007",
-   "CE-0008",
-   "CE-0009",
-   "CE-0011",
-   "CE-0012",
-   "CE-0013"
+   "CE-0003"
   ],
   "entries": [
    {
@@ -104,21 +98,21 @@
     "issue": "156",
     "expiry_date": "2027-03-31",
     "target_release": "parity-ga",
-    "status": "open"
+    "status": "closed"
    },
    {
     "id": "CE-0008",
     "issue": "156",
     "expiry_date": "2027-03-31",
     "target_release": "parity-ga",
-    "status": "open"
+    "status": "closed"
    },
    {
     "id": "CE-0009",
     "issue": "156",
     "expiry_date": "2027-03-31",
     "target_release": "parity-ga",
-    "status": "open"
+    "status": "closed"
    },
    {
     "id": "CE-0010",
@@ -132,21 +126,21 @@
     "issue": "156",
     "expiry_date": "2027-03-31",
     "target_release": "parity-ga",
-    "status": "open"
+    "status": "closed"
    },
    {
     "id": "CE-0012",
     "issue": "156",
     "expiry_date": "2027-03-31",
     "target_release": "parity-ga",
-    "status": "open"
+    "status": "closed"
    },
    {
     "id": "CE-0013",
     "issue": "156",
     "expiry_date": "2027-03-31",
     "target_release": "parity-ga",
-    "status": "open"
+    "status": "closed"
    }
   ]
  },
@@ -157,7 +151,7 @@
    {
     "name": "launch",
     "ok": true,
-    "detail": "LAUNCHED vesper-parity pid=6276 boot_ms=260 prep_ms=40 mode=cold"
+    "detail": "LAUNCHED vesper-parity pid=17346 boot_ms=310 prep_ms=60 mode=cold"
    },
    {
     "name": "version",
@@ -257,20 +251,20 @@
     "boot_p50_ms": 260.0,
     "boot_p95_ms": 260.0,
     "boot_max_ms": 260.0,
-    "cycle_p50_ms": 300.0,
-    "create_rate_per_min": 186.9,
-    "wall_ms": 6420.0,
+    "cycle_p50_ms": 310.0,
+    "create_rate_per_min": 183.2,
+    "wall_ms": 6550.0,
     "failures": 0.0,
     "n": 20,
     "ok": true
    },
    {
     "boot_p50_ms": 260.0,
-    "boot_p95_ms": 260.0,
-    "boot_max_ms": 260.0,
-    "cycle_p50_ms": 300.0,
-    "create_rate_per_min": 187.2,
-    "wall_ms": 6410.0,
+    "boot_p95_ms": 270.0,
+    "boot_max_ms": 270.0,
+    "cycle_p50_ms": 310.0,
+    "create_rate_per_min": 183.5,
+    "wall_ms": 6540.0,
     "failures": 0.0,
     "n": 20,
     "ok": true

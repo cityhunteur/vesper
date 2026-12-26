@@ -59,9 +59,10 @@ Backend A Parity GA checklist before deciding whether to fund Backend B.
       [2026-11-12-CE0003-linux-reference-run.md](2026-11-12-CE0003-linux-reference-run.md) on GCP
       `c4a-highmem-96-metal` to produce the official Linux aarch64 KVM pass set and baseline (`CE-0003`,
       `CE-0001`).
-- [ ] M3.2 (owner decision): Decide GA disposition of `CE-0007`, `CE-0008`, `CE-0009`, `CE-0011`, `CE-0012`,
-      and `CE-0013` before 2027-03-31, including whether to adopt a dedicated pinned microVM kernel
-      (`CE-0011`, `TD-033`, `TD-120`).
+- [x] (2026-12-26) M3.2 (owner decision `D-144`): Accepted `CE-0007`, `CE-0008`, `CE-0009`, `CE-0011`, `CE-0012`,
+      and `CE-0013` as permanent documented Backend A GA semantics (keeping the stock pinned Alpine `virt`
+      kernel, `TD-054` resolved), closed all six in `docs/specs/compat-exceptions.yaml`, and re-captured
+      `docs/specs/backend-a-parity-baseline.json` (`open=2`: `CE-0001`, `CE-0003`).
 - [ ] M3.3 (`TD-047`, `TD-051`, `TD-005`): Complete the missing GA suites (24-hour soak with 100
       mixed-lifecycle containers, sudden-stop recovery, pipe back-pressure, rate-limiter conformance, `fio` and
       `iperf3` baselines), the pre-GA security and threat-model review, and evaluate a self-hosted Apple
@@ -105,6 +106,12 @@ Backend A Parity GA checklist before deciding whether to fund Backend B.
 
 ## Decision Log
 
+- Decision: Accept `CE-0007`, `CE-0008`, `CE-0009`, `CE-0011`, `CE-0012`, and `CE-0013` as permanent documented
+  Backend A GA semantics and keep the stock pinned Alpine `virt` kernel (`D-144`).
+  Rationale: All six represent intentional safety/operational boundaries (`ADR 0007`, `ADR 0012`, `ADR 0002`);
+  keeping the stock kernel avoids a separate custom kernel build pipeline while `File` snapshots and warm
+  microVMs meet GA targets. Only `CE-0001` and `CE-0003` remain open pending the Linux aarch64 KVM run (`M3.1`).
+  Date/Author: 2026-12-26, cityhunteur (owner).
 - Decision: Defer Phase 5 Backend B (#56) behind M1 to M3 rather than starting a Hypervisor.framework port
   immediately (D-143).
   Rationale: Backend B is larger than Phases 0 to 4 combined, still lacks the shim-boundary ADR (D-017) and
