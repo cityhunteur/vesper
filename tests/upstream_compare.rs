@@ -205,15 +205,19 @@ fn every_class_is_tracked_by_an_open_row() {
                 class["id"]
             );
         } else {
-            // The tracker's last column is the status: open, open (narrowed) or resolved.
+            // The tracker's last column is the status: open, open (narrowed), resolved, or
+            // resolved (accepted deviation, D-nnn) when an owner decision permanently accepts the
+            // Backend A difference rather than fixing it (e.g. TD-054 / D-144).
             let status = debt
                 .lines()
                 .find(|l| l.starts_with(&format!("| {id} |")))
                 .and_then(|r| r.trim_end().trim_end_matches('|').rsplit('|').next())
                 .map(str::trim);
             assert!(
-                status.is_some_and(|s| s.starts_with("open")),
-                "class {:?}: {id} must be an open tech-debt row, is {status:?}",
+                status.is_some_and(|s| {
+                    s.starts_with("open") || s.starts_with("resolved (accepted deviation, D-")
+                }),
+                "class {:?}: {id} must be an open or accepted-deviation tech-debt row, is {status:?}",
                 class["id"]
             );
         }
