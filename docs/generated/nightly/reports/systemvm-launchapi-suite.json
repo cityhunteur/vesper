@@ -11,14 +11,14 @@
     {
       "name": "launch",
       "ok": true,
-      "detail": "READY vesper-launchapi pid=7062 firecracker_version=1.16.0",
-      "elapsed_ms": 167
+      "detail": "READY vesper-launchapi pid=6978 firecracker_version=1.16.0",
+      "elapsed_ms": 171
     },
     {
       "name": "duplicate_id_refused",
       "ok": true,
       "detail": "LAUNCHAPI vesper-launchapi: busy vesper-launchapi",
-      "elapsed_ms": 36
+      "elapsed_ms": 37
     },
     {
       "name": "fcapi_get_not_started",
@@ -30,19 +30,19 @@
       "name": "boot_through_api",
       "ok": true,
       "detail": "PUT /machine-config, PUT /boot-source, PUT /actions InstanceStart -> 204 on one keep-alive connection",
-      "elapsed_ms": 42
+      "elapsed_ms": 40
     },
     {
       "name": "get_root_running",
       "ok": true,
       "detail": "GET / -> 200 {\"id\":\"vesper-launchapi\",\"state\":\"Running\",\"vmm_version\":\"1.16.0\",\"app_name\":\"Firecracker\"}",
-      "elapsed_ms": 24
+      "elapsed_ms": 25
     },
     {
       "name": "guest_boots",
       "ok": true,
       "detail": "the guest init printed VESPER-MICROVM-OK on the serial console",
-      "elapsed_ms": 1529
+      "elapsed_ms": 1520
     },
     {
       "name": "jailer_isolation",
@@ -54,7 +54,7 @@
       "name": "fcapi_refuses_bad_and_unknown_ids",
       "ok": true,
       "detail": "FCAPI ../x: bad id; FCAPI vesper-launchapi-none: no vesperd microVM vesper-launchapi-none",
-      "elapsed_ms": 43
+      "elapsed_ms": 41
     },
     {
       "name": "fcparity_refuses_bad_id",
@@ -65,56 +65,56 @@
     {
       "name": "shim_namespace_separate",
       "ok": true,
-      "detail": "shim LAUNCHED vesper-launchapi pid= boot_ms=310 prep_ms=40 mode=cold; shim cleanup CLEAN vesper-launchapi; vesperd microVM still RUNNING vesper-launchapi pid=7062 holder=6933",
-      "elapsed_ms": 373
+      "detail": "shim LAUNCHED vesper-launchapi pid= boot_ms=310 prep_ms=30 mode=cold; shim cleanup CLEAN vesper-launchapi; vesperd microVM still RUNNING vesper-launchapi pid=6978 holder=6849",
+      "elapsed_ms": 372
     },
     {
       "name": "teardown_lease_closed",
       "ok": true,
-      "detail": "lease closed; jail, cgroup, record and process gone in 530 ms",
-      "elapsed_ms": 530
+      "detail": "lease closed; jail, cgroup, record and process gone in 522 ms",
+      "elapsed_ms": 522
     },
     {
       "name": "reused_id_after_teardown",
       "ok": true,
-      "detail": "relaunched vesper-launchapi pid=8005 178 ms after the lease closed (0 ERR busy while the old jail was removed)",
-      "elapsed_ms": 378
+      "detail": "relaunched vesper-launchapi pid=7926 170 ms after the lease closed (0 ERR busy while the old jail was removed)",
+      "elapsed_ms": 354
     },
     {
       "name": "cleanup_reused_id",
       "ok": true,
-      "detail": "ABSENT vesper-launchapi after 533 ms",
-      "elapsed_ms": 533
+      "detail": "ABSENT vesper-launchapi after 524 ms",
+      "elapsed_ms": 524
     },
     {
       "name": "teardown_firecracker_killed",
       "ok": true,
-      "detail": "SIGKILL to pid 8245; the agent closed the lease after 1048 ms; clean 7 ms later",
-      "elapsed_ms": 1255
+      "detail": "SIGKILL to pid 8166; the agent closed the lease after 1028 ms; clean 7 ms later",
+      "elapsed_ms": 1229
     },
     {
       "name": "teardown_lease_shell_killed_reaped",
       "ok": true,
-      "detail": "KILLED-HOLDER vesper-launchapi-reap pid=8348; Firecracker pid 8481 outlived it until the periodic reaper closed the lease after 5925 ms; clean 6 ms later",
-      "elapsed_ms": 6110
+      "detail": "KILLED-HOLDER vesper-launchapi-reap pid=8269; Firecracker pid 8402 outlived it until the periodic reaper closed the lease after 6940 ms; clean 5 ms later",
+      "elapsed_ms": 7121
     },
     {
       "name": "reaper_ignores_reused_pid",
       "ok": true,
-      "detail": "FORGED vesper-launchapi-reuse holder=8619 start=1 was=4302; the holder pid still runs but with another start time; reaped by this pass, clean after 3 ms, lease closed",
-      "elapsed_ms": 203
+      "detail": "FORGED vesper-launchapi-reuse holder=8585 start=1 was=4287; the holder pid still runs but with another start time; reaped by this pass, clean after 5 ms, lease closed",
+      "elapsed_ms": 225
     },
     {
       "name": "reaper_spares_new_unrecorded_jail",
       "ok": true,
       "detail": "KEPT vesper-launchapi-orphan reason=grace age=0; after 120 s: REAPED vesper-launchapi-orphan reason=no-record age=120 CLEAN vesper-launchapi-orphan",
-      "elapsed_ms": 32
+      "elapsed_ms": 41
     },
     {
       "name": "default_container_cannot_open_vsock",
       "ok": true,
-      "detail": "VSOCK default=denied cid=1 detail=2026/12/19 17:54:30 socat[1] E socket(40, 1, 0): Operation not permitted  | VSOCK default=denied cid=3 detail=2026/12/19 17:54:30 socat[1] E socket(40, 1, 0): Operation not permitted  | VSOCK unconfined=allowed cid=1 detail=2026/12/19 17:54:31 socat[1] E connect(6, AF=40 cid:1 port:1024, 16): Connection reset by peer  | VSOCK unconfined=allowed cid=3 detail=2026/12/19 17:54:31 socat[1] E connect(6, AF=40 cid:3 port:1024, 16): No such device ",
-      "elapsed_ms": 1585
+      "detail": "VSOCK default=denied cid=1 detail=2026/12/26 10:33:17 socat[1] E socket(40, 1, 0): Operation not permitted  | VSOCK default=denied cid=3 detail=2026/12/26 10:33:17 socat[1] E socket(40, 1, 0): Operation not permitted  | VSOCK unconfined=allowed cid=1 detail=2026/12/26 10:33:18 socat[1] E connect(6, AF=40 cid:1 port:1024, 16): Connection reset by peer  | VSOCK unconfined=allowed cid=3 detail=2026/12/26 10:33:18 socat[1] E connect(6, AF=40 cid:3 port:1024, 16): No such device ",
+      "elapsed_ms": 1740
     },
     {
       "name": "nothing_left",

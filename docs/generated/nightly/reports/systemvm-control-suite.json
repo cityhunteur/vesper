@@ -18,19 +18,19 @@
       "name": "reconnect",
       "ok": true,
       "detail": "reconnected after a server-side drop in 1 attempt(s)",
-      "elapsed_ms": 8
+      "elapsed_ms": 5
     },
     {
       "name": "large_payload",
       "ok": true,
-      "detail": "2097152 bytes echoed intact in 14 ms",
+      "detail": "2097152 bytes echoed intact in 21 ms",
       "elapsed_ms": 57
     },
     {
       "name": "control_slots_reserved",
       "ok": true,
       "detail": "1 open, 55 more held: LAUNCHAPI refused (ERR full: 57 of 64 handlers open; 8 are kept for control commands); HEALTH answered with 58 handlers open",
-      "elapsed_ms": 215
+      "elapsed_ms": 207
     }
   ],
   "passed": true
